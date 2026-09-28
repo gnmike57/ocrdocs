@@ -78,6 +78,12 @@ export interface ImportManifest {
   /** Immutable byte-for-byte intake snapshot. */
   sourceDir: string;
   files: Array<{ name: string; size: number; relativePath: string }>;
+  /**
+   * Every file the batch carried, with the per-file intake verdict
+   * (`accepted` | `unsupported` | `limit`). Callers report quarantine counts
+   * from this instead of guessing from the accepted list.
+   */
+  sourceFiles: Array<{ relativePath: string; name: string; size: number; outcome: string }>;
   limitExceeded?: boolean;
   status: "staged";
 }
@@ -366,6 +372,7 @@ export function createImportService(cfg: ImportConfig) {
       stagedDir,
       sourceDir,
       files: accepted,
+      sourceFiles,
       limitExceeded: sourceFiles.some((entry) => entry.outcome === "limit"),
       status: "staged",
     };

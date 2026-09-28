@@ -18,6 +18,7 @@ import multer from 'multer';
 import { existsSync, mkdirSync } from 'fs';
 import { resolve, extname, join } from 'path';
 import type { Request } from 'express';
+import type { RequestHandler } from 'express';
 
 const STORAGE_ROOT = resolve(
   process.env.STORAGE_ROOT || 'storage/private',
@@ -116,10 +117,87 @@ function fileFilter(
 export const upload = multer({
   storage,
   fileFilter,
+  // Same UTF-8 filename handling as bulkUpload below (live data held a
+  // Chinese filename stored as latin1 mojibake).
+  defParamCharset: 'utf8',
   limits: {
     fileSize: DEFAULT_FILE_SIZE_LIMIT,
   },
 });
+
+/**
+ * Permissive intake filter for the BULK routes (`/api/documents/batch`,
+ * `/api/imports`) and for `upload.array`.
+ *
+ * `fileFilter` above rejects an unsupported file by calling back with an Error.
+ * For a single-document upload that is exactly right: the one file the user
+ * chose is unsupported, so a 400 with an actionable message is the honest
+ * answer. For a bulk upload it is wrong, because multer treats a fileFilter
+ * error as a *request* failure and aborts the whole multipart body -- so one
+ * `.xls` sitting in an otherwise-valid 400-file folder would destroy the entire
+ * batch and none of the other documents would ever be read. It also made the
+ * batch importer's own quarantine stage (`isAccepted` ->
+ * `<import>.quarantine/unsupported` + intake.jsonl) unreachable, because no
+ * request could ever carry an unsupported file to it.
+ *
+ * So the bulk routes accept anything that fits the size cap and let
+ * importService make the keep/quarantine decision per file, which is where
+ * evidence-preserving behaviour was designed to live. Unsupported bytes are
+ * copied to the private quarantine with a ledger record, not silently dropped,
+ * and they are never enqueued as OCR jobs (`isAccepted` still gates that).
+ *
+ * Still rejected here (before any disk write): a filename whose extension is a
+ * known legacy Office binary. The engine has no branch for those at all, so
+ * quarantining 400 of them per batch would only fill the disk with bytes that
+ * can never be OCR'd; the caller gets the same clear message as the single
+ * route, and the rest of the batch is unaffected because multer skips
+ * (rather than aborts on) a `cb(null, false)` file.
+ */
+export const LEGACY_OFFICE_EXTENSIONS = new Set([
+  'doc', 'xls', 'xlsx', 'ppt', 'pptx',
+]);
+
+export function isLegacyOfficeBinary(originalname: string): boolean {
+  const ext = extname(originalname).toLowerCase().replace(/^\./, '') || '';
+  return LEGACY_OFFICE_EXTENSIONS.has(ext);
+}
+
+/** Names of the parts `bulkUpload` skipped, so routes can report them. */
+export function skippedUploads(req: Request): string[] {
+  return (req as Request & { skippedUploads?: string[] }).skippedUploads ?? [];
+}
+
+function bulkFileFilter(
+  req: Request,
+  file: Express.Multer.File,
+  cb: multer.FileFilterCallback,
+): void {
+  if (isLegacyOfficeBinary(file.originalname)) {
+    const r = req as Request & { skippedUploads?: string[] };
+    (r.skippedUploads ??= []).push(file.originalname);
+    // cb(null, false) = skip this part, keep parsing the rest of the batch.
+    cb(null, false);
+    return;
+  }
+  cb(null, true);
+}
+
+/**
+ * Configured multer middleware for bulk intake. Same disk storage and same
+ * per-file size cap as `upload`, but a filter that cannot abort a batch.
+ */
+export const bulkUpload = (maxFiles: number): RequestHandler =>
+  multer({
+    storage,
+    fileFilter: bulkFileFilter,
+    // Browsers send UTF-8 filenames; multer's latin1 default turns "Zoë.pdf"
+    // into mojibake, which then breaks the basename pairing with `paths`.
+    defParamCharset: 'utf8',
+    limits: {
+      fileSize: DEFAULT_FILE_SIZE_LIMIT,
+      files: maxFiles,
+    },
+  }).array('files', maxFiles);
 
 /**
  * Resolve the absolute path to a stored file by its relative filename.

@@ -36,6 +36,12 @@ import { IdentityDetailPage, type DetailSelection } from './IdentityDetailPage';
 
 const ALLOWED_EXTENSIONS = ['.pdf', '.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.webp', '.docx', '.rtf', '.xml', '.txt', '.json'];
 const UPLOAD_CONCURRENCY = 3;
+// Server caps (server/middleware/upload.ts, OCRDOCS_IMPORT_MAX_*): 50 MB per
+// file, 500 files / 500 MB per batch request. A real folder is far bigger than
+// one request may be, so batches are split well under those caps.
+const MAX_FILE_BYTES = 50 * 1024 * 1024;
+const BATCH_MAX_FILES = 100;
+const BATCH_MAX_BYTES = 200 * 1024 * 1024;
 const UNASSIGNED_PAGE_SIZE = 200;
 
 /**
@@ -135,10 +141,14 @@ export const IdentitiesView: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    if (folderInputRef.current) {
-      folderInputRef.current.setAttribute('webkitdirectory', '');
-      folderInputRef.current.setAttribute('directory', '');
+  // A callback ref, not a mount effect: the first render is the loading
+  // placeholder, so the input does not exist yet when a mount effect runs, and
+  // "Upload Folder" silently became a plain multi-file picker.
+  const attachFolderInput = useCallback((el: HTMLInputElement | null) => {
+    folderInputRef.current = el;
+    if (el) {
+      el.setAttribute('webkitdirectory', '');
+      el.setAttribute('directory', '');
     }
   }, []);
 
@@ -289,8 +299,45 @@ export const IdentitiesView: React.FC = () => {
     if (!response.ok) throw new Error(body.error || `Folder upload failed (${response.status})`);
     const queued = Number.isFinite(Number(body.queuedJobs)) ? Number(body.queuedJobs) : items.length;
     for (const { item } of items) {
-      updateQueueItem(item.id, { status: 'queued_ocr', message: `Queued for OCR (${queued} job${queued === 1 ? '' : 's'})` });
+      updateQueueItem(item.id, { status: 'queued_ocr', message: `Queued for OCR (${queued} job${queued === 1 ? '' : 's'} in this batch)` });
     }
+    return { queued, quarantined: Number(body.quarantinedFiles) || 0 };
+  };
+
+  /** Send a large selection as sequential batches that each fit the server caps. */
+  const uploadInBatches = async (items: Array<{ item: QueueItem; file: File }>) => {
+    const batches: Array<typeof items> = [];
+    let current: typeof items = [];
+    let bytes = 0;
+    for (const entry of items) {
+      if (current.length > 0 && (current.length >= BATCH_MAX_FILES || bytes + entry.file.size > BATCH_MAX_BYTES)) {
+        batches.push(current);
+        current = [];
+        bytes = 0;
+      }
+      current.push(entry);
+      bytes += entry.file.size;
+    }
+    if (current.length > 0) batches.push(current);
+
+    let queuedJobs = 0;
+    let quarantined = 0;
+    let failedFiles = 0;
+    let lastError = '';
+    for (const batch of batches) {
+      for (const { item } of batch) updateQueueItem(item.id, { status: 'uploading' });
+      try {
+        const result = await uploadFolderBatch(batch);
+        queuedJobs += result.queued;
+        quarantined += result.quarantined;
+      } catch (err: any) {
+        // One bad batch must not stop the rest of the folder.
+        lastError = err?.message || 'Folder upload failed';
+        failedFiles += batch.length;
+        for (const { item } of batch) updateQueueItem(item.id, { status: 'error', message: lastError });
+      }
+    }
+    return { batches: batches.length, queuedJobs, quarantined, failedFiles, lastError };
   };
 
   const handleFilesSelected = async (fileList: FileList | null, inputEl: HTMLInputElement | null, folderUpload = false) => {
@@ -299,11 +346,21 @@ export const IdentitiesView: React.FC = () => {
     setNotice(null);
 
     const allFiles = Array.from(fileList);
-    const accepted = allFiles.filter((f) => hasAllowedExtension(f.name));
-    const skipped = allFiles.length - accepted.length;
+    const supported = allFiles.filter((f) => hasAllowedExtension(f.name));
+    const accepted = supported.filter((f) => f.size <= MAX_FILE_BYTES);
+    const skipped = allFiles.length - supported.length;
+    const oversized = supported.length - accepted.length;
+    const skippedNote = [
+      skipped > 0 ? `skipped ${skipped} unsupported file(s)` : '',
+      oversized > 0 ? `skipped ${oversized} file(s) over 50 MB` : '',
+    ].filter(Boolean).join('; ');
 
     if (accepted.length === 0) {
-      setError('No supported files found (PDF, PNG, JPEG, TIFF only).');
+      setError(
+        oversized > 0
+          ? `No uploadable files: ${skippedNote}.`
+          : `No supported files found (allowed: ${ALLOWED_EXTENSIONS.join(', ')}).`,
+      );
       if (inputEl) inputEl.value = '';
       return;
     }
@@ -312,23 +369,20 @@ export const IdentitiesView: React.FC = () => {
     setUploadQueue((prev) => [...prev, ...queued.map((q) => q.item)]);
     if (inputEl) inputEl.value = '';
 
-    try {
-      // A folder selection, or any multi-file selection, goes through the
-      // server-side snapshot/flatten/quarantine pipeline. A single file keeps
-      // the fast native-PDF path below.
-      if (folderUpload || queued.length > 1) {
-        for (const { item } of queued) updateQueueItem(item.id, { status: 'uploading' });
-        await uploadFolderBatch(queued);
-        await fetchIdentities();
-        setNotice(
-          `Prepared ${queued.length} file(s) through the folder cleanup pipeline; ${skipped > 0 ? `skipped ${skipped} unsupported file(s).` : ''}`,
-        );
-        return;
-      }
-    } catch (err: any) {
-      const message = err?.message || 'Folder upload failed';
-      for (const { item } of queued) updateQueueItem(item.id, { status: 'error', message });
-      setError(message);
+    // A folder selection, or any multi-file selection, goes through the
+    // server-side snapshot/flatten/quarantine pipeline. A single file keeps
+    // the fast native-PDF path below.
+    if (folderUpload || queued.length > 1) {
+      const result = await uploadInBatches(queued);
+      await fetchIdentities();
+      const summary =
+        `Sent ${queued.length - result.failedFiles} of ${queued.length} file(s) in ${result.batches} batch(es); ` +
+        `${result.queuedJobs} OCR job(s) queued` +
+        (result.quarantined > 0 ? `; ${result.quarantined} file(s) quarantined as unsupported` : '') +
+        (skippedNote ? `; ${skippedNote}` : '') +
+        '.';
+      if (result.failedFiles > 0) setError(`${summary} ${result.failedFiles} file(s) failed: ${result.lastError}`);
+      else setNotice(summary);
       return;
     }
 
@@ -336,8 +390,8 @@ export const IdentitiesView: React.FC = () => {
     await fetchIdentities();
 
     const failedCount = results.filter((r) => r === 'error').length;
-    if (skipped > 0) {
-      setNotice(`Skipped ${skipped} unsupported file(s) (allowed: ${ALLOWED_EXTENSIONS.join(', ')}).`);
+    if (skippedNote) {
+      setNotice(`${skippedNote} (allowed: ${ALLOWED_EXTENSIONS.join(', ')}; max 50 MB).`);
     } else if (failedCount === 0) {
       setNotice(`Uploaded ${queued.length} file(s) successfully.`);
     } else {
@@ -457,7 +511,7 @@ export const IdentitiesView: React.FC = () => {
             <label className="inline-flex items-center gap-2 px-4 py-2 text-xs font-mono font-bold uppercase tracking-wider text-black bg-cyan-400 hover:bg-cyan-300 rounded-lg shadow-[0_0_18px_-4px_rgba(0,246,255,0.7)] transition-colors cursor-pointer">
               <FolderUp className="w-3.5 h-3.5" />
               Upload Folder
-              <input ref={folderInputRef} type="file" multiple className="hidden" onChange={(e) => handleFilesSelected(e.target.files, folderInputRef.current, true)} />
+              <input ref={attachFolderInput} type="file" multiple className="hidden" onChange={(e) => handleFilesSelected(e.target.files, folderInputRef.current, true)} />
             </label>
           </div>
         </div>

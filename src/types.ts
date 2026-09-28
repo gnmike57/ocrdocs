@@ -226,6 +226,8 @@ export interface IdentityDocumentDetail {
     }>;
     metadata: { extractionVersion: number; createdAt: string; engineUsed?: string; passes?: unknown[] };
   } | null;
+  /** Profile section this document belongs in (server/services/documentKind.ts). */
+  documentKind?: string;
 }
 
 /**

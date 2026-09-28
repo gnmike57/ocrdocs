@@ -180,6 +180,36 @@ test("ocr.local batch import: stage -> pre-parse -> parsed -> jobs", async (t) =
     assert.deepEqual(rec.jobIds, result.jobIds);
   });
 
+  await t.test("browser folder batch: a skipped .doc neither aborts the batch nor shifts provenance", async () => {
+    const form = new FormData();
+    form.append("files", new Blob([PNG_BYTES]), "front.png");
+    form.append("files", new Blob(["x"]), "old.doc");
+    form.append("files", new Blob([PNG_BYTES]), "Zoë rear.png");
+    form.append("paths", JSON.stringify(["Scans/front.png", "Scans/old.doc", "Scans/deep/Zoë rear.png"]));
+    const res = await fetch(`${baseUrl}/api/documents/batch`, { method: "POST", body: form });
+    const text = await res.text();
+    assert.equal(res.status, 202, text);
+    const body = JSON.parse(text);
+    assert.deepEqual(body.skippedFiles, ["old.doc"]);
+    assert.equal(body.acceptedFiles, 2);
+    // Each staged file keeps its OWN folder path (a naive index pairing would
+    // put "Zoë rear.png" at Scans/old.doc), and the UTF-8 name survives.
+    const rec = await fetch(`${baseUrl}/api/imports/${body.importId}`, { headers: auth }).then((r) => r.json());
+    const sourceDir = `${rec.parsedDir}.source`;
+    const listing = fs.readdirSync(sourceDir, { recursive: true }).join(" | ");
+    assert.ok(fs.existsSync(path.join(sourceDir, "Scans", "front.png")), listing);
+    assert.ok(fs.existsSync(path.join(sourceDir, "Scans", "deep", "Zoë rear.png")), listing);
+    assert.ok(!fs.existsSync(path.join(sourceDir, "Scans", "old.doc")), listing);
+  });
+
+  await t.test("browser folder batch of only Office binaries names what was skipped (400)", async () => {
+    const form = new FormData();
+    form.append("files", new Blob(["x"]), "a.xls");
+    const res = await fetch(`${baseUrl}/api/documents/batch`, { method: "POST", body: form });
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /Unsupported.*a\.xls/u);
+  });
+
   await t.test("GET /api/imports lists recent imports", async () => {
     const res = await fetch(`${baseUrl}/api/imports`, { headers: auth });
     assert.equal(res.status, 200);

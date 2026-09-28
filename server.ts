@@ -32,7 +32,7 @@ import { createDocumentRepo } from "./server/db/repositories/documentRepo";
 import { createJobRepo } from "./server/db/repositories/jobRepo";
 import { createExtractionRepo } from "./server/db/repositories/extractionRepo";
 import type { ExtractedField, ValidationStatus } from "./server/db/contracts";
-import { upload } from "./server/middleware/upload";
+import { upload, bulkUpload, skippedUploads } from "./server/middleware/upload";
 import { createIdentityService } from "./server/services/identityService";
 import { createHeadshotService } from "./server/services/headshotService";
 import { createRearLicenceService } from "./server/services/rearLicenceService";
@@ -770,13 +770,27 @@ app.get("/api/documents/:id/file", (req: express.Request<{ id: string }>, res) =
   });
 });
 
+/** 400 message for a bulk request left empty, naming any Office binaries the filter skipped. */
+function noBulkFilesMessage(skipped: string[], fallback: string): string {
+  if (skipped.length === 0) return fallback;
+  const shown = skipped.slice(0, 5).join(", ") + (skipped.length > 5 ? `, +${skipped.length - 5} more` : "");
+  return `Unsupported file type: Office binaries (.doc/.xls/.xlsx/.ppt/.pptx) are not supported -- convert to PDF or DOCX. Skipped: ${shown}`;
+}
+
 // Browser folder intake uses the same staged pre-parse pipeline as the
 // authenticated batch importer. The original browser file is removed only
 // after it has been copied into the private per-import staging directory.
-app.post("/api/documents/batch", upload.array("files", IMPORT_MAX_FILES), async (req, res) => {
+//
+// `bulkUpload` (not `upload.array`) is deliberate: the single-file filter calls
+// back with an Error to reject, and multer turns that into an aborted request.
+// One unsupported file in a folder would then take the whole batch down with it,
+// and the quarantine stage below could never run. See upload.ts for the full
+// reasoning.
+app.post("/api/documents/batch", bulkUpload(IMPORT_MAX_FILES), async (req, res) => {
   const files = Array.isArray(req.files) ? (req.files as UploadedFile[]) : [];
+  const skipped = skippedUploads(req);
   if (files.length === 0) {
-    return res.status(400).json({ error: "No files uploaded. Use multipart form field 'files'." });
+    return res.status(400).json({ error: noBulkFilesMessage(skipped, "No files uploaded. Use multipart form field 'files'.") });
   }
   let importId: string | null = null;
   try {
@@ -793,10 +807,20 @@ app.post("/api/documents/batch", upload.array("files", IMPORT_MAX_FILES), async 
         sourcePaths = [];
       }
     }
-    const stagedFiles = files.map((file, index) => ({
-      ...file,
-      sourcePath: sourcePaths[index] || file.originalname,
-    }));
+    // `paths` lists every part the client sent, in order, but req.files omits
+    // any part the intake filter skipped. Pairing by index would then shift
+    // every later file onto its neighbour's path, so walk both lists in order
+    // and pair a file only with a path whose basename matches it.
+    let cursor = 0;
+    const stagedFiles = files.map((file) => {
+      for (let j = cursor; j < sourcePaths.length; j += 1) {
+        if (path.posix.basename(sourcePaths[j].replace(/\\/g, "/")) === file.originalname) {
+          cursor = j + 1;
+          return { ...file, sourcePath: sourcePaths[j] };
+        }
+      }
+      return { ...file, sourcePath: file.originalname };
+    });
     const staged = await importService.stageImport({ files: stagedFiles });
     importId = staged.importId;
     if (staged.files.length === 0) {
@@ -813,10 +837,15 @@ app.post("/api/documents/batch", upload.array("files", IMPORT_MAX_FILES), async 
       return res.status(500).json({ error: "Folder preparation failed", importId, code: prepared.code });
     }
     const finalized = await importService.finalize(importId);
+    // Anything the allow-list refused is now in the private quarantine with an
+    // intake record; tell the caller how much and where, rather than hiding it.
+    const quarantined = (staged.sourceFiles || []).filter((f) => f.outcome === "unsupported").length;
     return res.status(202).json({
       importId,
       acceptedFiles: staged.files.length,
       queuedJobs: finalized.jobIds.length,
+      quarantinedFiles: quarantined,
+      skippedFiles: skipped,
       status: "queued",
     });
   } catch (error: any) {
@@ -837,7 +866,7 @@ app.post("/api/documents/batch", upload.array("files", IMPORT_MAX_FILES), async 
 app.post(
   "/api/imports",
   requireImportAuth,
-  upload.array("files", IMPORT_MAX_FILES),
+  bulkUpload(IMPORT_MAX_FILES),
   async (req, res) => {
     try {
       if (req.body && req.body.source === "folder" && req.body.path) {
@@ -850,9 +879,9 @@ app.post(
       }
       const files = Array.isArray(req.files) ? (req.files as UploadedFile[]) : [];
       if (files.length === 0) {
-        return res
-          .status(400)
-          .json({ error: "No files provided. POST multipart 'files' or {source:'folder',path}." });
+        return res.status(400).json({
+          error: noBulkFilesMessage(skippedUploads(req), "No files provided. POST multipart 'files' or {source:'folder',path}."),
+        });
       }
       const manifest = await importService.stageImport({ files });
       if (manifest.limitExceeded) {
@@ -961,7 +990,8 @@ app.get("/api/unassigned/evidence", (req, res) => {
     }
   }
   if (kind === "all" || kind === "rear_licence") {
-    for (const evidence of rearLicenceService.all()) {
+    // Live placement, so the queue agrees with what each identity page shows.
+    for (const evidence of identityService.placeRearLicences(rearLicenceService.all())) {
       if (state !== "all" && evidence.assignmentState !== state) continue;
       items.push({
         evidenceId: `rear:${evidence.occurrenceKey}`,
@@ -974,6 +1004,8 @@ app.get("/api/unassigned/evidence", (req, res) => {
         cardUrl: evidence.cardUrl,
         pageUrl: evidence.pageUrl,
         modelDecision: evidence.modelDecision,
+        identityId: evidence.identityId,
+        assignmentBasis: evidence.assignmentBasis,
       });
     }
   }
@@ -1024,14 +1056,13 @@ app.get("/api/identities", (req, res) => {
 });
 
 app.get("/api/identities/:identityId", (req: express.Request<{ identityId: string }>, res) => {
-  const identity = identityService.getIdentityDetail(req.params.identityId);
+  const identity = identityService.getIdentityDetail(req.params.identityId, rearLicenceService.all());
   if (!identity) {
     return res.status(404).json({ error: "Identity not found" });
   }
   return res.json({
     ...identity,
     photos: identity.photos.map(publicPhoto),
-    rearLicences: rearLicenceService.forIdentity(identity.identityId),
   });
 });
 

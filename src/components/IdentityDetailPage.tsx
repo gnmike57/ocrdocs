@@ -458,15 +458,48 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
 
       <div>
         <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-matrix-300 mb-3">Source Documents</h2>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {identity.documents.map((d) => (
-            <DocumentCard key={d.document.id} detail={d} onReprocessed={() => loadIdentity(identity.identityId)} />
-          ))}
-        </div>
+        {groupByKind(identity.documents).map(([kind, docs]) => (
+          <div key={kind} className="mb-6">
+            <h3 className="text-[11px] font-mono font-bold uppercase tracking-wider text-cyan-300 mb-2">
+              {DOCUMENT_KIND_LABELS[kind] ?? kind} // {docs.length}
+            </h3>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {docs.map((d) => (
+                <DocumentCard key={d.document.id} detail={d} onReprocessed={() => loadIdentity(identity.identityId)} />
+              ))}
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );
 };
+
+/** Section order and headings for the kinds server/services/documentKind.ts assigns. */
+const DOCUMENT_KIND_LABELS: Record<string, string> = {
+  drivers_licence: "Driver's Licence",
+  passport: 'Passport',
+  medicare_card: 'Medicare Card',
+  id_form_other: 'Other ID',
+  bank_statement: 'Bank Statements',
+  payslip: 'Payslips',
+  tax_return: 'Tax',
+  employment_contract: 'Employment',
+  utility_bill: 'Utility Bills',
+  loan_application: 'Loan Applications',
+  other: 'Other Documents',
+};
+
+function groupByKind(documents: IdentityDocumentDetail[]): Array<[string, IdentityDocumentDetail[]]> {
+  const order = Object.keys(DOCUMENT_KIND_LABELS);
+  const groups = new Map<string, IdentityDocumentDetail[]>();
+  for (const d of documents) {
+    const kind = d.documentKind ?? 'other';
+    groups.set(kind, [...(groups.get(kind) ?? []), d]);
+  }
+  const rank = (k: string) => (order.indexOf(k) === -1 ? order.length : order.indexOf(k));
+  return [...groups.entries()].sort(([a], [b]) => rank(a) - rank(b));
+}
 
 function BackButton({ onBack }: { onBack: () => void }) {
   return (

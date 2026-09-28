@@ -18,6 +18,9 @@ import type { DocumentRow } from '../db/contracts';
 import type { HeadshotService, IdentityPhoto } from './headshotService';
 import { BANK_FIELD_DEFINITIONS, CORE_IDENTIFIER_DEFINITIONS } from '../../src/data/bankFields';
 import { canonicalDob, isReliableDob } from './dobKey';
+import { addressKey, consolidateBuckets, licenceKey, looseDobKey, nameTokens } from './identityConsolidation';
+import type { RearLicenceEvidence } from './rearLicenceService';
+import { classifyDocument, type DocumentKind } from './documentKind';
 import { canonicaliseIdentifier, tierExplanation, verificationTier } from './identifierKey';
 
 /**
@@ -38,6 +41,8 @@ function displayNameFor(fieldId: string): string {
 const GIVEN_NAMES_FIELD = displayNameFor('given_names');
 const FAMILY_NAME_FIELD = displayNameFor('family_name');
 const DATE_OF_BIRTH_FIELD = displayNameFor('date_of_birth');
+const LICENCE_NUMBER_FIELD = displayNameFor('drivers_licence');
+const ADDRESS_FIELD = displayNameFor('residential_address');
 
 /**
  * The field catalogue's logical order (title → given → middle → family → dob →
@@ -88,6 +93,40 @@ export interface IdentitySummary {
   /** Number of extracted head photos attached to this identity. */
   photoCount: number;
   previewDocuments: DocumentPreview[];
+  /**
+   * Exact-key identity ids folded into this profile by consolidation (always
+   * includes identityId). Any of them resolves to this profile.
+   */
+  mergedIdentityIds: string[];
+}
+
+/** A rear-licence row as currently placed; `assignmentBasis` says why. */
+export type PlacedRearLicence = RearLicenceEvidence & { assignmentBasis: RearPlacement['basis'] };
+
+/**
+ * Overlay live placements on the sidecar rows. A row the sidecar called
+ * assigned but that no longer resolves to a profile is reported as unassigned
+ * rather than pointing at an identity that does not exist.
+ */
+function applyPlacements(rears: RearLicenceEvidence[], placements: Map<string, RearPlacement>): PlacedRearLicence[] {
+  return rears.map((rear) => {
+    const placed = placements.get(rear.occurrenceKey);
+    if (placed?.identityId) {
+      return { ...rear, identityId: placed.identityId, assignmentState: 'assigned', assignmentBasis: placed.basis };
+    }
+    return {
+      ...rear,
+      identityId: null,
+      assignmentState: rear.assignmentState === 'assigned' ? 'unassigned' : rear.assignmentState,
+      assignmentBasis: null,
+    };
+  });
+}
+
+/** Where a rear-licence row belongs right now, and why. */
+export interface RearPlacement {
+  identityId: string | null;
+  basis: 'document' | 'stored_identity' | 'licence_number' | 'dob_and_name' | 'dob_and_address' | null;
 }
 
 export interface UnassignedDocument {
@@ -103,6 +142,8 @@ export interface UnassignedDocument {
 export interface IdentityDocumentDetail {
   document: DocumentRow;
   extraction: ReturnType<ExtractionRepo['getFullResult']> | null;
+  /** Which section of the profile this document belongs in (see documentKind.ts). */
+  documentKind: DocumentKind;
 }
 
 /**
@@ -178,6 +219,8 @@ interface IdentityGroup {
   givenNames: string;
   familyName: string;
   dob: string;
+  /** Exact-key ids merged into this group (the group's own id first). */
+  memberIds: string[];
   documents: DocumentRow[];
 }
 
@@ -295,9 +338,21 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
     return null;
   }
 
-  function buildGroups(): { groups: Map<string, IdentityGroup>; unassigned: UnassignedDocument[] } {
-    const groups = new Map<string, IdentityGroup>();
+  interface GroupSnapshot {
+    groups: Map<string, IdentityGroup>;
+    unassigned: UnassignedDocument[];
+    /** Exact-key id or consolidated id -> consolidated id. */
+    alias: Map<string, string>;
+    /** Document id -> consolidated id, for documents that belong to a person. */
+    documentIdentity: Map<string, string>;
+    /** Latest linking fields for every document, grouped or not. */
+    linkFields: Map<string, { family: string; dob: string; licence: string; address: string }>;
+  }
+
+  function buildGroups(): GroupSnapshot {
+    const exact = new Map<string, IdentityGroup>();
     const unassigned: UnassignedDocument[] = [];
+    const linkFields: GroupSnapshot['linkFields'] = new Map();
     const documents = documentRepo.getAll();
     // One bounded, set-based read replaces the previous two SQLite queries per
     // document. The live queue database has >14k documents, so the old N+1
@@ -306,6 +361,8 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       GIVEN_NAMES_FIELD,
       FAMILY_NAME_FIELD,
       DATE_OF_BIRTH_FIELD,
+      LICENCE_NUMBER_FIELD,
+      ADDRESS_FIELD,
     ]);
 
     for (const doc of documents) {
@@ -320,6 +377,12 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       const givenNames = fieldValue(fields, GIVEN_NAMES_FIELD);
       const familyName = fieldValue(fields, FAMILY_NAME_FIELD);
       const dob = fieldValue(fields, DATE_OF_BIRTH_FIELD);
+      linkFields.set(doc.id, {
+        family: nameTokens(familyName).join(''),
+        dob: isReliableDob(dob) ? looseDobKey(dob) : '',
+        licence: licenceKey(fieldValue(fields, LICENCE_NUMBER_FIELD)),
+        address: addressKey(fieldValue(fields, ADDRESS_FIELD)),
+      });
 
       if (!familyName || !dob || !isReliableDob(dob)) {
         unassigned.push({ id: doc.id, filename: doc.filename, mimeType: doc.mime_type, status: doc.status, uploadedAt: doc.uploaded_at, photos });
@@ -328,15 +391,107 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
 
       const key = `${normalizeText(familyName)}|${normalizeText(givenNames)}|${normalizeDob(dob)}`;
       const identityId = identityIdFor(key);
-      const existing = groups.get(identityId);
+      const existing = exact.get(identityId);
       if (existing) {
         existing.documents.push(doc);
       } else {
-        groups.set(identityId, { givenNames, familyName, dob, documents: [doc] });
+        exact.set(identityId, { givenNames, familyName, dob, memberIds: [identityId], documents: [doc] });
       }
     }
 
-    return { groups, unassigned };
+    // Fold spelling variants of the same person into one profile. The profile
+    // keeps the id, name and DOB of its largest exact bucket.
+    const clusterOf = consolidateBuckets(
+      [...exact.entries()].map(([id, g]) => ({ id, givenNames: g.givenNames, familyName: g.familyName, dob: g.dob, size: g.documents.length })),
+    );
+    const groups = new Map<string, IdentityGroup>();
+    const alias = new Map<string, string>();
+    for (const [id, group] of exact) {
+      const root = clusterOf.get(id) ?? id;
+      alias.set(id, root);
+      if (!groups.has(root)) {
+        const head = exact.get(root)!;
+        groups.set(root, { ...head, memberIds: [root], documents: [...head.documents] });
+      }
+      if (id !== root) {
+        const target = groups.get(root)!;
+        target.memberIds.push(id);
+        target.documents.push(...group.documents);
+      }
+    }
+    const documentIdentity = new Map<string, string>();
+    for (const [id, group] of groups) {
+      for (const doc of group.documents) documentIdentity.set(doc.id, id);
+    }
+
+    return { groups, unassigned, alias, documentIdentity, linkFields };
+  }
+
+  /** Verified photos for every exact bucket folded into a profile, de-duplicated. */
+  function photosForGroup(group: IdentityGroup): IdentityPhoto[] {
+    const seen = new Set<string>();
+    const photos: IdentityPhoto[] = [];
+    for (const memberId of group.memberIds) {
+      for (const photo of headshotService.photosForIdentity(memberId)) {
+        if (seen.has(photo.url)) continue;
+        seen.add(photo.url);
+        photos.push(photo);
+      }
+    }
+    return photos;
+  }
+
+  /**
+   * Place every rear-licence row on a current profile, live, so regrouping or a
+   * stale sidecar id can never strand a card on a profile that no longer exists.
+   *
+   * In order: the profile its own document belongs to; the profile its stored
+   * identity id now resolves to; otherwise a UNIQUE match on the rear scan's
+   * own OCR -- licence number, or DOB corroborated by family name or street
+   * address. Anything ambiguous stays unassigned for a human.
+   */
+  function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<string, RearPlacement> {
+    const byLicence = new Map<string, Set<string>>();
+    const byDob = new Map<string, Array<{ id: string; family: string; address: string }>>();
+    for (const [docId, fields] of snapshot.linkFields) {
+      const id = snapshot.documentIdentity.get(docId);
+      if (!id) continue;
+      if (fields.licence) {
+        const set = byLicence.get(fields.licence) ?? new Set<string>();
+        set.add(id);
+        byLicence.set(fields.licence, set);
+      }
+      if (fields.dob) {
+        const list = byDob.get(fields.dob) ?? [];
+        list.push({ id, family: fields.family, address: fields.address });
+        byDob.set(fields.dob, list);
+      }
+    }
+    const unique = (ids: Iterable<string>) => {
+      const set = new Set(ids);
+      return set.size === 1 ? [...set][0] : null;
+    };
+
+    const placements = new Map<string, RearPlacement>();
+    for (const rear of rears) {
+      let placement: RearPlacement = { identityId: null, basis: null };
+      const fromDoc = rear.documentId ? snapshot.documentIdentity.get(rear.documentId) : undefined;
+      const fromStored = rear.identityId ? snapshot.alias.get(rear.identityId) : undefined;
+      const own = rear.documentId ? snapshot.linkFields.get(rear.documentId) : undefined;
+      if (fromDoc) placement = { identityId: fromDoc, basis: 'document' };
+      else if (fromStored) placement = { identityId: fromStored, basis: 'stored_identity' };
+      else if (own && rear.verificationState === 'verified') {
+        const byNumber = own.licence ? unique(byLicence.get(own.licence) ?? []) : null;
+        const sameDob = own.dob ? byDob.get(own.dob) ?? [] : [];
+        const byName = own.family ? unique(sameDob.filter((c) => c.family === own.family).map((c) => c.id)) : null;
+        const byAddress = own.address ? unique(sameDob.filter((c) => c.address === own.address).map((c) => c.id)) : null;
+        if (byNumber) placement = { identityId: byNumber, basis: 'licence_number' };
+        else if (byName) placement = { identityId: byName, basis: 'dob_and_name' };
+        else if (byAddress) placement = { identityId: byAddress, basis: 'dob_and_address' };
+      }
+      placements.set(rear.occurrenceKey, placement);
+    }
+    return placements;
   }
 
   function statusCounts(documents: DocumentRow[]) {
@@ -355,7 +510,7 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
     const { extractedCount, pendingCount, failedCount } = statusCounts(group.documents);
     const givenNames = titleCase(group.givenNames);
     const familyName = titleCase(group.familyName);
-    const photos = headshotService.photosForIdentity(identityId);
+    const photos = photosForGroup(group);
     const primary = photos.find((p) => p.verified) ?? photos[0] ?? null;
     return {
       identityId,
@@ -372,6 +527,7 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       previewDocuments: group.documents
         .slice(0, 8)
         .map((d) => ({ id: d.id, filename: d.filename, mimeType: d.mime_type, status: d.status })),
+      mergedIdentityIds: [...group.memberIds],
     };
   }
 
@@ -406,7 +562,7 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       unassignedByStatus[document.status] = (unassignedByStatus[document.status] ?? 0) + 1;
     }
     // Count, but never merge, same-name/different-DOB clusters. They may be
-    // different people; a human must review them before any alias is created.
+    // different people; consolidation only folds same-DOB spelling variants.
     const byName = new Map<string, Set<string>>();
     for (const group of groups.values()) {
       const key = `${normalizeText(group.familyName)}|${normalizeText(group.givenNames)}`;
@@ -424,7 +580,8 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       unassignedOffset: start,
       unassignedHasMore: start + limit < allUnassigned.length,
       diagnostics: {
-        exactIdentityBuckets: groups.size,
+        exactIdentityBuckets: [...groups.values()].reduce((n, g) => n + g.memberIds.length, 0),
+        consolidatedIdentities: groups.size,
         possibleSameNameDifferentDobGroups,
         exactKeyCollisions: 0,
       },
@@ -439,14 +596,27 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
     return sortedUnassigned(buildGroups().unassigned);
   }
 
-  function getIdentityDetail(identityId: string): IdentityDetail | undefined {
-    const { groups } = buildGroups();
+  function getIdentityDetail(
+    requestedId: string,
+    rears: RearLicenceEvidence[] = [],
+  ): (IdentityDetail & { rearLicences: PlacedRearLicence[] }) | undefined {
+    const snapshot = buildGroups();
+    const { groups, alias } = snapshot;
+    // A merged-away exact id (old bookmark, sidecar row) resolves to its profile.
+    const identityId = alias.get(requestedId) ?? requestedId;
     const group = groups.get(identityId);
     if (!group) return undefined;
 
     const documents: IdentityDocumentDetail[] = group.documents.map((document) => {
       const extraction = latestExtraction(document.id);
-      return { document, extraction: extraction ? extractionRepo.getFullResult(extraction.id) ?? null : null };
+      const full = extraction ? extractionRepo.getFullResult(extraction.id) ?? null : null;
+      const documentKind = classifyDocument({
+        filename: document.filename,
+        fieldNames: (full?.fields ?? []).filter((f) => f.correctedValue ?? f.value).map((f) => f.name),
+        rawText: full?.rawText,
+        modelType: (full?.metadata as { documentType?: unknown } | undefined)?.documentType,
+      });
+      return { document, extraction: full, documentKind };
     });
 
     // One row per field name: prefer an approved value over an unapproved one,
@@ -481,13 +651,19 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       ...toSummary(identityId, group),
       documents,
       fieldBreakdown: Array.from(bestByField.values()).sort(byCatalogueOrder),
-      photos: headshotService.photosForIdentity(identityId),
+      photos: photosForGroup(group),
+      rearLicences: applyPlacements(rears, placeRears(snapshot, rears)).filter((r) => r.identityId === identityId),
       keyIdentifiers: keyIdentifiersFor(documents),
       creditScore: creditScoreFor(documents),
     };
   }
 
-  return { listIdentities, listUnassigned, listIdentitiesAndUnassigned, getIdentityDetail };
+  /** Every rear-licence row with its current, live placement (see placeRears). */
+  function placeRearLicences(rears: RearLicenceEvidence[]): PlacedRearLicence[] {
+    return applyPlacements(rears, placeRears(buildGroups(), rears));
+  }
+
+  return { listIdentities, listUnassigned, listIdentitiesAndUnassigned, getIdentityDetail, placeRearLicences };
 }
 
 export type IdentityService = ReturnType<typeof createIdentityService>;
