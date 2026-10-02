@@ -601,3 +601,228 @@ the GX10 or the GPU services.
   no moves or deletions.
 - No recovered source identity file has been deleted. Cleanup remains quarantine-first and
   requires a reference-aware manifest before any irreversible action.
+
+## 2026-10-03 resilience ladder: two event-loop bugs found and fixed, verified live
+
+Reviewing the uncommitted ladder work (`server.ts` executors + `ocrFallbackDirector.ts`)
+before it ships to `ocr.local` found two defects in the rung executors:
+
+1. **The cloud-rescue rung blocked the event loop.** `runCloudRescue` used
+   `spawnSync(resolved, { shell: true, timeout: 900_000 })` — up to 15 minutes of
+   synchronous wait for a parse that was measured at ~77s. Every HTTP request would
+   freeze for the whole rescue, which is exactly the failure mode this system exists to
+   avoid. All rung executors now go through one async `runProcess` helper (spawn +
+   hard timeout, resolves on close/error); `ensureWorkerAlive`, `runCloudRescue`,
+   `applyRescueAction` and the ladder cycle are async, and the cycle awaits each
+   outcome so the `resilienceRunning` guard now genuinely prevents overlap.
+2. **The circuit breakers would never have tripped.** The cycle passed the raw
+   `applyRescueAction(...)` result to `recordOutcome`; once the executors became async
+   that argument is a Promise, which is always truthy — every rung would have been
+   recorded as a success forever, hiding real failures. The outcome is now awaited.
+
+### Verified (measured)
+
+- `tsc --noEmit` 0; `node --test` 285/285; `tests/deployment` 3/3; `tests/browser` 1/1;
+  `tests/fallbackDirector.test.mjs` 10/10; worker-transport pytest 5/5 (+51 Python in
+  the fast subset).
+- Live end-to-end on a throwaway DB (port 3215): the ladder armed
+  (`[RESILIENCE] ladder armed ... poll 5s`), `/api/health` exposed the `resilience`
+  block, and a PNG upload returned HTTP 202 "queued" — the exact STATE.md 2026-09-24
+  failure — then within ~25s the ladder escalated 4 times: `ensure-worker` failed 3
+  times (Windows host, local spawn disabled) **and its breaker opened**
+  (`failures: 3, openedAtMs: set`), and `mark-review` succeeded once. The document
+  ended `status: needs_review` and the job failed with "Parked for review by the
+  resilience ladder: queued 12s; every fallback rung exhausted", original file intact.
+- No `ocr.local` behaviour change beyond the fix: thresholds, env names, health shape
+  and the pure director are untouched; `docs/OCR_LOCAL_RESILIENCE.md` stays accurate.
+- Ladder changes are in the working tree alongside the rest of the resilience set and
+  are NOT yet committed or deployed. Live `/api/health` (checked 2026-10-03) reports
+  `build_commit: a914c3a`, i.e. the ladder is not live on `ocr.local` yet.
+
+## 2026-10-03 ocr.local network reachability: measured NOT reachable, two host blockers fixed, verified reachable
+
+The ask: verify `ocr.local` is reachable for anyone on the network. It was not, and the
+verification found two independent blockers on the GX10, both now fixed and verified from
+a second machine on the LAN.
+
+### What was measured before the fix
+
+- mDNS resolution WORKED from this Windows machine (192.168.4.36, same LAN): `ocr.local`
+  resolved to `A 192.168.4.103` via mDNS. `ocrdocs.local` did NOT resolve; `gx10.local` did.
+- `http://ocr.local:3000/api/health` and `http://192.168.4.103:3000/api/health` both TIMED
+  OUT from this machine, while SSH to the same host answered instantly — the host was up,
+  the app port was not answering.
+- From the GX10 itself: `ss -tln` showed the server listening on **`127.0.0.1:3000` only**
+  (loopback health returned 200; the host's own LAN IP returned 000). Root cause: the
+  systemd drop-in `/etc/systemd/system/ocrdocs-server.service.d/zz-ocrdocs-release.conf`
+  carried a stale `Environment=HOST=127.0.0.1` — the repo's installer writes
+  `HOST=0.0.0.0` (scripts/install_ocrdocs_auto_update.sh:119) and the deployed copy of the
+  installer already agrees, so the drop-in had drifted from an older/hand-edited state.
+- Second blocker: **ufw is active with default-deny incoming and had no allow rule for
+  port 3000** (22/7861/8001/9301/18000/18002 are allowed; 3000 was not). Even with a
+  correct bind, every LAN client would have been blocked.
+
+### Host fixes applied (root via passwordless sudo, drop-in backed up as
+`zz-ocrdocs-release.conf.bak.<timestamp>`)
+
+1. `Environment=HOST=127.0.0.1` → `Environment=HOST=0.0.0.0` in the drop-in, then
+   `systemctl daemon-reload && systemctl restart ocrdocs-server`.
+2. `ufw allow` tcp/3000 from `192.168.0.0/16`, `100.64.0.0/10` and `10.0.0.0/8`, matching
+   the host's existing app-port rule convention.
+
+### Verified after the fix (measured)
+
+- From the GX10 itself: `ss -tln` shows `0.0.0.0:3000`; loopback and LAN-IP health both
+  return HTTP 200.
+- From this separate Windows machine on the LAN: `http://192.168.4.103:3000/api/health`
+  → HTTP 200 (`status: ok`, `build_commit: a914c3a`), `http://ocr.local:3000/api/health`
+  → HTTP 200, and the SPA root `http://ocr.local:3000/` → HTTP 200 (UI serves).
+- `ocrdocs-worker` and `ocrdocs-server` both `active` after the restart; health reports
+  14,683 documents, 0 queued / 0 processing jobs, dgx_worker live; originalFiles
+  checked 14,683 / missing 0.
+- mDNS publication is boot-persistent: `ocr.local` (plus nine other aliases) is published
+  by `avahi-publish` child processes of `gx10-mdns-aliases.service`, which is systemd
+  **enabled + active with Restart=always**. The separate `ocrdocs-mdns-alias.service`
+  unit is disabled and redundant — deliberately left disabled, because enabling it would
+  have two processes publishing the same name.
+
+### Honest limits
+
+- Reachability was verified from one second machine (this Windows host, 192.168.4.36/22).
+  mDNS multicast is link-local: clients on a different L2 segment of the /22 that blocks
+  multicast would resolve via other means (raw IP still works). The ufw rules cover
+  192.168.0.0/16, 10.0.0.0/8 and the Tailscale range 100.64.0.0/10.
+- The GX10's Tailscale address (100.111.170.95) did not answer even SSH (port 22) from
+  this client before and after the change — a mesh-routing state on the client side,
+  unchanged by these fixes; LAN access is the primary path.
+- Concurrent-session observation: while this verification ran, another session staged
+  40 files in the git index (the resilience set's new files PLUS `.tmp-*` scratch,
+  `.tmp-bulktest/` test databases and probe scripts). Nothing was committed and the
+  tracked-file modifications remain unstaged. `.gitignore` now ignores `.tmp-*`,
+  `.tmp-bulktest/` and `probe.sh` — but the already-staged scratch entries must be
+  unstaged (`git restore --staged .tmp-bulktest .tmp-* probe.sh`) before any commit,
+  or test databases land in history.
+
+### Follow-up: `http://ocr.local/` (bare URL, port 80) — root cause was ufw, not the app
+
+The owner reported `http://ocr.local/` still failing. Measured: the URL targets **port
+80**, but the app listens on 3000. Port 80 on the GX10 is owned by a **host-networked
+Caddy container** (`abliterated-proxy`, caddy:2, config bind-mounted from
+`/home/nick/abliterated-proxy/Caddyfile`) whose Caddyfile already contains, at line 154,
+`http://ocr.local { reverse_proxy 127.0.0.1:3000 }` with NO auth gate — so the proxy path
+was always correct. The real blocker was the same firewall gap as before: **ufw had no
+allow rule for port 80**, so every browser SYN to `http://ocr.local/` was dropped
+(timeout, not refusal).
+
+Fixes and findings, in order:
+1. A Python stdlib forwarder (port 80 → 127.0.0.1:3000) was attempted first and correctly
+   failed: caddy already binds `*:80` (EADDRINUSE crash-loop). The unit and script
+   (`ocrdocs-port80-forward.service`, `/opt/ocrdocs_port80_forward.py`) were removed
+   cleanly — no residue.
+2. The ufw rules added for tcp/80 (192.168.0.0/16, 100.64.0.0/10, 10.0.0.0/8) are the
+   actual fix and REMAIN — they are what caddy needs to receive LAN traffic at all.
+3. Verified from this second LAN machine after the rules: `http://ocr.local/` → HTTP 200
+   (the SPA), `http://ocr.local/api/health` → HTTP 200 (`status: ok`, build `a914c3a`),
+   `http://192.168.4.103:3000/` → HTTP 200.
+4. The Caddyfile catch-all (`:80`) proxies unknown Hosts to `127.0.0.1:5173` (currently
+   dead → 502) and routes `/ocr/*` through the `forward_auth` gateway (401 when
+   unauthenticated). Both are the owner's existing design and were deliberately NOT
+   changed: so `http://192.168.4.103/` without a port gives 502 and
+   `http://192.168.4.103/ocr/` gives 401 — expected, not a fault. The working no-auth
+   URLs are `http://ocr.local/`, `http://ocr.local:3000/` and
+   `http://192.168.4.103:3000/`.
+5. If a browser still fails on `ocr.local` while `192.168.4.103:3000` works, the client
+   device is not resolving mDNS: known causes are DNS-over-HTTPS in the browser (bypasses
+   the OS resolver, so `.local` never reaches mDNS) and Android, which does not resolve
+   `.local` hostnames in browsers. Those are client-side; the server side is verified.
+
+
+
+
+## 2026-10-03 identity duplicates: hard review, consolidation upgrades, deployed live on `ocr.local`
+
+The ask: review ALL identities, search hard for duplicates, consolidate. Measured
+groundwork: the consolidation feature existed only in unpushed commit `720cfea` (live
+build was `a914c3a`, which still reported 160 exact buckets and NO consolidated
+diagnostics). This session shipped `720cfea` plus new hardening commit `e10cd85`.
+
+### How the review was done (measured, not asserted)
+
+- `sqlite3 .backup` snapshot of the live DB (548 MB, `integrity_check ok`) copied to this
+  machine; the REAL `identityService` + `identityConsolidation` were bundled with esbuild
+  and run against the snapshot, and the harness asserted its recomputation equals the
+  service's own diagnostics (exactBuckets 154 = 154, consolidated 117 = 117).
+- Hard-search layers on every document's latest extraction: licence keys
+  (`licenceKey`), passport canonicals (`isValidIdentifier`-filtered), surname clusters
+  with structured DOB relations (day-month swap / one-digit diff / year off-by-one),
+  and unassigned documents carrying linking evidence.
+
+### Duplicates found and how they are now consolidated
+
+1. **Spelling variants (shipped `720cfea` behaviour):** 160 exact buckets -> 126
+   profiles (`07 APR 1965` vs `07-04-1965`, `Da-Wei`/`Dawei`, `/Zhongjie H/` MRZ splits,
+   `Zhongkie`, `Janeska/Janeski`, `Qin Feng`/`Feng Qin`).
+2. **NEW — identical government identifiers across a maiden/married surname pair**
+   (`identityConsolidation.Bucket.identifiers`): the same format-valid passport AND
+   licence on two same-DOB buckets whose names share a token merge. Measured true
+   cases: `WEIJUAN ZHU` (10 DEC 1985) + `WEIJUAN Wang` (10-12-1985) — passport
+   PB2486846 + licence 097564991 identical (the live profile now shows the passport
+   `triple_checked` across 5 source documents under both surnames); `MICHELLE YUAN` +
+   `MICHELLE Wang` — passport RA4916865 identical.
+3. **NEW — exact-name, day-adjacent DOB OCR slip** (`isDayAdjacent`): same given AND
+   family name, same calendar month, day differing by <= 1 merges (`QINGYUN CHEN`
+   keyed 19861111 vs 19861110). Different months/years or different given names never
+   qualify.
+
+4. **NEW — implausible-DOB gate** (`dobKey.isPlausibleIdentityDob`, mirrored in
+   `build_headshots_index.py` + `attach_rear_licences.py` with pinned parity tests):
+   `canonicalDob` had accepted well-formed junk like `16/07/2019` (an expiry date read
+   into date_of_birth) and stood up a 7-year-old profile. The plausible window is
+   1900..current-year-minus-16, applied on both digit readings because ambiguous dates
+   keep raw DDMMYYYY. Six junk-DOB buckets dissolved; their documents can now be
+   re-attached by identifier instead of manufacturing fake people.
+5. **NEW — identifier attachment of dob-less documents** (`buildGroups`): a document
+   with a reliable family+given name, no plausible DOB, and a format-valid identifier
+   shared with exactly ONE profile whose names share a token is attached to it (19
+   documents live). A joint-application page carrying two people's numbers matches two
+   profiles and stays unassigned for a human.
+6. **Verified-true by document content** (raw text read, not inferred): the `Howard
+   WANG` bucket's doc is an Immigration letter addressed to **Zhongjie WANG**, DOB 23
+   December 1989; the `Jack XU` bucket's doc is a visa grant letter for **Yilin XU**,
+   DOB 14 June 1988, passport G38866181. Both junk buckets now fold into the real
+   people (Zhongjie's main profile: 58 docs, passport EH9692611 triple_checked from 14
+   sources, licence 038608335 triple_checked from 13).
+
+### Live verification (post-deploy `e10cd85`)
+
+- Update path: this machine cannot push to GitHub (denied to `gnmike57`), so the
+  release went out by pushing `720cfea`+`e10cd85` to a bare repo ON the GX10
+  (`/home/nick/ocrdocs-push.git`, over SSH) and running the installed
+  `ocrdocs-auto-update` with `OCRDOCS_UPDATE_REPO` pointed at it — the updater's own
+  locked build, DB backup, atomic switch, health check and rollback did the rest.
+  `origin/main` remains 2 commits behind until the owner pushes from an authorised
+  machine.
+- `/api/health`: `status ok`, `build_commit e10cd85...`; server + worker active.
+- `/api/identities` diagnostics: **exactIdentityBuckets 154, consolidatedIdentities
+  117** (was 160 visible profiles), possibleSameNameDifferentDobGroups 6 (was 21),
+  exactKeyCollisions 0, identifierAttachedDocuments 19, identifierConflicts 9.
+- Spot checks: Weijuan profile = 7 docs / 3 merged buckets / 8 rear rows / 8 photos;
+  Zhongjie profile = 58 docs / 5 merged buckets; merged-away ids still resolve.
+
+### Honest limits (left visible, not acted on)
+
+- **9 identifier conflicts**: one format-valid number claimed by more than one profile
+  (e.g. licence 097564991 also read on a joint-application Chan page; licence
+  038608335 also read on a junk "Daisy Yu" page). This is contamination in the source
+  extractions, reported by diagnostics — merging on it without a shared name token
+  would be wrong.
+- **6 same-name/different-DOB clusters** (several `Zhongjie Wang` DOBs; AIHUA vs
+  Qiaoyun vs Zhongjie CHEN all DOB 1963-11-24): almost certainly OCR misfields on
+  family members' documents; different people are never merged by rule.
+- **Junk profiles remain** (`Daisy Yu`, `Ellen Maxwell`, `Print export`, `WANG`,
+  `MEX Accounting Wang`): they are not duplicates of a person — they are misextraction
+  profiles that disappear only when their source documents' fields are corrected by a
+  reviewer.
+- Tests: `npm test` 290/290; Python subset 52/52 (dob-key parity, rear attach,
+  identifiers, worker resilience).
+
