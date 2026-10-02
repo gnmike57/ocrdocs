@@ -55,6 +55,24 @@ function closeEnough(a: string, b: string): 'exact' | 'fuzzy' | false {
   return false;
 }
 
+/** Lowercase letters-only join of a name, for exact-name bucket keys. */
+function normalizeNameKey(value: string): string {
+  return nameTokens(value).join('');
+}
+
+/**
+ * True when two DOB keys are the same calendar month and at most one day
+ * apart — the single date-digit OCR slip that was measured on this corpus
+ * (`11 Nov 1986` keyed as 19861111 vs `10 Nov 1986` keyed as 19861110).
+ * Unparseable or differently-shaped keys never count as adjacent.
+ */
+function isDayAdjacent(a: string, b: string): boolean {
+  if (a === b) return false;
+  if (a.length !== 8 || b.length !== 8 || !/^\d+$/.test(a) || !/^\d+$/.test(b)) return false;
+  if (a.slice(0, 6) !== b.slice(0, 6)) return false;
+  return Math.abs(Number(a.slice(6)) - Number(b.slice(6))) <= 1;
+}
+
 /**
  * Day-first DOB key. Unlike canonicalDob (which keeps an ambiguous numeric
  * date as raw digits so two different people can never collide on the bare
@@ -129,6 +147,16 @@ export interface Bucket extends NameParts {
   id: string;
   dob: string;
   size: number;
+  /**
+   * Format-valid government identifiers (licence + passport keys) observed on
+   * this bucket's documents. Present only when the caller has them; identical
+   * government-issued numbers are person-unique, so a shared identifier between
+   * two same-DOB buckets whose names disagree only on the SURNAME (maiden vs
+   * married name) is strong enough evidence to merge — but only when the names
+   * still share a token, so a reference document that merely mentions another
+   * person's number can never weld two different people together.
+   */
+  identifiers?: ReadonlySet<string>;
 }
 
 /**
@@ -167,11 +195,33 @@ export function consolidateBuckets(buckets: Bucket[]): Map<string, string> {
     parent.set(keep === ra ? rb : ra, keep);
   };
   const nameless = (b: Bucket) => nameTokens(b.givenNames).length === 0;
+  const sharesNameToken = (a: Bucket, b: Bucket): boolean => {
+    const ta = new Set([...nameTokens(a.givenNames), ...nameTokens(a.familyName)]);
+    for (const t of [...nameTokens(b.givenNames), ...nameTokens(b.familyName)]) {
+      if (ta.has(t)) return true;
+    }
+    return false;
+  };
   for (const list of byDob.values()) {
     const named = list.filter((b) => !nameless(b));
     for (let i = 0; i < named.length; i += 1) {
       for (let j = i + 1; j < named.length; j += 1) {
         if (namesCompatible(named[i], named[j])) union(named[i].id, named[j].id);
+      }
+    }
+    // Same-DOB buckets sharing a format-valid government identifier merge when
+    // their names still share a token: one person recorded under two surnames
+    // (maiden/married) with the same passport and licence. A reference document
+    // that merely mentions somebody else's number has no shared name token, so
+    // it cannot weld two different people together.
+    for (let i = 0; i < named.length; i += 1) {
+      for (let j = i + 1; j < named.length; j += 1) {
+        const a = named[i];
+        const b = named[j];
+        if (!a.identifiers || !b.identifiers) continue;
+        let shared = false;
+        for (const id of a.identifiers) if (b.identifiers.has(id)) { shared = true; break; }
+        if (shared && sharesNameToken(a, b)) union(a.id, b.id);
       }
     }
     // A bucket with only a family name matches every same-surname person with
@@ -180,6 +230,29 @@ export function consolidateBuckets(buckets: Bucket[]): Map<string, string> {
     for (const bare of list.filter(nameless)) {
       const roots = new Set(named.filter((b) => namesCompatible(bare, b)).map((b) => find(b.id)));
       if (roots.size === 1) union(bare.id, [...roots][0]);
+    }
+  }
+
+  // Day-adjacent DOBs under an EXACT name match are one person with an OCR slip
+  // in a single date digit (measured: `11 Nov 1986` vs `10 Nov 1986` on the same
+  // name). This pass is deliberately narrower than namesCompatible — both the
+  // given and family names must match exactly — and only ever moves the day by
+  // one, so two genuinely different people (siblings, repeated common names)
+  // with different months or years stay separate.
+  const byName = new Map<string, Bucket[]>();
+  for (const b of buckets) {
+    if (nameless(b)) continue;
+    const key = `${normalizeNameKey(b.familyName)}|${normalizeNameKey(b.givenNames)}`;
+    const list = byName.get(key);
+    if (list) list.push(b);
+    else byName.set(key, [b]);
+  }
+  for (const list of byName.values()) {
+    if (list.length < 2) continue;
+    for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length; j += 1) {
+        if (isDayAdjacent(looseDobKey(list[i].dob), looseDobKey(list[j].dob))) union(list[i].id, list[j].id);
+      }
     }
   }
   const result = new Map<string, string>();

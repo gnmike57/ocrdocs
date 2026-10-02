@@ -17,11 +17,11 @@ import type { ExtractionRepo } from '../db/repositories/extractionRepo';
 import type { DocumentRow } from '../db/contracts';
 import type { HeadshotService, IdentityPhoto } from './headshotService';
 import { BANK_FIELD_DEFINITIONS, CORE_IDENTIFIER_DEFINITIONS } from '../../src/data/bankFields';
-import { canonicalDob, isReliableDob } from './dobKey';
+import { canonicalDob, isPlausibleIdentityDob, isReliableDob } from './dobKey';
 import { addressKey, consolidateBuckets, licenceKey, looseDobKey, nameTokens } from './identityConsolidation';
 import type { RearLicenceEvidence } from './rearLicenceService';
 import { classifyDocument, type DocumentKind } from './documentKind';
-import { canonicaliseIdentifier, tierExplanation, verificationTier } from './identifierKey';
+import { canonicaliseIdentifier, isValidIdentifier, tierExplanation, verificationTier } from './identifierKey';
 
 /**
  * The `fields` table stores each row's human-readable display name (e.g.
@@ -346,12 +346,33 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
     /** Document id -> consolidated id, for documents that belong to a person. */
     documentIdentity: Map<string, string>;
     /** Latest linking fields for every document, grouped or not. */
-    linkFields: Map<string, { family: string; dob: string; licence: string; address: string }>;
+    linkFields: Map<string, { family: string; dob: string; licence: string; passport: string; address: string }>;
+    /** Documents attached to a profile by identifier evidence in this snapshot. */
+    attachedDocumentIds: string[];
+    /** Consolidated id -> the format-valid identifiers its documents carry. */
+    clusterIdentifiers: Map<string, Set<string>>;
   }
+
+  /**
+   * The format-valid government identifiers a document carries on its latest
+   * extraction. These are person-unique numbers, so they are the strongest
+   * linking evidence this pipeline has — used both for consolidating buckets
+   * (maiden/married surnames) and for attaching dob-less documents.
+   */
+  function documentIdentifiers(fields: ReturnType<ExtractionRepo['getFields']>): Set<string> {
+    const out = new Set<string>();
+    const licence = licenceKey(fieldValue(fields, LICENCE_NUMBER_FIELD));
+    if (licence) out.add(licence);
+    const passportCanonical = canonicaliseIdentifier(fieldValue(fields, PASSPORT_FIELD));
+    if (passportCanonical && isValidIdentifier('passport', passportCanonical)) out.add(passportCanonical);
+    return out;
+  }
+
 
   function buildGroups(): GroupSnapshot {
     const exact = new Map<string, IdentityGroup>();
     const unassigned: UnassignedDocument[] = [];
+    const unassignedRows: DocumentRow[] = [];
     const linkFields: GroupSnapshot['linkFields'] = new Map();
     const documents = documentRepo.getAll();
     // One bounded, set-based read replaces the previous two SQLite queries per
@@ -363,13 +384,19 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       DATE_OF_BIRTH_FIELD,
       LICENCE_NUMBER_FIELD,
       ADDRESS_FIELD,
+      PASSPORT_FIELD,
     ]);
+
+    const park = (doc: DocumentRow, photos: ReturnType<HeadshotService['photosForDocument']>) => {
+      unassigned.push({ id: doc.id, filename: doc.filename, mimeType: doc.mime_type, status: doc.status, uploadedAt: doc.uploaded_at, photos });
+      unassignedRows.push(doc);
+    };
 
     for (const doc of documents) {
       const snapshot = latest.get(doc.id);
       const photos = headshotService.photosForDocument(doc.id);
       if (!snapshot) {
-        unassigned.push({ id: doc.id, filename: doc.filename, mimeType: doc.mime_type, status: doc.status, uploadedAt: doc.uploaded_at, photos });
+        park(doc, photos);
         continue;
       }
 
@@ -377,15 +404,22 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       const givenNames = fieldValue(fields, GIVEN_NAMES_FIELD);
       const familyName = fieldValue(fields, FAMILY_NAME_FIELD);
       const dob = fieldValue(fields, DATE_OF_BIRTH_FIELD);
+      const licence = licenceKey(fieldValue(fields, LICENCE_NUMBER_FIELD));
+      const passportCanonical = canonicaliseIdentifier(fieldValue(fields, PASSPORT_FIELD));
+      const passport =
+        passportCanonical && isValidIdentifier('passport', passportCanonical) && passportCanonical !== licence
+          ? passportCanonical
+          : '';
       linkFields.set(doc.id, {
         family: nameTokens(familyName).join(''),
         dob: isReliableDob(dob) ? looseDobKey(dob) : '',
-        licence: licenceKey(fieldValue(fields, LICENCE_NUMBER_FIELD)),
+        licence,
+        passport,
         address: addressKey(fieldValue(fields, ADDRESS_FIELD)),
       });
 
-      if (!familyName || !dob || !isReliableDob(dob)) {
-        unassigned.push({ id: doc.id, filename: doc.filename, mimeType: doc.mime_type, status: doc.status, uploadedAt: doc.uploaded_at, photos });
+      if (!familyName || !dob || !isReliableDob(dob) || !isPlausibleIdentityDob(dob)) {
+        park(doc, photos);
         continue;
       }
 
@@ -401,9 +435,28 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
 
     // Fold spelling variants of the same person into one profile. The profile
     // keeps the id, name and DOB of its largest exact bucket.
+    const bucketIdentifiers = new Map<string, Set<string>>();
+    for (const [id, group] of exact) {
+      const ids = new Set<string>();
+      for (const doc of group.documents) {
+        const lf = linkFields.get(doc.id);
+        if (!lf) continue;
+        if (lf.licence) ids.add(lf.licence);
+        if (lf.passport) ids.add(lf.passport);
+      }
+      if (ids.size > 0) bucketIdentifiers.set(id, ids);
+    }
     const clusterOf = consolidateBuckets(
-      [...exact.entries()].map(([id, g]) => ({ id, givenNames: g.givenNames, familyName: g.familyName, dob: g.dob, size: g.documents.length })),
+      [...exact.entries()].map(([id, g]) => ({
+        id,
+        givenNames: g.givenNames,
+        familyName: g.familyName,
+        dob: g.dob,
+        size: g.documents.length,
+        identifiers: bucketIdentifiers.get(id),
+      })),
     );
+
     const groups = new Map<string, IdentityGroup>();
     const alias = new Map<string, string>();
     for (const [id, group] of exact) {
@@ -424,7 +477,61 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       for (const doc of group.documents) documentIdentity.set(doc.id, id);
     }
 
-    return { groups, unassigned, alias, documentIdentity, linkFields };
+    // Identifier-based attachment of dob-less documents. A document whose
+    // latest extraction has a reliable family+given name but no plausible DOB
+    // still carries its own government identifiers; when exactly ONE profile
+    // shares one of those numbers AND the names share a token, the document
+    // belongs to that person. A contaminated joint-application page (two
+    // people's numbers) matches more than one profile and stays unassigned
+    // for a human, as does anything with no unique identifier evidence.
+    const clusterIdentifiers = new Map<string, Set<string>>();
+    for (const [id, ids] of bucketIdentifiers) {
+      const root = clusterOf.get(id) ?? id;
+      const target = clusterIdentifiers.get(root) ?? new Set<string>();
+      for (const identifier of ids) target.add(identifier);
+      clusterIdentifiers.set(root, target);
+    }
+    const attachedDocumentIds: string[] = [];
+    const stillUnassigned: UnassignedDocument[] = [];
+    for (let i = 0; i < unassignedRows.length; i += 1) {
+      const row = unassignedRows[i];
+      const snapshot = latest.get(row.id);
+      const fields = snapshot?.fields;
+      const givenTokens = fields ? nameTokens(fieldValue(fields, GIVEN_NAMES_FIELD)) : [];
+      const familyTokens = fields ? nameTokens(fieldValue(fields, FAMILY_NAME_FIELD)) : [];
+      const docIdentifiers = fields ? documentIdentifiers(fields) : new Set<string>();
+      if (givenTokens.length === 0 || familyTokens.length === 0 || docIdentifiers.size === 0) {
+        stillUnassigned.push(unassigned[i]);
+        continue;
+      }
+      const candidates = new Set<string>();
+      for (const [root, ids] of clusterIdentifiers) {
+        let shared = false;
+        for (const identifier of docIdentifiers) {
+          if (ids.has(identifier)) { shared = true; break; }
+        }
+        if (!shared) continue;
+        for (const memberId of groups.get(root)?.memberIds ?? []) {
+          const bucket = exact.get(memberId);
+          if (!bucket) continue;
+          const tokens = new Set([...nameTokens(bucket.givenNames), ...nameTokens(bucket.familyName)]);
+          if (givenTokens.some((t) => tokens.has(t)) || familyTokens.some((t) => tokens.has(t))) {
+            candidates.add(root);
+            break;
+          }
+        }
+      }
+      if (candidates.size === 1) {
+        const root = [...candidates][0];
+        groups.get(root)!.documents.push(row);
+        documentIdentity.set(row.id, root);
+        attachedDocumentIds.push(row.id);
+      } else {
+        stillUnassigned.push(unassigned[i]);
+      }
+    }
+
+    return { groups, unassigned: stillUnassigned, alias, documentIdentity, linkFields, attachedDocumentIds, clusterIdentifiers };
   }
 
   /** Verified photos for every exact bucket folded into a profile, de-duplicated. */
@@ -553,7 +660,7 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
    * twice and briefly expose mismatched counts while the second scan ran.
    */
   function listIdentitiesAndUnassigned(unassignedLimit = 200, unassignedOffset = 0) {
-    const { groups, unassigned } = buildGroups();
+    const { groups, unassigned, clusterIdentifiers, attachedDocumentIds } = buildGroups();
     const allUnassigned = sortedUnassigned(unassigned);
     const start = Math.max(0, unassignedOffset);
     const limit = Math.max(0, unassignedLimit);
@@ -562,7 +669,8 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       unassignedByStatus[document.status] = (unassignedByStatus[document.status] ?? 0) + 1;
     }
     // Count, but never merge, same-name/different-DOB clusters. They may be
-    // different people; consolidation only folds same-DOB spelling variants.
+    // different people; consolidation only folds same-DOB spelling variants,
+    // identifier-backed maiden/married variants, and single-digit DOB slips.
     const byName = new Map<string, Set<string>>();
     for (const group of groups.values()) {
       const key = `${normalizeText(group.familyName)}|${normalizeText(group.givenNames)}`;
@@ -572,6 +680,18 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
     }
     const possibleSameNameDifferentDobGroups = [...byName.values()]
       .filter((dobs) => dobs.size > 1).length;
+    // Identifier hygiene for the operator: a format-valid government number
+    // claimed by more than one profile is contamination (a joint application
+    // or a reference document), reported rather than acted on.
+    const identifierToClusters = new Map<string, Set<string>>();
+    for (const [root, ids] of clusterIdentifiers) {
+      for (const identifier of ids) {
+        const set = identifierToClusters.get(identifier) ?? new Set<string>();
+        set.add(root);
+        identifierToClusters.set(identifier, set);
+      }
+    }
+    const identifierConflicts = [...identifierToClusters.values()].filter((set) => set.size > 1).length;
     return {
       identities: identitySummaries(groups),
       unassigned: allUnassigned.slice(start, start + limit),
@@ -584,6 +704,8 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
         consolidatedIdentities: groups.size,
         possibleSameNameDifferentDobGroups,
         exactKeyCollisions: 0,
+        identifierAttachedDocuments: attachedDocumentIds.length,
+        identifierConflicts,
       },
     };
   }

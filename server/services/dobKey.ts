@@ -200,3 +200,25 @@ export function canonicalDob(value: string): string {
 
   return digitsOnly(raw);
 }
+
+/**
+ * Whether a DOB is plausible as a person's birth date in this corpus: an adult
+ * banking/mortgage intake (every document is a living adult's identity record).
+ * `isReliableDob` accepts any well-formed date, but a well-formed `2019-07-16`
+ * read into a date_of_birth field is a misfield (an expiry or issue date), and
+ * keying it manufactures a 7-year-old identity bucket. Documents whose DOB is
+ * implausible fall back to identifier-based attachment instead of standing up
+ * their own profile. Bound: 1900 .. current year minus 16.
+ */
+export function isPlausibleIdentityDob(value: string): boolean {
+  const canonical = canonicalDob(value);
+  if (canonical.length !== 8 || !/^\d{8}$/.test(canonical)) return false;
+  const youngest = new Date().getUTCFullYear() - 16;
+  const plausible = (year: number) => year >= 1900 && year <= youngest;
+  // canonicalDob returns YYYYMMDD for unambiguous forms, but the raw DDMMYYYY
+  // digits when both leading components are <= 12 (deliberately ambiguous). The
+  // year is therefore the leading or the trailing four digits; the value is
+  // plausible when the reading that carries a real birth year does. A junk
+  // string like `12/12/1212` fails both readings.
+  return plausible(Number(canonical.slice(0, 4))) || plausible(Number(canonical.slice(4)));
+}

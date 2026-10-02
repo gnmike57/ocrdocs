@@ -17,7 +17,14 @@ await esbuild.build({
 const { consolidateBuckets, looseDobKey, namesCompatible, licenceKey } = await import(pathToFileURL(out).href);
 
 let n = 0;
-const b = (givenNames, familyName, dob, size = 1) => ({ id: `id${n++}`, givenNames, familyName, dob, size });
+const b = (givenNames, familyName, dob, size = 1, identifiers = []) => ({
+  id: `id${n++}`,
+  givenNames,
+  familyName,
+  dob,
+  size,
+  ...(identifiers.length ? { identifiers: new Set(identifiers) } : {}),
+});
 const clusters = (buckets) => {
   const m = consolidateBuckets(buckets);
   const groups = new Map();
@@ -71,3 +78,52 @@ test("licence numbers compare as alphanumerics without state suffix", () => {
   assert.equal(licenceKey("P5151420"), "P5151420");
   assert.equal(licenceKey("gov au"), "");
 });
+
+test("identical government identifiers merge a maiden/married surname pair", () => {
+  // Measured on the live corpus: one person, same DOB, same passport AND the
+  // same licence, recorded under both her maiden and married surnames.
+  const got = clusters([
+    b("Weijuan", "Zhu", "10 DEC 1985", 5, ["PB2486846", "097564991"]),
+    b("Weijuan", "Wang", "10-12-1985", 1, ["PB2486846", "097564991"]),
+    b("Michelle", "Yuan", "17 APR 1964", 1, ["RA4916865"]),
+    b("Michelle", "Wang", "17-04-1964", 1, ["RA4916865"]),
+  ]);
+  assert.equal(got.length, 2, got.join(" | "));
+  assert.ok(got.some((g) => g.includes("Weijuan Zhu") && g.includes("Weijuan Wang")));
+  assert.ok(got.some((g) => g.includes("Michelle Yuan") && g.includes("Michelle Wang")));
+});
+
+test("a shared identifier without a shared name token must NOT merge", () => {
+  // A reference/sample document can mention another person's passport; the
+  // names share nothing, so the buckets stay separate (Ellen Maxwell's doc
+  // carrying Tyler Wang's passport on the live corpus).
+  assert.equal(
+    clusters([
+      b("Tyler Hongcheng", "Wang", "23-12-1989", 6, ["PB2337720"]),
+      b("Ellen", "Maxwell", "23-12-1989", 1, ["PB2337720"]),
+    ]).length,
+    2,
+  );
+});
+
+test("identifiers only help when they actually match", () => {
+  assert.equal(
+    clusters([
+      b("Weijuan", "Zhu", "10 DEC 1985", 5, ["PB2486846"]),
+      b("Weijuan", "Wang", "10-12-1985", 1, ["EH9692611"]),
+    ]).length,
+    2,
+  );
+});
+
+test("an exact name with a one-day DOB slip merges (single date-digit OCR error)", () => {
+  // Measured: `QINGYUN CHEN` keyed 19861111 vs 19861110 — one digit of one
+  // field, everything else identical.
+  assert.equal(clusters([b("Qingyun", "Chen", "11 Nov 1986", 3), b("Qingyun", "Chen", "10-11-1986", 1)]).length, 1);
+  // Different months or years are NOT day-adjacent and stay separate.
+  assert.equal(clusters([b("Qingyun", "Chen", "11 Nov 1986", 3), b("Qingyun", "Chen", "11 Dec 1986", 1)]).length, 2);
+  assert.equal(clusters([b("Qingyun", "Chen", "11 Nov 1986", 3), b("Qingyun", "Chen", "10-11-1987", 1)]).length, 2);
+  // Different given names with the same surname are not an exact name match.
+  assert.equal(clusters([b("Zhongjie", "Wang", "11 Nov 1986", 3), b("Xiaoguang", "Wang", "10-11-1986", 1)]).length, 2);
+});
+

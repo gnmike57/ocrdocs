@@ -145,6 +145,21 @@ def normalize_text(value: str) -> str:
     return re.sub(r"\s+", " ", (value or "").strip().lower())
 
 
+def is_plausible_identity_dob(value: str) -> bool:
+    """Mirror server/services/dobKey.ts isPlausibleIdentityDob.
+
+    canonical_dob returns YYYYMMDD for unambiguous forms but raw DDMMYYYY
+    digits when both leading components are <= 12, so the birth year is the
+    leading or the trailing four digits. An adult banking corpus must not
+    manufacture identities from well-formed junk like a 2019 expiry date.
+    """
+    canonical = canonical_dob(value)
+    if len(canonical) != 8 or not canonical.isdigit():
+        return False
+    youngest = _dt.datetime.now(_dt.timezone.utc).year - 16
+    return any(1900 <= int(canonical[i:i + 4]) <= youngest for i in (0, 4))
+
+
 def identity_id(family: str, given: str, dob: str) -> str:
     key = f"{normalize_text(family)}|{normalize_text(given)}|{canonical_dob(dob)}"
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
@@ -245,7 +260,7 @@ def load_db(db_path: Path) -> tuple[dict[str, list[sqlite3.Row]], dict[str, dict
                     if value is not None and str(value).strip():
                         first[name] = str(value).strip()
             family, given, dob = first.get(FAMILY_FIELD, ""), first.get(GIVEN_FIELD, ""), first.get(DOB_FIELD, "")
-            if not family or not dob or not is_reliable_dob(dob):
+            if not family or not dob or not is_reliable_dob(dob) or not is_plausible_identity_dob(dob):
                 counts["documents_unassigned_identity"] += 1
                 continue
             docs[doc_id] = {"identityId": identity_id(family, given, dob), "filename": str(row["id"])}

@@ -8,6 +8,7 @@ identities in the loaded corpus.
 """
 from __future__ import annotations
 
+import datetime
 import sys
 from pathlib import Path
 
@@ -85,3 +86,25 @@ def test_identity_id_matches_across_spellings():
     assert a == b, "same person, two spellings, must share one identityId"
     # Different family stays distinct.
     assert app_identity_id("CHEN", "AIHUA", "24/11/1963") != app_identity_id("CHAN", "AIHUA", "24/11/1963")
+
+
+def test_is_plausible_identity_dob_mirrors_dobkey_ts():
+    """Parity with server/services/dobKey.ts isPlausibleIdentityDob.
+
+    Measured rationale: `16/07/2019` is a well-formed date that stood up a
+    7-year-old identity bucket on the live corpus (a misfield). The plausible
+    window is 1900 .. current UTC year minus 16, checked on either digit
+    reading because ambiguous dates keep raw DDMMYYYY digits.
+    """
+    from build_headshots_index import is_plausible_identity_dob
+
+    assert is_plausible_identity_dob("16/07/2019") is False
+    assert is_plausible_identity_dob("not a date") is False
+    assert is_plausible_identity_dob("") is False
+    assert is_plausible_identity_dob("23-12-1989") is True
+    assert is_plausible_identity_dob("24 NOV 1963") is True
+    youngest = datetime.datetime.now(datetime.timezone.utc).year - 16
+    assert is_plausible_identity_dob(f"01/01/{youngest}") is True
+    assert is_plausible_identity_dob(f"01/01/{youngest + 1}") is False
+    assert is_plausible_identity_dob("01/01/1899") is False
+

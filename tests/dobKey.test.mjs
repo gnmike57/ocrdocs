@@ -8,7 +8,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canonicalDob, isReliableDob } from '../server/services/dobKey.ts';
+import { canonicalDob, isPlausibleIdentityDob, isReliableDob } from '../server/services/dobKey.ts';
 
 test('canonicalDob - same date written differently collapses to one key', () => {
   const target = '19631124';
@@ -95,3 +95,20 @@ test('canonicalDob - two-digit year forms canonicalize when the day is provable'
   assert.equal(canonicalDob('14/06/88'), '19880614');
   assert.equal(canonicalDob('28 JUN 84'), '19840628');
 });
+
+test('isPlausibleIdentityDob gates junk birth dates that would manufacture identities', () => {
+  // Measured on the live corpus: `2019-07-16` keyed as a DOB stands up a
+  // 7-year-old profile from a misfield (an expiry/issue date). Such a value is
+  // well-formed but implausible for an adult banking corpus.
+  assert.equal(isPlausibleIdentityDob('16/07/2019'), false);
+  assert.equal(isPlausibleIdentityDob('not a date'), false);
+  assert.equal(isPlausibleIdentityDob(''), false);
+  assert.equal(isPlausibleIdentityDob('23-12-1989'), true);
+  assert.equal(isPlausibleIdentityDob('24 NOV 1963'), true);
+  // Boundary: the youngest plausible birth year is the current year minus 16.
+  const youngest = new Date().getUTCFullYear() - 16;
+  assert.equal(isPlausibleIdentityDob(`01/01/${youngest}`), true);
+  assert.equal(isPlausibleIdentityDob(`01/01/${youngest + 1}`), false);
+  assert.equal(isPlausibleIdentityDob('01/01/1899'), false);
+});
+

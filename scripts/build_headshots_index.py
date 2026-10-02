@@ -176,8 +176,24 @@ def identity_id_for(key: str) -> str:
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
 
 
-def app_identity_id(family: str, given: str, dob: str) -> str:
-    return identity_id_for(f"{normalize_text(family)}|{normalize_text(given)}|{canonical_dob(dob)}")
+def app_identity_id(family: str, given: str, str_dob: str) -> str:
+    return identity_id_for(f"{normalize_text(family)}|{normalize_text(given)}|{canonical_dob(str_dob)}")
+
+
+def is_plausible_identity_dob(value: str) -> bool:
+    """Mirror server/services/dobKey.ts isPlausibleIdentityDob.
+
+    canonicalDob returns YYYYMMDD for unambiguous forms but raw DDMMYYYY digits
+    when both leading components are <= 12; the year is therefore the leading or
+    the trailing four digits. An adult banking corpus must not stand up identity
+    buckets for well-formed junk like a 2019 expiry date misread as a birth date.
+    """
+    canonical = canonical_dob(value)
+    if len(canonical) != 8 or not canonical.isdigit():
+        return False
+    youngest = datetime.datetime.now(datetime.timezone.utc).year - 16
+    return any(1900 <= int(canonical[i:i + 4]) <= youngest for i in (0, 4))
+
 
 
 # --- app DB -> docId and per-doc identityId ------------------------------------
@@ -218,7 +234,7 @@ def load_app_state(db_path: str) -> Tuple[Dict[str, str], Dict[str, str]]:
             family = first.get(FAMILY_FIELD, "")
             given = first.get(GIVEN_FIELD, "")
             dob = first.get(DOB_FIELD, "")
-            if family and dob:
+            if family and dob and is_plausible_identity_dob(dob):
                 doc_identity[did] = app_identity_id(family, given, dob)
         return path_to_doc, doc_identity
     finally:
