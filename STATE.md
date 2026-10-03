@@ -826,3 +826,55 @@ diagnostics). This session shipped `720cfea` plus new hardening commit `e10cd85`
 - Tests: `npm test` 290/290; Python subset 52/52 (dob-key parity, rear attach,
   identifiers, worker resilience).
 
+
+### Follow-up same day: unsorted images — photo index re-key, dedup, and the timer rollback
+
+Continuation of the consolidation: clean up duplicate images and match up the unsorted
+ones (the evidence queue). Measured start: 330 evidence items (182 unassigned headshots,
+64 assigned, 11 needs-review, 40+33 rears).
+
+1. **Root cause of most photo mismatches:** the live headshot index
+   (`data/headshots/index.jsonl`, built 2026-09-24) referenced `doc_...` document ids
+   from the desktop-side ingest database — dead references the live app can never
+   resolve — and its `identityId` keys predate the consolidation. Verified by reading
+   the live index: galleries worked only through the (environment-independent) exact
+   id hashes; `photosForDocument` was always empty on the live app.
+2. **Deterministic re-key by content hash.** Every crop's source file was hashed
+   (514 files, 354 MB) and matched to the live document by `content_hash` — all 190
+   index records matched (no orphans). Each record was re-keyed to the CURRENT
+   consolidated profile id using the real bundled `identityService` (parity asserted:
+   154/117/19 exactly), and all 190 dead `docId`s were replaced with live document ids.
+   The corpus `subjects` field (78 records carry structured name+DOB, including
+   bilingual `爱华/AIHUA` forms) was used as a second matching pass: single-subject
+   records matching exactly one profile key to it; multi-subject records (54, e.g.
+   marriage certificates with two named people and two faces) are never auto-keyed.
+3. **Byte-identical duplicate crops swept** (sha256 over all 251 crop files): 6 groups,
+   8 duplicate entries removed from the INDEX (files stay on disk — never delete
+   source): Weijuan Zhu's passport crop under two folder names, a double-scanned page
+   in three applicants' sets, and one duplicate in `_unverified_review`.
+4. **Deployed + verified live:** evidence queue 330 -> **322** (unassigned headshots
+   182 -> 175, assigned 64, needs-review 11 -> 10); Weijuan Zhu's gallery 8 -> 12
+   photos, Zhongjie Wang's 8 -> 11; `GET /api/documents/:id` now returns the crop
+   photos for corpus documents (it never could before). Old index backed up as
+   `index.jsonl.bak.20261003-131339/-131617` on the GX10.
+5. **Incident caught and fixed — the updater timer rolled back the release.** Between
+   deployments the `ocrdocs-update.timer` fetched from GitHub (still 3 commits behind,
+   push denied to `gnmike57`) and switched the app back to `a914c3a`. Fixed by aiming
+   the updater at the on-host bare push repo: systemd drop-in
+   `/etc/systemd/system/ocrdocs-update.service.d/repo.conf` sets
+   `OCRDOCS_UPDATE_REPO=/home/nick/ocrdocs-push.git`, plus root `safe.directory` for
+   that path, and `/etc/default/ocrdocs-update` repointed (backup kept). Redeployed:
+   server + worker healthy on `5c1a848`, DB backup verified, subsequent timer runs
+   no-op on the same commit. **When GitHub access is restored, push `main` and remove
+   the drop-in + repoint the defaults file.**
+6. **Face matching status (honest):** no face-embeddings model exists in this repo and
+   the policy refuses visual-similarity-only assignments. The currently running GPU
+   models (qwen-abliterated 35B text MoE; UI-Venus 2-9B UI-screenshots VLM) cannot do
+   face verification. The remaining unsorted images are therefore: 175 unassigned
+   headshot crops whose source documents have no reliable name+DOB and no unique
+   identifier (114 fully; the rest ambiguous), 54 multi-subject records needing
+   per-face assignment, and 33 rear occurrences lacking their own corroborating OCR.
+   Options for the owner: review them in the evidence queue (built for this), or
+   deploy an insightface/arcface embedding matcher on the GX10 GPU as the next
+   capability — proposals only, human confirm, per the identity policy.
+
