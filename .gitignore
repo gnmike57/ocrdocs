@@ -37,3 +37,12 @@ Recovered_C/
 [Rr]ecovered*.rar
 [Rr]ecovered*.tar
 [Rr]ecovered*.tar.gz
+
+# Session scratch files and throwaway test sandboxes. These hold test databases,
+# fixtures and probe scripts; they are working tools, never source.
+.tmp-*
+.tmp-bulktest/
+.tmp-bulk-smoke.mjs
+probe.sh
+.ui-verify.mjs
+
