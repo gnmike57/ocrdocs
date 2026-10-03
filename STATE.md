@@ -1043,6 +1043,52 @@ fields, mistakes, or possible duplicate identities.
   Chen (0.664), Wright St Blackburn and Box Hill valuation crops -> their
   nearest profiles. Round 2: 1 more (0.872/0.075). Round 3: **0 new** —
   converged. 10 crops machine-assigned in total, every one recorded in
+
+### 2026-10-03 close: contested-identifier adjudications applied
+
+The contested-inspector teammate adjudicated all 9 contested shared values
+against the raw OCR text of every document carrying them (report preserved at
+`/tmp/contested-report.json` on the host, 15,683 bytes, database never mutated
+by the inspection). Decisive conclusions, each with quoted evidence:
+
+- **097564991 -> Weijuan Zhu** (credit report names WEIJUAN ZHU with this DL,
+  DOB 10 Dec 1985); the joint-application cross-block merge had put it on the
+  Yin Man Chan and "Wang" profiles.
+- **011912675 -> Qingyun Chen** (5/5 documents: the licence card itself, two
+  credit reports, the ViF report, the certified copy pairing it with her
+  passport MRZ); the surname-only "Wang" profile had stolen it.
+- **285571 is not a personal identifier at all** — it is the AFS Licence of
+  Auto & General Insurance Company Limited (ABN 42 111 586 353) from Budget
+  Direct PDS pages; applied: all such rows neutralised (corrected_value='',
+  validation_status='invalid') wherever they stand, including the three on
+  non-latest extractions the page still read. Diagnostics conflicts 8 -> 7.
+- **EA8991614 -> Ling Jiang** (her passport bio page + subclass 190 visa grant
+  notice); Benli Jiang's parent-form page had a contaminated stamp.
+- **0404226959 -> Yin Man Chan** (Applicant 1 block with her email); the
+  sibling loan-pack copy polluted the "Wang" profile.
+- **ED9305566 -> Yilin Xu** (her Chinese passport MRZ, VEVO check, pathology
+  patient line); Ellen Maxwell is the reporting pathologist on the letterhead,
+  not the holder.
+- **RB1061185 -> Erya Zhang** (both scans agree on DOB 08 FEB 1992, gender F,
+  Hubei); the ZHONGJIE given-name row on pdf_d7f3a8b38ad7 is self-flagged
+  invalid and contradicts gender F.
+- **G38866181 -> Yilin Xu** (her first passport; the 'Print Export' profile is
+  photo-viewer overlay junk — recommended for outright deletion).
+- **E16056243 -> Yu Xu** (letter recipient, visa notice, MRZ DOB 560414 all
+  agree); the surname-only "Xu" pile is a family fragment.
+
+**Root cause established:** the surname-only "Wang" and "Xu" fragment profiles
+originate in CROSS-BLOCK merges on joint forms — Applicant 1 / Applicant 2 /
+BROKER DECLARATION sections of one application were merged into single
+Frankenstein documents. The extraction layer should attribute identifier
+fields per form BLOCK (APPLICANT N markers), which is recorded as the next
+pipeline upgrade; until then the ownership rules (multi-document named-majority)
+and these reviewer-semantics purges keep the profiles honest.
+
+Final live state (build `b9ad2f6`, health ok): **108 identities, 7 contested
+identifiers (was 8), 15 badges, rears 55 assigned / 18 unplaced, 10
+face-assigned crops, 0 field-hygiene issues.**
+
   `data/headshots/face_applied.jsonl` with its similarity and margin; index
   backups stamped. 159 of 249 crops now surface suggestions in the evidence
   queue (16 suggested + 143 ambiguous). The ceiling is the REFERENCE base:
