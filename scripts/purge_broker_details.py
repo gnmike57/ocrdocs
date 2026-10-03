@@ -106,6 +106,7 @@ PURGE_FIELDS = (
     "Additional / Variable Income",
     "Personal Loans, Car Loans & HECS/HELP",
     "Business Structure / Entity Type",
+    "Rental Income (Gross / Net)",
 )
 
 _MONTHS = {
