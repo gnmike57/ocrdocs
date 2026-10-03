@@ -149,6 +149,13 @@ export interface IdentitySummary {
   /** Number of extracted head photos attached to this identity. */
   photoCount: number;
   previewDocuments: DocumentPreview[];
+  /**
+   * What has been READ for this one person: a format-valid driver's licence
+   * number attributed to exactly this identity, and the licence card number
+   * read off the card itself (an assigned rear occurrence whose document OCR
+   * carries the card's number).
+   */
+  licencesRead?: { licence: boolean; card: boolean };
 }
 
 /** One extracted head photo (face crop) attributed to an identity or document. */

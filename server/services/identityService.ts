@@ -18,7 +18,7 @@ import type { DocumentRow } from '../db/contracts';
 import type { HeadshotService, IdentityPhoto } from './headshotService';
 import { BANK_FIELD_DEFINITIONS, CORE_IDENTIFIER_DEFINITIONS } from '../../src/data/bankFields';
 import { canonicalDob, isPlausibleIdentityDob, isReliableDob } from './dobKey';
-import { addressKey, consolidateBuckets, licenceKey, looseDobKey, nameTokens } from './identityConsolidation';
+import { addressKey, consolidateBuckets, licenceKey, licenceKeysOf, looseDobKey, nameTokens } from './identityConsolidation';
 import type { RearLicenceEvidence } from './rearLicenceService';
 import { classifyDocument, type DocumentKind } from './documentKind';
 import { canonicaliseIdentifier, isValidIdentifier, tierExplanation, verificationTier } from './identifierKey';
@@ -98,6 +98,13 @@ export interface IdentitySummary {
    * includes identityId). Any of them resolves to this profile.
    */
   mergedIdentityIds: string[];
+  /**
+   * What has been READ for this one person: a format-valid driver's licence
+   * number attributed to exactly this identity, and the licence card number
+   * read off the card itself — an assigned rear occurrence whose document
+   * OCR carries the card's number.
+   */
+  licencesRead: { licence: boolean; card: boolean };
 }
 
 /** A rear-licence row as currently placed; `assignmentBasis` says why. */
@@ -126,7 +133,7 @@ function applyPlacements(rears: RearLicenceEvidence[], placements: Map<string, R
 /** Where a rear-licence row belongs right now, and why. */
 export interface RearPlacement {
   identityId: string | null;
-  basis: 'document' | 'stored_identity' | 'licence_number' | 'dob_and_name' | 'dob_and_address' | null;
+  basis: 'document' | 'stored_identity' | 'licence_number' | 'dob_and_name' | 'dob_and_address' | 'name_and_address' | null;
 }
 
 export interface UnassignedDocument {
@@ -548,58 +555,80 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
     return photos;
   }
 
-  /**
-   * Place every rear-licence row on a current profile, live, so regrouping or a
-   * stale sidecar id can never strand a card on a profile that no longer exists.
-   *
-   * In order: the profile its own document belongs to; the profile its stored
-   * identity id now resolves to; otherwise a UNIQUE match on the rear scan's
-   * own OCR -- licence number, or DOB corroborated by family name or street
-   * address. Anything ambiguous stays unassigned for a human.
-   */
-  function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<string, RearPlacement> {
-    const byLicence = new Map<string, Set<string>>();
-    const byDob = new Map<string, Array<{ id: string; family: string; address: string }>>();
-    for (const [docId, fields] of snapshot.linkFields) {
-      const id = snapshot.documentIdentity.get(docId);
-      if (!id) continue;
-      if (fields.licence) {
-        const set = byLicence.get(fields.licence) ?? new Set<string>();
-        set.add(id);
-        byLicence.set(fields.licence, set);
-      }
-      if (fields.dob) {
-        const list = byDob.get(fields.dob) ?? [];
-        list.push({ id, family: fields.family, address: fields.address });
-        byDob.set(fields.dob, list);
-      }
+/**
+ * Place every rear-licence row on a current profile, live, so regrouping or a
+ * stale sidecar id can never strand a card on a profile that no longer exists.
+ *
+ * In order: the profile its own document belongs to; the profile its stored
+ * identity id now resolves to; otherwise a UNIQUE match on the rear scan's
+ * own OCR -- licence number (leading-zero-insensitively, across multi-value
+ * cells), DOB corroborated by family name or street address, or family name
+ * corroborated by street address. Anything ambiguous stays unassigned for a
+ * human.
+ */
+function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<string, RearPlacement> {
+  // The same card was read as `038608335` on one page and `38608335` on
+  // another, so licence keys compare with leading zeros collapsed.
+  const normLicence = (key: string) => key.replace(/^0+/, '') || '0';
+  const byLicence = new Map<string, Set<string>>();
+  const byDob = new Map<string, Array<{ id: string; family: string; address: string }>>();
+  const byFamilyAddress = new Map<string, Array<{ id: string; family: string }>>();
+  for (const [docId, fields] of snapshot.linkFields) {
+    const id = snapshot.documentIdentity.get(docId);
+    if (!id) continue;
+    for (const key of licenceKeysOf(fields.licence)) {
+      const norm = normLicence(key);
+      const set = byLicence.get(norm) ?? new Set<string>();
+      set.add(id);
+      byLicence.set(norm, set);
     }
-    const unique = (ids: Iterable<string>) => {
-      const set = new Set(ids);
-      return set.size === 1 ? [...set][0] : null;
-    };
-
-    const placements = new Map<string, RearPlacement>();
-    for (const rear of rears) {
-      let placement: RearPlacement = { identityId: null, basis: null };
-      const fromDoc = rear.documentId ? snapshot.documentIdentity.get(rear.documentId) : undefined;
-      const fromStored = rear.identityId ? snapshot.alias.get(rear.identityId) : undefined;
-      const own = rear.documentId ? snapshot.linkFields.get(rear.documentId) : undefined;
-      if (fromDoc) placement = { identityId: fromDoc, basis: 'document' };
-      else if (fromStored) placement = { identityId: fromStored, basis: 'stored_identity' };
-      else if (own && rear.verificationState === 'verified') {
-        const byNumber = own.licence ? unique(byLicence.get(own.licence) ?? []) : null;
-        const sameDob = own.dob ? byDob.get(own.dob) ?? [] : [];
-        const byName = own.family ? unique(sameDob.filter((c) => c.family === own.family).map((c) => c.id)) : null;
-        const byAddress = own.address ? unique(sameDob.filter((c) => c.address === own.address).map((c) => c.id)) : null;
-        if (byNumber) placement = { identityId: byNumber, basis: 'licence_number' };
-        else if (byName) placement = { identityId: byName, basis: 'dob_and_name' };
-        else if (byAddress) placement = { identityId: byAddress, basis: 'dob_and_address' };
-      }
-      placements.set(rear.occurrenceKey, placement);
+    if (fields.dob) {
+      const list = byDob.get(fields.dob) ?? [];
+      list.push({ id, family: fields.family, address: fields.address });
+      byDob.set(fields.dob, list);
     }
-    return placements;
+    if (fields.family && fields.address) {
+      const list = byFamilyAddress.get(fields.address) ?? [];
+      list.push({ id, family: fields.family });
+      byFamilyAddress.set(fields.address, list);
+    }
   }
+  const unique = (ids: Iterable<string>) => {
+    const set = new Set(ids);
+    return set.size === 1 ? [...set][0] : null;
+  };
+
+  const placements = new Map<string, RearPlacement>();
+  for (const rear of rears) {
+    let placement: RearPlacement = { identityId: null, basis: null };
+    const fromDoc = rear.documentId ? snapshot.documentIdentity.get(rear.documentId) : undefined;
+    const fromStored = rear.identityId ? snapshot.alias.get(rear.identityId) : undefined;
+    const own = rear.documentId ? snapshot.linkFields.get(rear.documentId) : undefined;
+    if (fromDoc) placement = { identityId: fromDoc, basis: 'document' };
+    else if (fromStored) placement = { identityId: fromStored, basis: 'stored_identity' };
+    else if (own && rear.verificationState === 'verified') {
+      // Every part of a multi-value cell is a candidate.
+      const licenceCandidates = new Set<string>();
+      for (const key of licenceKeysOf(own.licence)) {
+        for (const id of byLicence.get(normLicence(key)) ?? []) licenceCandidates.add(id);
+      }
+      const byNumber = licenceCandidates.size === 1 ? [...licenceCandidates][0] : null;
+      const sameDob = own.dob ? byDob.get(own.dob) ?? [] : [];
+      const byName = own.family ? unique(sameDob.filter((c) => c.family === own.family).map((c) => c.id)) : null;
+      const byAddress = own.address ? unique(sameDob.filter((c) => c.address === own.address).map((c) => c.id)) : null;
+      const byFamilyAddressMatch =
+        own.family && own.address
+          ? unique((byFamilyAddress.get(own.address) ?? []).filter((c) => c.family === own.family).map((c) => c.id))
+          : null;
+      if (byNumber) placement = { identityId: byNumber, basis: 'licence_number' };
+      else if (byName) placement = { identityId: byName, basis: 'dob_and_name' };
+      else if (byAddress) placement = { identityId: byAddress, basis: 'dob_and_address' };
+      else if (byFamilyAddressMatch) placement = { identityId: byFamilyAddressMatch, basis: 'name_and_address' };
+    }
+    placements.set(rear.occurrenceKey, placement);
+  }
+  return placements;
+}
 
   function statusCounts(documents: DocumentRow[]) {
     let extractedCount = 0;
@@ -613,7 +642,53 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
     return { extractedCount, pendingCount, failedCount };
   }
 
-  function toSummary(identityId: string, group: IdentityGroup): IdentitySummary {
+  /**
+   * Per-profile "what has been read" flags. The licence flag means a
+   * format-valid driver's licence number stands on this profile's documents
+   * AND is attributed to exactly one profile corpus-wide (leading-zero
+   * normalized, so `038608335` and `38608335` are the same read). The card
+   * flag means the licence CARD's own number was read off a card scan: a
+   * rear occurrence placed on this profile whose document OCR carries the
+   * card's number.
+   */
+  function readFlags(
+    snapshot: GroupSnapshot,
+    rears: RearLicenceEvidence[],
+  ): Map<string, { licence: boolean; card: boolean }> {
+    const normLicence = (key: string) => key.replace(/^0+/, '') || '0';
+    const clusterLicences = new Map<string, Set<string>>();
+    const owners = new Map<string, Set<string>>();
+    for (const [docId, fields] of snapshot.linkFields) {
+      const root = snapshot.documentIdentity.get(docId);
+      if (!root) continue;
+      for (const key of licenceKeysOf(fields.licence)) {
+        const set = clusterLicences.get(root) ?? new Set<string>();
+        set.add(key);
+        clusterLicences.set(root, set);
+        const norm = normLicence(key);
+        const owned = owners.get(norm) ?? new Set<string>();
+        owned.add(root);
+        owners.set(norm, owned);
+      }
+    }
+    const placements = placeRears(snapshot, rears);
+    const cardRoots = new Set<string>();
+    for (const rear of rears) {
+      const placed = placements.get(rear.occurrenceKey);
+      if (!placed?.identityId) continue;
+      const ownLicence = rear.documentId ? snapshot.linkFields.get(rear.documentId)?.licence ?? '' : '';
+      if (licenceKeysOf(ownLicence).length > 0) cardRoots.add(placed.identityId);
+    }
+    const flags = new Map<string, { licence: boolean; card: boolean }>();
+    for (const [root, keys] of clusterLicences) {
+      const licence = keys.size > 0 && [...keys].every((key) => (owners.get(normLicence(key)) ?? new Set()).size === 1);
+      if (licence || cardRoots.has(root)) flags.set(root, { licence, card: cardRoots.has(root) });
+    }
+    for (const root of cardRoots) if (!flags.has(root)) flags.set(root, { licence: false, card: true });
+    return flags;
+  }
+
+  function toSummary(identityId: string, group: IdentityGroup, read: { licence: boolean; card: boolean } = { licence: false, card: false }): IdentitySummary {
     const { extractedCount, pendingCount, failedCount } = statusCounts(group.documents);
     const givenNames = titleCase(group.givenNames);
     const familyName = titleCase(group.familyName);
@@ -635,11 +710,15 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
         .slice(0, 8)
         .map((d) => ({ id: d.id, filename: d.filename, mimeType: d.mime_type, status: d.status })),
       mergedIdentityIds: [...group.memberIds],
+      licencesRead: read,
     };
   }
 
-  function identitySummaries(groups: Map<string, IdentityGroup>): IdentitySummary[] {
-    const summaries = Array.from(groups.entries()).map(([id, group]) => toSummary(id, group));
+  function identitySummaries(
+    groups: Map<string, IdentityGroup>,
+    read: Map<string, { licence: boolean; card: boolean }> = new Map(),
+  ): IdentitySummary[] {
+    const summaries = Array.from(groups.entries()).map(([id, group]) => toSummary(id, group, read.get(id)));
     summaries.sort(
       (a, b) =>
         a.familyName.localeCompare(b.familyName) ||
@@ -659,8 +738,10 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
    * two legacy list methods independently, which used to scan the database
    * twice and briefly expose mismatched counts while the second scan ran.
    */
-  function listIdentitiesAndUnassigned(unassignedLimit = 200, unassignedOffset = 0) {
-    const { groups, unassigned, clusterIdentifiers, attachedDocumentIds } = buildGroups();
+  function listIdentitiesAndUnassigned(unassignedLimit = 200, unassignedOffset = 0, rears: RearLicenceEvidence[] = []) {
+    const built = buildGroups();
+    const { groups, unassigned, clusterIdentifiers, attachedDocumentIds } = built;
+    const read = readFlags(built, rears);
     const allUnassigned = sortedUnassigned(unassigned);
     const start = Math.max(0, unassignedOffset);
     const limit = Math.max(0, unassignedLimit);
@@ -693,7 +774,7 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
     }
     const identifierConflicts = [...identifierToClusters.values()].filter((set) => set.size > 1).length;
     return {
-      identities: identitySummaries(groups),
+      identities: identitySummaries(groups, read),
       unassigned: allUnassigned.slice(start, start + limit),
       unassignedTotal: allUnassigned.length,
       unassignedByStatus,
@@ -711,7 +792,7 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
   }
 
   function listIdentities(): IdentitySummary[] {
-    return identitySummaries(buildGroups().groups);
+    return identitySummaries(buildGroups().groups, readFlags(buildGroups(), []));
   }
 
   function listUnassigned(): UnassignedDocument[] {
@@ -769,12 +850,14 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       }
     }
 
+    const placements = placeRears(snapshot, rears);
+    const read = readFlags(snapshot, rears);
     return {
-      ...toSummary(identityId, group),
+      ...toSummary(identityId, group, read.get(identityId) ?? { licence: false, card: false }),
       documents,
       fieldBreakdown: Array.from(bestByField.values()).sort(byCatalogueOrder),
       photos: photosForGroup(group),
-      rearLicences: applyPlacements(rears, placeRears(snapshot, rears)).filter((r) => r.identityId === identityId),
+      rearLicences: applyPlacements(rears, placements).filter((r) => r.identityId === identityId),
       keyIdentifiers: keyIdentifiersFor(documents),
       creditScore: creditScoreFor(documents),
     };

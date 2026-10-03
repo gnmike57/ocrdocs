@@ -28,6 +28,7 @@ import {
   FileSpreadsheet,
   Terminal,
   ShoppingCart,
+  IdCard,
 } from 'lucide-react';
 import type { IdentitySummary, UnassignedDocument, UnassignedEvidenceItem } from '../types';
 import { FlipStack } from './identity/FlipStack';
@@ -637,7 +638,12 @@ export const IdentitiesView: React.FC = () => {
                   <div className="flex items-center gap-2.5 min-w-0">
                     <FaceThumb url={id.thumbnailUrl} name={id.fullName} size={28} />
                     <div className="min-w-0">
-                      <div className="text-xs font-mono font-semibold text-slate-200 truncate">{id.fullName}</div>
+                      <div className="flex items-center gap-1">
+                        <span className="text-xs font-mono font-semibold text-slate-200 truncate">{id.fullName}</span>
+                        {id.licencesRead?.licence && id.licencesRead?.card && (
+                          <IdCard className="w-3 h-3 shrink-0 text-emerald-300" title="Licence number read and licence card number read off the card" />
+                        )}
+                      </div>
                       <div className="text-[10px] font-mono text-slate-500 mt-0.5">DOB {id.dob}</div>
                     </div>
                   </div>
@@ -763,6 +769,16 @@ export const IdentitiesView: React.FC = () => {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <div className="text-sm font-mono font-bold text-slate-100 truncate">{id.fullName}</div>
+                    {id.licencesRead?.licence && id.licencesRead?.card && (
+                      <span
+                        className="shrink-0 inline-flex items-center gap-1 text-[10px] font-mono font-bold text-emerald-300 bg-emerald-950/40 border border-emerald-500/30 rounded px-1.5 py-0.5"
+                        title="Licence number read and licence card number read off the card"
+                        data-testid="licence-card-badge"
+                      >
+                        <IdCard className="w-3 h-3" />
+                        LICENCE+CARD
+                      </span>
+                    )}
                     {id.photoCount > 0 && (
                       <span className="shrink-0 text-[10px] font-mono font-bold text-cyan-300 bg-cyan-950/40 border border-cyan-500/30 rounded-full px-2 py-0.5" title="Extracted head photos">
                         {id.photoCount} photo{id.photoCount === 1 ? '' : 's'}

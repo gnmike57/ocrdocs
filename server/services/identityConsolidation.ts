@@ -266,9 +266,29 @@ export function licenceKey(value: string): string {
   return cleaned.length >= 6 && /\d/.test(cleaned) ? cleaned : '';
 }
 
+/**
+ * Licence keys of a field value. Cells frequently carry TWO numbers glued by a
+ * separator (`38608335; D0736379` — the card number and another card), so every
+ * part is a candidate; each part is reduced by `licenceKey`.
+ */
+export function licenceKeysOf(value: string): string[] {
+  const out: string[] = [];
+  for (const part of (value || '').split(/[;,/]/)) {
+    const key = licenceKey(part);
+    if (key) out.push(key);
+  }
+  return [...new Set(out)];
+}
+
 /** Street address compared on its first number plus letters, e.g. `14ceilcircuit`. */
 export function addressKey(value: string): string {
   const lower = (value || '').toLowerCase();
+  // Prefer the street number directly adjacent to the street name: `U1/138
+  // Moriah Street` must key on `138moriah`, not on the unit `1`. Trailing
+  // road-type abbreviations (RD, AV) are too short to join the key, which is
+  // fine as long as BOTH sides of the comparison use the same rule.
+  const street = lower.match(/(\d+)\s*([a-z]{3,})(?:\s+([a-z]{3,}))?/);
+  if (street) return `${street[1]}${street[2]}${street[3] ?? ''}`;
   const number = lower.match(/\d+/)?.[0] ?? '';
   const words = lower.replace(/[^a-z ]/g, ' ').split(/\s+/).filter((w) => w.length > 2).slice(0, 2).join('');
   return number && words.length >= 4 ? `${number}${words}` : '';

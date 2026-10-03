@@ -37,6 +37,13 @@ import { createIdentityService } from "./server/services/identityService";
 import { createHeadshotService } from "./server/services/headshotService";
 import { createRearLicenceService } from "./server/services/rearLicenceService";
 import { createImportService, type PreparseShell, type UploadedFile } from "./server/services/importService";
+import { spawn } from "node:child_process";
+import {
+  createOcrFallbackDirector,
+  directorConfigFromEnv,
+  type DirectorAction,
+  type DirectorState,
+} from "./server/services/ocrFallbackDirector";
 import {
   syncMedicareIndex,
   getMedicareSummary,
@@ -111,6 +118,16 @@ async function quarantineDuplicateUpload(filePath: string): Promise<void> {
 // dead, and how many times a job may be claimed before it is failed for good.
 const WORKER_LEASE_SECONDS = Number(process.env.OCRDOCS_WORKER_LEASE_SECONDS || 900);
 const MAX_JOB_ATTEMPTS = Number(process.env.OCRDOCS_MAX_JOB_ATTEMPTS || 3);
+
+// — Resilience ladder state (see server/services/ocrFallbackDirector.ts) ------
+// `lastWorkerPollAtMs` is the liveness signal the ladder runs on: every worker
+// poll — including an empty claim that returns 204 — refreshes it, so "nobody
+// is polling us" is directly observable without adding a heartbeat endpoint or
+// a second source of truth. `resilienceState` is the latest ladder snapshot,
+// surfaced read-only on /api/health so an operator can see which rung is active
+// before a user notices anything.
+let lastWorkerPollAtMs: number | null = null;
+let resilienceState: DirectorState | null = null;
 
 // Field extraction runs 99 regexes synchronously on the request thread, so an
 // unbounded document would block the event loop for every other request. The
@@ -407,6 +424,9 @@ app.get("/api/health", (_req, res) => {
       ocr_worker: { available: true, mode: "live" },
       dgx_worker: { available: dgxWorkerConfigured, mode: dgxWorkerConfigured ? "live" : "unconfigured" },
     },
+    // Read-only view of the fallback ladder (which rung is active, how many
+    // escalations, breaker watermarks). Null until the server runtime starts.
+    resilience: resilienceState,
   });
 });
 
@@ -1045,7 +1065,7 @@ app.get("/api/identities", (req, res) => {
   const parsedOffset = Number.parseInt(typeof rawOffset === "string" ? rawOffset : "0", 10);
   const unassignedLimit = Number.isFinite(parsedLimit) ? Math.min(500, Math.max(0, parsedLimit)) : 200;
   const unassignedOffset = Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0;
-  const snapshot = identityService.listIdentitiesAndUnassigned(unassignedLimit, unassignedOffset);
+  const snapshot = identityService.listIdentitiesAndUnassigned(unassignedLimit, unassignedOffset, rearLicenceService.all());
   return res.json({
     ...snapshot,
     unassigned: snapshot.unassigned.map((document) => ({
@@ -1506,6 +1526,12 @@ app.post("/api/fields/:id/approve", (req: express.Request<{ id: string }>, res) 
 // than the server pushing to it, so the DGX box needs no inbound network
 // exposure. All three require a shared-secret bearer token.
 app.get("/api/jobs/claim", requireWorkerAuth, (_req, res) => {
+  // Liveness signal for the resilience ladder (ocrFallbackDirector.ts): any
+  // claim — including the 204 empty-queue response below — proves a worker
+  // process is polling us right now. Recorded before the work so a worker that
+  // polls while the queue is empty still counts as alive.
+  lastWorkerPollAtMs = Date.now();
+
   // Expire dead workers' leases before claiming, so a job orphaned by a
   // crashed worker is retried instead of sitting in 'processing' forever.
   const reclaimed = jobRepo.reclaimStale(WORKER_LEASE_SECONDS, MAX_JOB_ATTEMPTS);
@@ -1646,6 +1672,151 @@ app.use((err: any, _req: express.Request, res: express.Response, next: express.N
   return res.status(400).json({ error: err?.message || "Upload failed" });
 });
 
+// — Resilience ladder executors -------------------------------------------------
+// The director (server/services/ocrFallbackDirector.ts) decides WHAT should
+// happen and how urgently; these functions do it and report honestly whether it
+// worked, because the director's circuit breakers are fed only by real outcomes.
+// Each rung is strictly more invasive than the last, and each one is skipped
+// cleanly when the host cannot support it rather than pretending to succeed.
+
+function pythonCommand(): string {
+  return process.env.OCRDOCS_PYTHON || (process.platform === "win32" ? "python" : "python3");
+}
+
+/**
+ * Run one external process and resolve to its success, with a hard timeout.
+ * Everything here MUST be async spawn, never spawnSync: these commands run on
+ * the server's only event loop (a measured LlamaCloud parse took ~77s), and a
+ * synchronous wait would freeze every HTTP request for the whole duration.
+ */
+function runProcess(command: string, args: string[], timeoutMs: number, useShell: boolean): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      const child = spawn(command, args, {
+        shell: useShell,
+        timeout: timeoutMs,
+        stdio: "ignore",
+        env: { ...process.env },
+      });
+      child.on("close", (code) => resolve(code === 0));
+      child.on("error", () => resolve(false));
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+/** systemd is the preferred rung when it exists: it restarts, supervises, logs. */
+async function trySystemdUnit(unit: string): Promise<boolean> {
+  if (process.platform !== "linux") return false;
+  if (await runProcess("systemctl", ["is-active", "--quiet", unit], 5_000, false)) return true;
+  return runProcess("systemctl", ["start", unit], 20_000, false);
+}
+
+let lastLocalWorkerSpawnAtMs = 0;
+// Two minutes: if the spawn succeeded, the worker appears as a poll within a
+// cycle or two; if it did not, we must not fork a new process every 30 seconds.
+const LOCAL_WORKER_SPAWN_COOLDOWN_MS = 120_000;
+
+/**
+ * Rung 2, in order of preference:
+ *   1. the full worker service (GPU engines, whatever the host still has);
+ *   2. one lite instance (Tesseract-only, memory-light, keeps the queue moving);
+ *   3. a detached local worker from this checkout — the case where the host's
+ *      unit files were removed entirely by a reimage/package change but the
+ *      code and Python runtime are still present.
+ */
+async function ensureWorkerAlive(port: number): Promise<boolean> {
+  if (await trySystemdUnit("ocrdocs-worker.service")) return true;
+  if (await trySystemdUnit("ocrdocs-worker-lite@1.service")) return true;
+  if (process.env.OCRDOCS_LOCAL_WORKER_ENABLED === "false") return false;
+  const script = path.join(process.cwd(), "scripts", "dgx_worker.py");
+  if (!existsSync(script)) return false;
+  const now = Date.now();
+  if (now - lastLocalWorkerSpawnAtMs < LOCAL_WORKER_SPAWN_COOLDOWN_MS) return false;
+  lastLocalWorkerSpawnAtMs = now;
+  try {
+    const child = spawn(pythonCommand(), [script], {
+      detached: true,
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        OCRDOCS_SERVER_URL: process.env.OCRDOCS_SERVER_URL || `http://127.0.0.1:${port}`,
+        // The worker itself supports several candidate servers, so a host
+        // rename/rebind still lets it find this server on the next try.
+        OCRDOCS_SERVER_URLS:
+          process.env.OCRDOCS_SERVER_URLS || `http://127.0.0.1:${port},http://ocr.local:${port}`,
+      },
+    });
+    child.unref();
+    console.warn(`[RESILIENCE] spawned detached local worker (pid ${child.pid ?? "?"})`);
+    return true;
+  } catch (err) {
+    console.error("[RESILIENCE] detached local worker spawn failed:", err);
+    return false;
+  }
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Rung 3 config: cloud OCR. "Configured" means the pieces really exist — an
+ * explicit command template, or the shipped LlamaCloud bridge plus a key and
+ * `OCRDOCS_LLAMAPARSE=full`. A cloud rung that is "enabled" but cannot actually
+ * run would just burn the ladder's attempt budget, so it reports itself off.
+ */
+function cloudRescueCommand(): { configured: boolean; command: string } {
+  const explicit = process.env.OCRDOCS_CLOUD_RESCUE_CMD;
+  if (explicit) return { configured: true, command: explicit };
+  const hasKey = Boolean(process.env.LLAMA_CLOUD_API_KEY);
+  if (!hasKey || process.env.OCRDOCS_LLAMAPARSE !== "full") return { configured: false, command: "" };
+  const bridge = path.join(process.cwd(), "scripts", "cloud_rescue.py");
+  if (!existsSync(bridge)) return { configured: false, command: "" };
+  return {
+    configured: true,
+    command: `${pythonCommand()} ${shellQuote(bridge)} --job {job} --file {file} --server {server} --token {token}`,
+  };
+}
+
+/** Rung 3: one cloud attempt for one job. The bridge posts the result back. */
+async function runCloudRescue(action: DirectorAction, port: number): Promise<boolean> {
+  const { configured, command } = cloudRescueCommand();
+  if (!configured || !action.jobId || !action.documentId) return false;
+  const document = documentRepo.getById(action.documentId);
+  if (!document || !existsSync(document.original_path)) return false;
+  const resolved = command
+    .replace(/\{job\}/g, shellQuote(action.jobId))
+    .replace(/\{file\}/g, shellQuote(path.resolve(document.original_path)))
+    .replace(/\{server\}/g, shellQuote(`http://127.0.0.1:${port}`))
+    .replace(/\{token\}/g, shellQuote(process.env.DGX_WORKER_TOKEN || ""));
+  // A cloud parse is measured in minutes (~77s for agentic_plus), so this must
+  // never be a synchronous wait on the event loop — the ladder cycle itself
+  // awaits this promise, and its re-entrance guard keeps cycles from stacking.
+  const ok = await runProcess(resolved, [], 900_000, true);
+  if (ok) {
+    console.log(`[RESILIENCE] cloud rescue completed for job ${action.jobId}`);
+  } else {
+    console.error(`[RESILIENCE] cloud rescue failed for job ${action.jobId}`);
+  }
+  return ok;
+}
+
+async function applyRescueAction(action: DirectorAction, port: number): Promise<boolean> {
+  if (action.kind === "ensure-worker") return ensureWorkerAlive(port);
+  if (action.kind === "cloud-rescue") return runCloudRescue(action, port);
+  if (action.kind === "mark-review" && action.jobId && action.documentId) {
+    // The end of the ladder is a visible, reviewable state — never a silent
+    // deletion and never an endless queue. The original file stays on disk, so
+    // a future worker can still reprocess it.
+    jobRepo.markFailed(action.jobId, `Parked for review by the resilience ladder: ${action.reason}`);
+    documentRepo.updateStatus(action.documentId, "needs_review");
+    console.warn(`[RESILIENCE] job ${action.jobId} -> needs_review (${action.reason})`);
+    return true;
+  }
+  return false;
+}
 
 /**
  * Start Express server with validated environment, port-collision diagnostics,
@@ -1726,6 +1897,57 @@ async function startServer(options?: {
     queueTimer.unref();
   }
 
+  // — Resilience ladder runtime ------------------------------------------------
+  // One unref'd interval: it must never keep the process alive on its own (the
+  // test suite imports this module directly), and a slow cycle must never
+  // overlap itself. All decisions come from ocrFallbackDirector; all effects
+  // come from applyRescueAction.
+  let resilienceTimer: NodeJS.Timeout | undefined;
+  let resilienceRunning = false;
+  const resilienceConfig = directorConfigFromEnv();
+  if (resilienceConfig.enabled) {
+    const director = createOcrFallbackDirector(resilienceConfig);
+    const runCycle = async () => {
+      if (resilienceRunning) return;
+      resilienceRunning = true;
+      try {
+        const now = Date.now();
+        const queued = jobRepo.listQueuedWithAge();
+        const actions = director.decide({
+          now,
+          workerPollAgeSeconds: lastWorkerPollAtMs === null ? null : (now - lastWorkerPollAtMs) / 1000,
+          queuedJobs: queued.map((row) => ({
+            id: row.id,
+            documentId: row.document_id,
+            ageSeconds: Math.max(0, Number(row.age_seconds) || 0),
+            attempts: Number((row as { attempts?: number }).attempts) || 0,
+          })),
+          cloudConfigured: cloudRescueCommand().configured,
+        });
+        // Executors are async (they must not block the event loop), so the
+        // outcome MUST be awaited: a bare Promise is truthy and would make the
+        // director record every rung as a success, permanently hiding failures
+        // from the circuit breakers. Sequential await also keeps one cycle's
+        // actions from running concurrently with each other.
+        for (const action of actions) {
+          director.recordOutcome(action.kind, await applyRescueAction(action, config.port));
+        }
+      } catch (err) {
+        console.error("[RESILIENCE] cycle failed:", err);
+      } finally {
+        resilienceState = director.state();
+        resilienceRunning = false;
+      }
+    };
+    const pollMs = Math.max(5, Number(process.env.OCRDOCS_RESCUE_POLL_SECONDS) || 30) * 1000;
+    resilienceTimer = setInterval(runCycle, pollMs);
+    resilienceTimer.unref();
+    console.log(
+      `[RESILIENCE] ladder armed: worker silence ${resilienceConfig.workerSilenceSeconds}s, cloud after ` +
+        `${resilienceConfig.cloudAfterSeconds}s, review after ${resilienceConfig.reviewAfterSeconds}s, poll ${pollMs / 1000}s`,
+    );
+  }
+
   const shutdownManager = createShutdownManager(
     httpServer,
     {
@@ -1733,6 +1955,7 @@ async function startServer(options?: {
       drainSockets: true,
       onShutdown: async () => {
         if (queueTimer) clearInterval(queueTimer);
+        if (resilienceTimer) clearInterval(resilienceTimer);
         closeDb();
       },
     },

@@ -10,7 +10,7 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Download, User, Calendar, FileStack, CheckCircle2, Clock, XCircle, Images, ExternalLink, ShieldCheck, FileText } from 'lucide-react';
+import { ArrowLeft, Download, User, Calendar, FileStack, CheckCircle2, Clock, XCircle, Images, ExternalLink, ShieldCheck, FileText, IdCard } from 'lucide-react';
 import type { IdentityDetail, IdentityDocumentDetail, IdentityPhoto, KeyIdentifier, LocalJob, RearLicenceEvidence } from '../types';
 import { DocumentCard } from './identity/DocumentCard';
 import { FaceThumb } from './identity/FaceThumb';
@@ -309,6 +309,16 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
                   <h1 className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">Name</h1>
                 </div>
                 <div className="glitch-heading text-xl sm:text-2xl font-bold tracking-wide uppercase text-matrix-400 break-words">{identity.fullName}</div>
+                {identity.licencesRead?.licence && identity.licencesRead?.card && (
+                  <span
+                    className="inline-flex items-center gap-1.5 mt-2 text-[10px] font-mono font-bold text-emerald-300 bg-emerald-950/40 border border-emerald-500/30 rounded px-2 py-0.5"
+                    title="Licence number read and licence card number read off the card"
+                    data-testid="licence-card-badge"
+                  >
+                    <IdCard className="w-3 h-3" />
+                    LICENCE + CARD READ
+                  </span>
+                )}
                 <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono text-slate-500 mt-3">
                   <span className="flex items-center gap-1.5">
                     <FileStack className="w-3 h-3 text-matrix-400" />
