@@ -217,7 +217,12 @@ FRAGMENT_RE = re.compile(
     r"you with your finances|for more details|payments they made|online verification|"
     r"operates as a credit|homeaffairs|licen[cs]e no|n\s*/\s*tau|"
     r"term loan payment|latest cease date|bnpl\s*-?\s*facility|nab \d|"
-    r"www\.|telephone:|solicitor/conveyancer)",
+    r"www\.|telephone:|solicitor/conveyancer|"
+    # program/UI text read into semantic fields: CLI help, JSON keys,
+    # browser strings, page footers
+    r"\\\\n|`|--(json|raw|index|headers)|QR code|ScanInstruction|Signin|"
+    r"response as JSON|cc-name|cc-given-name|command\\b.*output|"
+    r"Print \| Australian Taxation Office)",
     re.I,
 )
 
