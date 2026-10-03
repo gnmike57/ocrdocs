@@ -188,5 +188,12 @@ test('Stage 4 (superseded) — Google Drive & cloud-OCR removal guard', async (t
     assert.strictEqual(typeof data.data.originalFiles.missing, 'number');
     assert.strictEqual(typeof data.data.criticalFields.invalid, 'number');
     assert(Array.isArray(data.data.warnings));
+
+    // ?deep=1 forces a fresh audit (bypassing the TTL cache); same shape.
+    const freshRes = await fetch(`${baseUrl}/api/health?deep=1`);
+    assert.strictEqual(freshRes.status, 200);
+    const fresh = await freshRes.json();
+    assert.strictEqual(typeof fresh.data.database.documents, 'number');
+    assert(Array.isArray(fresh.data.warnings));
   });
 });

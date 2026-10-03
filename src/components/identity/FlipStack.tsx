@@ -81,7 +81,8 @@ export const FlipStack: React.FC<{ documents: DocumentPreview[]; size?: number }
           >
             {isImage ? (
               <ZoomableImage
-                src={`/api/documents/${doc.id}/file`}
+                src={`/api/documents/${doc.id}/thumb`}
+                fallbackSrc={`/api/documents/${doc.id}/file`}
                 alt={doc.filename}
                 caption={doc.filename}
                 className="block w-full h-full"

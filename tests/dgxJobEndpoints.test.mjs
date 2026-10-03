@@ -275,4 +275,45 @@ test('Stage/Phase 2 — DGX job-queue endpoint contract', async (t) => {
     assert.equal(docBody.document.status, 'failed');
     assert.equal(docBody.jobs[0].error, 'GPU OOM during PaddleOCR pass');
   });
+
+  await t.test('worker thumbnails are stored and served; documents without one 404 so the UI can fall back', async () => {
+    const pngDataUri =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+    const upload = await uploadPng(baseUrl, 'thumb-scan.png');
+    const documentId = upload.json.document.id;
+    const claim = await (await fetch(`${baseUrl}/api/jobs/claim`, { headers: authHeaders(WORKER_TOKEN) })).json();
+    const resultRes = await fetch(`${baseUrl}/api/jobs/${claim.job.id}/result`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders(WORKER_TOKEN) },
+      body: JSON.stringify({ status: 'SUCCESS', rawText: 'BSB: 062-000', thumbnail: pngDataUri }),
+    });
+    assert.equal(resultRes.status, 201);
+
+    const thumbRes = await fetch(`${baseUrl}/api/documents/${documentId}/thumb`);
+    assert.equal(thumbRes.status, 200);
+    assert.equal(thumbRes.headers.get('content-type'), 'image/png');
+    const thumbBytes = Buffer.from(await thumbRes.arrayBuffer());
+    assert.ok(thumbBytes.length > 0 && thumbBytes.length <= 512 * 1024);
+    assert.deepEqual([...thumbBytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], 'served bytes are the posted PNG');
+
+    const other = await uploadPng(baseUrl, 'no-thumb-scan.png');
+    const noThumb = await fetch(`${baseUrl}/api/documents/${other.json.document.id}/thumb`);
+    assert.equal(noThumb.status, 404, 'missing thumbnails must 404 so the client falls back to /file');
+  });
+
+  await t.test('an oversized worker thumbnail is dropped without failing the result', async () => {
+    const upload = await uploadPng(baseUrl, 'big-thumb-scan.png');
+    const documentId = upload.json.document.id;
+    const claim = await (await fetch(`${baseUrl}/api/jobs/claim`, { headers: authHeaders(WORKER_TOKEN) })).json();
+    const oversized = 'A'.repeat(700 * 1024); // ~525 KB decoded, over the 512 KB cap
+    const resultRes = await fetch(`${baseUrl}/api/jobs/${claim.job.id}/result`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders(WORKER_TOKEN) },
+      body: JSON.stringify({ status: 'SUCCESS', rawText: 'BSB: 062-000', thumbnail: oversized }),
+    });
+    assert.equal(resultRes.status, 201, 'the result itself must still succeed');
+    const thumbRes = await fetch(`${baseUrl}/api/documents/${documentId}/thumb`);
+    assert.equal(thumbRes.status, 404, 'oversized thumbnails must not be stored');
+  });
 });

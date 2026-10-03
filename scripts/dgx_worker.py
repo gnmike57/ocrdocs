@@ -23,6 +23,8 @@ Configuration (environment variables):
                                    (default: <tempdir>/ocrdocs_worker).
 """
 
+import base64
+import io
 import os
 import sys
 import time
@@ -32,7 +34,7 @@ import socket
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional
 
 import requests
 
@@ -68,6 +70,7 @@ SERVER_URLS = parse_server_urls(
 )
 POLL_INTERVAL_SECONDS = float(os.environ.get("OCRDOCS_POLL_INTERVAL_SECONDS", "5"))
 MAX_PASSES = int(os.environ.get("OCRDOCS_MAX_PASSES", "10"))
+THUMB_MAX_PX = int(os.environ.get("OCRDOCS_THUMB_MAX_PX", "240"))
 DOWNLOAD_DIR = Path(
     os.environ.get("OCRDOCS_WORKER_DOWNLOAD_DIR", str(Path(tempfile.gettempdir()) / "ocrdocs_worker"))
 )
@@ -278,6 +281,63 @@ def write_heartbeat(extra: Optional[Dict[str, Any]] = None) -> None:
         logging.warning(f"[!] heartbeat write failed: {exc}")
 
 
+def _first_page_image(path: str):
+    """Open an image, or render page 1 of a PDF. Returns a PIL image or None."""
+    try:
+        from PIL import Image
+
+        return Image.open(path)
+    except Exception:
+        pass
+    try:
+        import pypdfium2 as pdfium
+
+        pdf = pdfium.PdfDocument(path)
+        page = pdf[0]
+        return page.render(scale=1.0).to_pil()
+    except Exception:
+        return None
+
+
+def make_thumbnail_data_uri(path: str, max_px: int = THUMB_MAX_PX) -> Optional[str]:
+    """Small data-URI preview for the UI. Best-effort: never fails the job.
+
+    The worker already has the decoded pixels, so it builds the thumbnail here
+    rather than making the Node server grow an image dependency. WebP when the
+    Pillow build supports it, JPEG otherwise.
+    """
+    try:
+        im = _first_page_image(path)
+        if im is None:
+            return None
+        if getattr(im, "n_frames", 1) > 1:
+            im.seek(0)
+        im = im.convert("RGB")
+        im.thumbnail((max_px, max_px))
+        buf = io.BytesIO()
+        try:
+            im.save(buf, format="WEBP", quality=70)
+            mime = "image/webp"
+        except Exception:
+            buf = io.BytesIO()
+            im.save(buf, format="JPEG", quality=75)
+            mime = "image/jpeg"
+        return f"data:{mime};base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception as exc:
+        logging.debug(f"[thumb] skipped for {path}: {exc}")
+        return None
+
+
+def post_failure(job_id: str, error: str, local_path: Optional[Path] = None) -> bool:
+    """FAILED result; attaches a preview when the downloaded file is still on disk."""
+    payload: Dict[str, Any] = {"status": "FAILED", "error": error}
+    if local_path is not None:
+        thumb = make_thumbnail_data_uri(str(local_path))
+        if thumb:
+            payload["thumbnail"] = thumb
+    return post_result(job_id, payload)
+
+
 def process_claimed_job(claim: Dict[str, Any]) -> None:
     job = claim["job"]
     document = claim["document"]
@@ -299,11 +359,11 @@ def process_claimed_job(claim: Dict[str, Any]) -> None:
     except FutureTimeoutError:
         timed_out = True
         logging.error(f"[-] Job {job_id}: pipeline exceeded {JOB_TIMEOUT_SECONDS}s job-level timeout, abandoning.")
-        post_result(job_id, {"status": "FAILED", "error": f"Pipeline exceeded {JOB_TIMEOUT_SECONDS}s timeout"})
+        post_failure(job_id, f"Pipeline exceeded {JOB_TIMEOUT_SECONDS}s timeout", local_path)
         return
     except Exception as e:
         logging.exception(f"[-] Job {job_id}: pipeline raised an unhandled exception")
-        post_result(job_id, {"status": "FAILED", "error": str(e)})
+        post_failure(job_id, str(e), local_path)
         return
     finally:
         # wait=False: on a timeout above, the underlying call may still be
@@ -336,7 +396,7 @@ def process_claimed_job(claim: Dict[str, Any]) -> None:
     if result.get("status") != "SUCCESS":
         error = result.get("error", "Unknown pipeline failure")
         logging.warning(f"[!] Job {job_id}: pipeline reported failure: {error}")
-        post_result(job_id, {"status": "FAILED", "error": error})
+        post_failure(job_id, error, local_path)
         return
 
     payload = {
@@ -350,6 +410,9 @@ def process_claimed_job(claim: Dict[str, Any]) -> None:
         payload["vlmFields"] = result.get("vlmFields", [])
         payload["documentType"] = result.get("documentType", "other")
         payload["review"] = result.get("review", {})
+    thumb = make_thumbnail_data_uri(str(local_path))
+    if thumb:
+        payload["thumbnail"] = thumb
     post_result(job_id, payload)
     logging.info(f"[+] Job {job_id}: complete ({len(result['passes'])} passes run).")
 

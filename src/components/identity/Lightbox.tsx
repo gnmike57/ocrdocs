@@ -17,6 +17,8 @@ import { X } from 'lucide-react';
 
 interface ZoomableImageProps {
   src: string;
+  /** Served automatically when `src` fails (e.g. a thumbnail that was never generated). */
+  fallbackSrc?: string;
   alt: string;
   title?: string;
   caption?: string;
@@ -27,6 +29,7 @@ interface ZoomableImageProps {
 
 export const ZoomableImage: React.FC<ZoomableImageProps> = ({
   src,
+  fallbackSrc,
   alt,
   title,
   caption,
@@ -35,6 +38,16 @@ export const ZoomableImage: React.FC<ZoomableImageProps> = ({
   style,
 }) => {
   const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState(src);
+
+  // A thumbnail may not exist yet (or at all) for a document; fall back to the
+  // original file exactly once per failed load.
+  useEffect(() => {
+    setCurrent(src);
+  }, [src]);
+  const onImageError = () => {
+    if (fallbackSrc && current !== fallbackSrc) setCurrent(fallbackSrc);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -56,7 +69,7 @@ export const ZoomableImage: React.FC<ZoomableImageProps> = ({
         }}
         className={`cursor-zoom-in ${className}`}
       >
-        <img src={src} alt={alt} style={style} className={imgClassName} loading="lazy" />
+        <img src={current} alt={alt} style={style} className={imgClassName} loading="lazy" onError={onImageError} />
       </button>
       {open &&
         createPortal(
@@ -80,9 +93,10 @@ export const ZoomableImage: React.FC<ZoomableImageProps> = ({
               onClick={(e) => e.stopPropagation()}
             >
               <img
-                src={src}
+                src={current}
                 alt={alt}
                 className="max-w-[94vw] max-h-[86vh] w-auto h-auto object-contain rounded-lg border border-white/10 bg-black"
+                onError={onImageError}
               />
               {caption && (
                 <figcaption className="text-[10px] font-mono text-slate-400 text-center max-w-[90vw] truncate">

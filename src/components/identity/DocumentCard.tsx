@@ -81,7 +81,8 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({ detail, jobs = [], d
         <div className="w-16 h-16 rounded-lg overflow-hidden border border-white/10 bg-black/50 flex items-center justify-center shrink-0">
           {isImage ? (
             <ZoomableImage
-              src={`/api/documents/${document.id}/file`}
+              src={`/api/documents/${document.id}/thumb`}
+              fallbackSrc={`/api/documents/${document.id}/file`}
               alt={document.filename}
               caption={document.filename}
               className="block w-full h-full"

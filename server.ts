@@ -1,8 +1,8 @@
-﻿import express from "express";
+import express from "express";
 import path from "path";
 import dotenv from "dotenv";
 import { createHash, timingSafeEqual } from "crypto";
-import { existsSync, readFileSync, statSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "fs";
 import fs from "fs";
 import { mkdir, readFile, rename, unlink } from "fs/promises";
 import { PDFParse } from "pdf-parse";
@@ -83,6 +83,72 @@ const REAR_LICENCES_ROOT =
   path.join(path.dirname(path.resolve(process.env.DATABASE_PATH || "data/app.db")), "rear_licences");
 const rearLicenceService = createRearLicenceService(REAR_LICENCES_ROOT);
 const identityService = createIdentityService(documentRepo, extractionRepo, headshotService);
+// Small preview images live next to the database too (data/thumbs by default).
+// They are produced by the OCR worker -- which already holds the decoded
+// pixels -- and posted back with the result, so the server never needs an
+// image library of its own. The UI loads a thumbnail per tile and falls back
+// to the original file when a document has none (for example documents
+// extracted before thumbnails existed).
+const THUMBS_ROOT =
+  process.env.OCRDOCS_THUMBS_DIR ||
+  path.join(path.dirname(path.resolve(process.env.DATABASE_PATH || "data/app.db")), "thumbs");
+const MAX_THUMBNAIL_BYTES = 512 * 1024;
+const THUMB_MIME: Record<string, string> = { webp: "image/webp", jpg: "image/jpeg", png: "image/png" };
+
+/** Existing thumbnail for a document, or null when the worker never sent one. */
+function thumbnailPathFor(documentId: string): string | null {
+  for (const ext of ["webp", "jpg", "png"]) {
+    const candidate = path.join(THUMBS_ROOT, `${documentId}.${ext}`);
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Persist a worker-supplied preview image. Accepts a bare base64 payload or a
+ * data URI; anything malformed, empty or larger than MAX_THUMBNAIL_BYTES is
+ * dropped with a warning instead of failing the result -- a missing thumbnail
+ * only costs the UI its fast path.
+ */
+function storeThumbnail(documentId: string, thumbnail: unknown): string | null {
+  if (typeof thumbnail !== "string" || thumbnail.length === 0) return null;
+  const match = /^data:image\/(webp|jpeg|jpg|png);base64,([A-Za-z0-9+/=]+)$/.exec(thumbnail.trim());
+  const raw = match ? match[2] : thumbnail.trim();
+  const ext = match ? (match[1] === "jpeg" ? "jpg" : match[1]) : "webp";
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(raw, "base64");
+  } catch {
+    return null;
+  }
+  if (bytes.length === 0) return null;
+  if (bytes.length > MAX_THUMBNAIL_BYTES) {
+    console.warn(`[THUMB] ignoring oversized thumbnail (${bytes.length} bytes) for document ${documentId}`);
+    return null;
+  }
+  try {
+    mkdirSync(THUMBS_ROOT, { recursive: true });
+    const target = path.join(THUMBS_ROOT, `${documentId}.${ext}`);
+    writeFileSync(target, bytes);
+    return target;
+  } catch (err) {
+    console.warn(`[THUMB] could not store thumbnail for document ${documentId}: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+}
+
+// The identity service caches its derived document-grouping snapshot between
+// mutations (see server/services/identityService.ts). Any successful mutating
+// request -- uploads, worker results, field corrections/approvals -- can change
+// what the next read must say, so it bumps the cache version.
+app.use((req, res, next) => {
+  if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
+    res.on("finish", () => {
+      if (res.statusCode < 400) identityService.invalidateGroups();
+    });
+  }
+  next();
+});
 
 // Face-match PROPOSALS written by scripts/face_match_proposals.py. They are
 // advisory only â€” the identity policy requires a human to confirm every
@@ -370,14 +436,23 @@ type RuntimeDataHealth = {
 
 let runtimeDataHealthCache: { at: number; value: RuntimeDataHealth } | null = null;
 
+// The deep audit below stats every stored original, so its result is cached.
+// The updater health gate only needs build_commit (always computed fresh), so
+// a cached deep block never delays a deployment; /api/health?deep=1 forces a
+// fresh audit for an operator who wants one right now.
+const HEALTH_DEEP_TTL_MS = Math.max(
+  0,
+  Number(process.env.OCRDOCS_HEALTH_DEEP_TTL_SECONDS ?? "30") * 1000,
+);
+
 /**
  * Lightweight, PHI-free runtime data diagnostics. A healthy process can still
  * be serving an empty/degraded data directory, so deployments must be able to
  * distinguish "HTTP is up" from "the authorised corpus is mounted".
  */
-function runtimeDataHealth(): RuntimeDataHealth {
+function runtimeDataHealth(forceFresh = false): RuntimeDataHealth {
   const now = Date.now();
-  if (runtimeDataHealthCache && now - runtimeDataHealthCache.at < 30_000) {
+  if (!forceFresh && runtimeDataHealthCache && now - runtimeDataHealthCache.at < HEALTH_DEEP_TTL_MS) {
     return runtimeDataHealthCache.value;
   }
   const medicarePath = medicareIndexPath();
@@ -467,14 +542,14 @@ function runtimeDataHealth(): RuntimeDataHealth {
 }
 
 // Health check and component diagnostic endpoint
-app.get("/api/health", (_req, res) => {
+app.get("/api/health", (req, res) => {
   const dgxWorkerConfigured = Boolean(process.env.DGX_WORKER_TOKEN);
   res.json({
     status: "ok",
     service: "ocrdocs-banking-ocr",
     build_commit: BUILD_COMMIT,
     timestamp: new Date().toISOString(),
-    data: runtimeDataHealth(),
+    data: runtimeDataHealth(req.query.deep === "1"),
     services: {
       ocr_worker: { available: true, mode: "live" },
       dgx_worker: { available: dgxWorkerConfigured, mode: dgxWorkerConfigured ? "live" : "unconfigured" },
@@ -823,7 +898,25 @@ app.get("/api/documents/:id", (req, res) => {
   });
 });
 
-// Serve a document's original bytes for inline preview (default) or download
+// Serve the worker-generated preview for a document, when one exists. The
+// client falls back to /api/documents/:id/file on 404, so this can 404 freely
+// for documents the worker never thumbnailed.
+app.get("/api/documents/:id/thumb", (req: express.Request<{ id: string }>, res) => {
+  const document = documentRepo.getById(req.params.id);
+  if (!document) {
+    return res.status(404).json({ error: "Document not found" });
+  }
+  const thumb = thumbnailPathFor(document.id);
+  if (!thumb) {
+    return res.status(404).json({ error: "No thumbnail for this document" });
+  }
+  const thumbExt = path.extname(thumb).slice(1).toLowerCase();
+  res.setHeader("Content-Type", THUMB_MIME[thumbExt] || "application/octet-stream");
+  res.setHeader("Cache-Control", "private, max-age=86400");
+  return res.sendFile(path.basename(thumb), { root: path.dirname(thumb) });
+});
+
+// Serve a document''s original bytes for inline preview (default) or download
 // (?download=1). Path + root are passed separately, not a bare absolute path
 // -- see the /api/jobs/:id/file handler below for why that matters on Windows.
 app.get("/api/documents/:id/file", (req: express.Request<{ id: string }>, res) => {
@@ -1696,6 +1789,9 @@ app.post("/api/jobs/:id/result", requireWorkerAuth, (req: express.Request<{ id: 
     }
 
     if (body.status === "FAILED") {
+      // A failed document can still carry a usable preview (the worker had the
+      // pixels before the pipeline gave up), so the queue can show what failed.
+      storeThumbnail(job.document_id, body.thumbnail);
       jobRepo.markFailed(job.id, typeof body.error === "string" ? body.error : "DGX worker reported failure");
       documentRepo.updateStatus(job.document_id, "failed");
       return res.json({ ok: true, status: "failed" });
@@ -1718,6 +1814,7 @@ app.post("/api/jobs/:id/result", requireWorkerAuth, (req: express.Request<{ id: 
         `[EXTRACT] Job ${job.id} worker text truncated to ${MAX_EXTRACTION_TEXT_CHARS} chars for matching`,
       );
     }
+    storeThumbnail(job.document_id, body.thumbnail);
     const regexResults = extractBankFieldsFromText(capped.text);
     // vlm_v2 workers also send the fields Qwen merged from the Paddle-VL and TrOCR readings; regex validates them.
     const vlmFields = parseVlmFields(body.vlmFields);
