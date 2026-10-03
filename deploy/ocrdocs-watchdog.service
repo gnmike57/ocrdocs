@@ -1,0 +1,16 @@
+[Unit]
+Description=OCRDocs watchdog (host-level self-healing for ocr.local)
+Documentation=docs/OCR_LOCAL_RESILIENCE.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ocrdocs-watchdog
+# A repair run (rolling back a release, reinstalling node, restarting workers)
+# must not be killed halfway by the next timer tick.
+TimeoutStartSec=1800
+Nice=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ocrdocs-watchdog

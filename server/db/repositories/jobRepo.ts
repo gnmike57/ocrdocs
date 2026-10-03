@@ -68,6 +68,20 @@ export function createJobRepo(db: DatabaseType) {
     `SELECT * FROM jobs WHERE status = ? ORDER BY rowid`,
   );
 
+  // The resilience ladder needs the AGE of each queued job (how long a document
+  // has been waiting), which the jobs table does not store. Age is computed in
+  // SQLite from the document's upload time rather than parsed in JS: sqlite's
+  // datetime('now') is UTC with no zone marker, and `new Date("YYYY-MM-DD HH:MM:SS")`
+  // would silently interpret it as LOCAL time on the server — a timezone bug
+  // that would make the ladder fire hours early or late depending on the host.
+  const stmtListQueuedWithAge = db.prepare(
+    `SELECT j.*, (julianday('now') - julianday(d.uploaded_at)) * 86400.0 AS age_seconds
+     FROM jobs j
+     JOIN documents d ON d.id = j.document_id
+     WHERE j.status = 'queued'
+     ORDER BY age_seconds DESC`,
+  );
+
   const stmtUpdateStatus = db.prepare<
     [string, string | null, string | null, string]
   >(
@@ -102,6 +116,14 @@ export function createJobRepo(db: DatabaseType) {
 
     getByStatus(status: JobStatus): JobRow[] {
       return stmtGetByStatus.all(status) as JobRow[];
+    },
+
+    /**
+     * Queued jobs with their waiting age in seconds, oldest first. Feeds the
+     * resilience ladder's escalation decisions (see ocrFallbackDirector.ts).
+     */
+    listQueuedWithAge(): Array<JobRow & { age_seconds: number }> {
+      return stmtListQueuedWithAge.all() as Array<JobRow & { age_seconds: number }>;
     },
 
     markCompleted(jobId: string): void {

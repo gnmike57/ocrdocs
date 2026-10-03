@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the OCRDocs watchdog every two minutes
+Documentation=docs/OCR_LOCAL_RESILIENCE.md
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+AccuracySec=15s
+Unit=ocrdocs-watchdog.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

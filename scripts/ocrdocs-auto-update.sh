@@ -374,7 +374,10 @@ refresh_control_plane() {
 
   # Unit changes are uncommon, but refresh them too when systemd can validate
   # them. A bad future unit must not take down the already-running application.
-  for unit in ocrdocs-update.service ocrdocs-update.timer; do
+  # The watchdog units are included so this file's self-healing layer ships with
+  # the release that defines it, instead of drifting until someone re-runs the
+  # installer by hand.
+  for unit in ocrdocs-update.service ocrdocs-update.timer ocrdocs-watchdog.service ocrdocs-watchdog.timer; do
     candidate_unit="$release_dir/deploy/$unit"
     [[ -s "$candidate_unit" ]] || continue
     if systemd-analyze verify "$candidate_unit" >/dev/null 2>&1; then

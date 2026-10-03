@@ -13,7 +13,7 @@ export type ValidationStatus = 'valid' | 'invalid' | 'warning' | 'pending';
 
 export type JobStatus = 'queued' | 'processing' | 'completed' | 'failed';
 
-export type DocumentStatus = 'uploaded' | 'processing' | 'extracted' | 'failed';
+export type DocumentStatus = 'uploaded' | 'processing' | 'extracted' | 'failed' | 'needs_review';
 
 /**
  * A single field extracted from a document, persisted in the `fields` table.

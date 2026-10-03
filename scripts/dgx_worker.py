@@ -26,11 +26,13 @@ Configuration (environment variables):
 import os
 import sys
 import time
+import json
 import logging
+import socket
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 import requests
 
@@ -43,12 +45,39 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stdout)],
 )
 
-SERVER_URL = os.environ.get("OCRDOCS_SERVER_URL", "").rstrip("/")
+
+def parse_server_urls(raw: str) -> List[str]:
+    """Parse one or more candidate server URLs, in priority order.
+
+    The GX10 (or any host) can be renamed, re-addressed, or have its mDNS alias
+    change without warning. Accepting a list — `OCRDOCS_SERVER_URLS` — means the
+    worker keeps working as long as ANY candidate answers, instead of dying
+    because one hard-coded hostname stopped resolving.
+    """
+    seen: List[str] = []
+    for chunk in (raw or "").replace(";", ",").replace("\n", ",").split(","):
+        url = chunk.strip().rstrip("/")
+        if url and url not in seen:
+            seen.append(url)
+    return seen
+
+
 WORKER_TOKEN = os.environ.get("DGX_WORKER_TOKEN", "")
+SERVER_URLS = parse_server_urls(
+    os.environ.get("OCRDOCS_SERVER_URLS") or os.environ.get("OCRDOCS_SERVER_URL", "")
+)
 POLL_INTERVAL_SECONDS = float(os.environ.get("OCRDOCS_POLL_INTERVAL_SECONDS", "5"))
 MAX_PASSES = int(os.environ.get("OCRDOCS_MAX_PASSES", "10"))
 DOWNLOAD_DIR = Path(
     os.environ.get("OCRDOCS_WORKER_DOWNLOAD_DIR", str(Path(tempfile.gettempdir()) / "ocrdocs_worker"))
+)
+# Completed results are written here BEFORE the upload is attempted, so a server
+# restart, a network drop, or a host rename mid-post cannot lose finished OCR
+# work. The spool is flushed before every claim; the result endpoint is
+# idempotent, so replaying a payload that actually landed is a safe no-op.
+SPOOL_DIR = Path(os.environ.get("OCRDOCS_WORKER_SPOOL_DIR", str(DOWNLOAD_DIR / "spool")))
+HEARTBEAT_PATH = Path(
+    os.environ.get("OCRDOCS_WORKER_HEARTBEAT", str(DOWNLOAD_DIR / "worker-heartbeat.json"))
 )
 # Coarse outer deadline for one document's whole multipass run. Individual
 # engine calls inside ocr_spark_engine already carry their own per-call
@@ -66,14 +95,61 @@ DOWNLOAD_DIR = Path(
 # job now gets a fresh single-use executor instead.
 JOB_TIMEOUT_SECONDS = float(os.environ.get("OCRDOCS_JOB_TIMEOUT_SECONDS", "600"))
 
+# Which candidate server answered last (sticky, so a healthy server keeps being
+# used and a failover only happens when it actually fails).
+_active_server_index = 0
+
+
+def _server_order() -> List[str]:
+    if not SERVER_URLS:
+        return []
+    return SERVER_URLS[_active_server_index:] + SERVER_URLS[:_active_server_index]
+
 
 def _headers() -> Dict[str, str]:
     return {"Authorization": f"Bearer {WORKER_TOKEN}"}
 
 
+def _rotate_server(failed_url: str, exc: Optional[BaseException] = None) -> None:
+    """Move the failed URL to the back of the queue so the next call tries another."""
+    global _active_server_index
+    if failed_url in SERVER_URLS:
+        _active_server_index = (SERVER_URLS.index(failed_url) + 1) % len(SERVER_URLS)
+    if exc is not None:
+        logging.warning(f"[!] {failed_url} unavailable ({exc}); trying the next candidate server")
+    else:
+        logging.warning(f"[!] {failed_url} unavailable; trying the next candidate server")
+
+
+def request_with_failover(method: str, path: str, **kwargs) -> requests.Response:
+    """Try each candidate server in order; raise only when every one failed.
+
+    A 5xx is treated as a failed candidate (the server process may be briefly
+    restarting during an auto-update), while a 4xx is a real answer and is
+    returned as-is so authentication/contract errors are not masked by failover.
+    """
+    if not SERVER_URLS:
+        raise requests.RequestException("OCRDOCS_SERVER_URL / OCRDOCS_SERVER_URLS is not set")
+    last_exc: Optional[BaseException] = None
+    for base in _server_order():
+        try:
+            resp = requests.request(method, f"{base}{path}", **kwargs)
+        except requests.RequestException as exc:
+            last_exc = exc
+            _rotate_server(base, exc)
+            continue
+        if resp.status_code >= 500:
+            last_exc = requests.RequestException(f"{base} returned HTTP {resp.status_code}")
+            _rotate_server(base, last_exc)
+            continue
+        return resp
+    raise last_exc if last_exc is not None else requests.RequestException("no candidate server answered")
+
+
+
 def claim_job() -> Optional[Dict[str, Any]]:
     """Atomically claims the next queued job, or None if the queue is empty."""
-    resp = requests.get(f"{SERVER_URL}/api/jobs/claim", headers=_headers(), timeout=30)
+    resp = request_with_failover("GET", "/api/jobs/claim", headers=_headers(), timeout=30)
     if resp.status_code == 204:
         return None
     resp.raise_for_status()
@@ -84,17 +160,122 @@ def download_job_file(job_id: str, filename: str) -> Path:
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     safe_name = "".join(c for c in filename if c.isalnum() or c in "._-") or "document"
     dest = DOWNLOAD_DIR / f"{job_id}-{safe_name}"
-    with requests.get(f"{SERVER_URL}/api/jobs/{job_id}/file", headers=_headers(), timeout=120, stream=True) as resp:
+    resp = request_with_failover(
+        "GET", f"/api/jobs/{job_id}/file", headers=_headers(), timeout=120, stream=True
+    )
+    try:
         resp.raise_for_status()
         with open(dest, "wb") as f:
             for chunk in resp.iter_content(chunk_size=1 << 16):
                 f.write(chunk)
+    finally:
+        resp.close()
     return dest
 
 
-def post_result(job_id: str, payload: Dict[str, Any]) -> None:
-    resp = requests.post(f"{SERVER_URL}/api/jobs/{job_id}/result", headers=_headers(), json=payload, timeout=60)
-    resp.raise_for_status()
+def spool_result(job_id: str, payload: Dict[str, Any]) -> Path:
+    """Persist a finished result BEFORE trying to upload it.
+
+    Written to a temporary file and renamed, so a crash mid-write leaves either
+    the old state or nothing — never a half-parsed JSON file that would make the
+    job unsendable forever. This is what makes a mid-post server restart, host
+    rename, or network drop a delay instead of lost OCR work.
+    """
+    SPOOL_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
+    final = SPOOL_DIR / f"{stamp}-{job_id}.json"
+    tmp = final.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(final)
+    return final
+
+
+def post_result(job_id: str, payload: Dict[str, Any], spool: bool = True) -> bool:
+    """Post a result; on failure keep it in the spool for a later retry.
+
+    Never raises for a transport failure: a finished OCR result is worth more on
+    disk than in a traceback. The server's result endpoint is idempotent, so a
+    replay of a payload that actually landed is a safe no-op.
+    """
+    spool_path: Optional[Path] = None
+    if spool:
+        try:
+            spool_path = spool_result(job_id, payload)
+        except OSError as exc:
+            logging.error(f"[!] Job {job_id}: could not write the result spool: {exc}")
+    try:
+        resp = request_with_failover(
+            "POST", f"/api/jobs/{job_id}/result", headers=_headers(), json=payload, timeout=60
+        )
+        resp.raise_for_status()
+    except requests.RequestException as exc:
+        logging.error(f"[-] Job {job_id}: result upload failed ({exc}); kept in the spool for retry")
+        return False
+    if spool_path is not None:
+        try:
+            spool_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return True
+
+
+def flush_spool(post: Optional[Any] = None) -> int:
+    """Re-send spooled results; returns how many the server accepted.
+
+    `post` is injectable so this is unit-testable without a server; the default
+    disables re-spooling (the payload is already on disk).
+    """
+    if not SPOOL_DIR.is_dir():
+        return 0
+    sender = post or (lambda job_id, payload: post_result(job_id, payload, spool=False))
+    sent = 0
+    for path in sorted(SPOOL_DIR.glob("*.json")):
+        name = path.name[: -len(".json")]
+        _, _, job_id = name.partition("-")
+        if not job_id:
+            continue
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            logging.error(f"[!] unreadable spool file {path.name}; leaving it for inspection")
+            continue
+        try:
+            ok = bool(sender(job_id, payload))
+        except Exception as exc:  # a broken sender must not kill the flush loop
+            logging.warning(f"[!] spool retry for {job_id} failed: {exc}")
+            ok = False
+        if ok:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            sent += 1
+    return sent
+
+
+def write_heartbeat(extra: Optional[Dict[str, Any]] = None) -> None:
+    """Local liveness/backlog file for the watchdog and an operator.
+
+    Deliberately a local file rather than another network protocol: the server
+    already learns liveness from claim polls, so this exists to answer "is the
+    worker up, where is it pointed, and is its spool clear?" on the host itself.
+    """
+    try:
+        DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        payload: Dict[str, Any] = {
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "host": socket.gethostname(),
+            "pid": os.getpid(),
+            "servers": SERVER_URLS,
+            "spooled": len(list(SPOOL_DIR.glob("*.json"))) if SPOOL_DIR.is_dir() else 0,
+        }
+        if extra:
+            payload.update(extra)
+        tmp = HEARTBEAT_PATH.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(HEARTBEAT_PATH)
+    except OSError as exc:  # a heartbeat must never take the worker down
+        logging.warning(f"[!] heartbeat write failed: {exc}")
 
 
 def process_claimed_job(claim: Dict[str, Any]) -> None:
@@ -174,19 +355,31 @@ def process_claimed_job(claim: Dict[str, Any]) -> None:
 
 
 def main() -> None:
-    if not SERVER_URL:
-        logging.error("OCRDOCS_SERVER_URL is not set.")
+    if not SERVER_URLS:
+        logging.error("OCRDOCS_SERVER_URL / OCRDOCS_SERVER_URLS is not set.")
         sys.exit(1)
     if not WORKER_TOKEN:
         logging.error("DGX_WORKER_TOKEN is not set.")
         sys.exit(1)
 
-    logging.info(f"[*] DGX worker polling {SERVER_URL} every {POLL_INTERVAL_SECONDS}s (max {MAX_PASSES} passes/doc)")
+    logging.info(
+        f"[*] DGX worker polling {', '.join(SERVER_URLS)} every {POLL_INTERVAL_SECONDS}s "
+        f"(max {MAX_PASSES} passes/doc)"
+    )
+    write_heartbeat({"state": "starting"})
     while True:
         try:
+            # Deliver anything the previous cycle could not upload before taking
+            # on new work: the queue is shared, so an unflushed spool is a
+            # finished job the app is still showing as pending.
+            resent = flush_spool()
+            if resent:
+                logging.info(f"[+] Flushed {resent} spooled result(s) to the server")
+            write_heartbeat()
             claim = claim_job()
         except requests.RequestException as e:
             logging.error(f"[-] Claim request failed: {e}")
+            write_heartbeat({"state": "server-unreachable"})
             time.sleep(POLL_INTERVAL_SECONDS)
             continue
 
