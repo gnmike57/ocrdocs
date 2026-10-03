@@ -994,3 +994,68 @@ ones (the evidence queue). Measured start: 330 evidence items (182 unassigned he
    Tests: `npm test` 290/290, `npm run lint` clean. Deploys verified from the raw IP:
    build `f0237d0`, health ok.
 
+
+### 2026-10-03 late: the review loop — full pass until convergence
+
+The owner asked for a continuous loop of identity-field review, image
+assigning (face + rear matching) and duplicate detection until a full pass of
+the code base completes with nothing left that can be placed and no broker
+fields, mistakes, or possible duplicate identities.
+
+**Cycle 1-3 field hygiene (all 108 identities, every visible field):**
+- Cycle 1 found 54 issues (7 broker rows + 47 fragments). Fixes: broker
+  address COMPONENT rows (Street Name "AYLESBURY WAY" alone, "WARRANTYTE"
+  typo, "3122" postal variant, workplace address) and boilerplate fragments in
+  semantic fields (Marital="Term Loan payment", Employer="providing online
+  verification of your identity", Business Structure="NAB 0.715%...", Visa
+  Expiry="P 20 Apr 2021 BNPL - Facility", Rental Income lease text).
+- Cycle 2 found 8 issues (homeaffairs.gov.au footer in contact fields,
+  hotline numbers read as mobiles). Fixes: URL/hotline signatures are always
+  fragments in contact fields.
+- Cycle 3: **0 issues.** The loop is stable — every field of every identity
+  now shows either a real value or nothing (absent), never a page fragment,
+  never the broker's details. 905 + 1,111 + 1,335 rows were cleared across the
+  passes, each through the reviewer semantics with per-row audit tables and
+  DB backups under `data/backups/`.
+
+**Duplicate detection (same-name pairs, day-adjacent DOBs, shared values):**
+- 5 same-name groups remain, all with DIFFERENT DOBs (two real people named
+  Aihua Chen / Kefeng Fan / Yiu San Lau / Xiaoguang Wang; the surname-only
+  "Wang" x7 fragment family). The consolidation's measured rules (same
+  name+DOB merges, day-adjacent under EXACT name, nameless folds into one
+  person) already merged every same-name-same-DOB pair that exists.
+- Shared values: 12 -> 9 after the third-party-contact rule (emails read on
+  2+ differently-named people's pages are purged from everyone). The
+  remaining 9 are contested identifiers on genuinely ambiguous pages
+  (joint-application pages, a misread datamatrix, copy scans shared between
+  sets): licence 097564991 (3-way), 011912675 (Wang pile vs Qingyun Chen's
+  triple-checked group), 285571 (Zhongjie Wang vs Yilin Xu), passports
+  EA8991614, ED9305566 (Maxwell vs Xu — the raw text shows Xu's own Chinese
+  passport), RB1061185, G38866181, E16056243 (the letters are about Yu Xu —
+  the "Xu" surname-only pile is a family fragment). These are the
+  `identifierConflicts=8` the diagnostics report — quarantine-first policy:
+  reported for human source inspection, never guessed.
+
+**Face matching convergence loop:**
+- Round 1: 9 strong proposals applied (sim 0.61-0.87, margins 0.07-0.48) —
+  e.g. `010_WANG_ZHONGJIE_p1_c1` -> Zhongjie Wang's cluster (0.645/0.32),
+  Wensheng Zhu's Doncaster file pages -> Weijuan Zhu (0.873) and Qingyun
+  Chen (0.664), Wright St Blackburn and Box Hill valuation crops -> their
+  nearest profiles. Round 2: 1 more (0.872/0.075). Round 3: **0 new** —
+  converged. 10 crops machine-assigned in total, every one recorded in
+  `data/headshots/face_applied.jsonl` with its similarity and margin; index
+  backups stamped. 159 of 249 crops now surface suggestions in the evidence
+  queue (16 suggested + 143 ambiguous). The ceiling is the REFERENCE base:
+  21 profiles have verified crops; each human confirmation grows it and the
+  loop can re-run (`apply_face_proposals.py` + `face_match_proposals.py`).
+
+**Rear matching (18 unplaced):** the rears carry licence numbers that appear
+NOWHERE else in the corpus and (for most) no name/DOB either — no
+corroborating OCR exists to place them; they lead the unsorted queue sorted
+by the rear card's own birth month/year for the manual sweep.
+
+Final live state (build `0da5fe6`, health ok): 108 identities, 144 exact
+buckets, 15 badges, rears 55 assigned / 18 unplaced, 10 face-assigned crops,
+0 field-hygiene issues, 8 contested identifiers reported. Tests: python
+purge/garbage suites passing; `npm test` 290/290; lint + build clean.
+
