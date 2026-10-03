@@ -878,3 +878,44 @@ ones (the evidence queue). Measured start: 330 evidence items (182 unassigned he
    deploy an insightface/arcface embedding matcher on the GX10 GPU as the next
    capability — proposals only, human confirm, per the identity policy.
 
+
+### 2026-10-03 later: rear-licence placement fixes and the licence-read badge completed
+
+1. **Zhongjie detail check (next step from the previous session) verified live** after
+   deploying two placement fixes: his profile now shows 4 rear occurrences —
+   `b534706424` + `3d6ef4a6e0` (basis `document`) and `561585099b` + `8cc447e862`
+   (new basis `licence_and_name`), and `licencesRead` = `{licence: true, card: true}`
+   — the LICENCE+CARD badge is on the real 58-document Zhongjie Wang profile.
+2. **Multi-value licence cells were being glued before the split could run:** the
+   identity service reduced `38608335; D0736379` to `licenceKey` at link-fields build
+   time, producing the impossible key `38608335D0736379`. The licence cell is now kept
+   RAW and every consumer splits it with `licenceKeysOf` (document identifiers,
+   bucket identifiers, rear placement, read flags). Deployed in `b069f14`.
+3. **Contested-licence placement (`licence_and_name` basis, `b069f14`):** a licence
+   number claimed by 2+ profiles is still placeable when the rear page's own family
+   name disambiguates — candidates filtered to profiles sharing a name token, with
+   surname-only (nameless) candidates excluded whenever a named candidate matches.
+   Measured: the two `38608335` rears (pdf_692882cb1dc0, jpg_7d0ad2dc248f) place to
+   Zhongjie Wang's cluster; the other three claimants are the surname-only "Wang"
+   fragment pile and the junk "Daisy Yu" page.
+4. **Licence-read flag corrected (`3867236` + `f0237d0`):** ownership of a number is
+   weighed only on named, multi-document profiles (a single stray page and a
+   surname-only pile cannot own a card number), and a profile HAS read its licence
+   when at least one format-valid number on its documents is owned corpus-wide by
+   exactly that profile — a contested extra read off a joint-application page
+   (e.g. `285571` shared with Yilin Xu) no longer cancels the genuine read of
+   `038608335`. Measured before/after: the main Zhongjie profile was
+   `licence=false/card=true`; now true/true.
+5. **Evidence queue agrees with the identity pages** (`/api/unassigned/evidence`
+   serves live `placeRearLicences` rows): 73 rear rows — 41 assigned (39 `document`,
+   2 `licence_and_name`), 32 unassigned. The remaining 32 rear pages carry licence
+   numbers that appear nowhere else in the corpus — no corroborating OCR exists, so
+   they stay queued for human review (honest ceiling; placement by
+   visual-similarity-only is refused by policy).
+6. Badge count is 9 profiles (Simran Arora, Scott Browne, Qingyun Chen,
+   Natasha Janeska, Zhongjie Wang (23-12-1989), Mengshan Xian, Da-Wei Yuan,
+   Haitong Zhang, Weijuan Zhu). Two junk profiles that briefly badged under a looser
+   rule (a 1-page "Zhongjie Wang" and the surname-only "Wang" pile) no longer badge.
+   Tests: `npm test` 290/290, `npm run lint` clean. Deploys verified from the raw IP:
+   build `f0237d0`, health ok.
+
