@@ -26,7 +26,7 @@ def test_dob_parser_handles_corpus_shapes():
 
 
 def test_broker_rows_by_field():
-    assert is_broker_row("Email Address", "george@australianpremierfinancegroup.com.au") is False
+    assert is_broker_row("Email Address", "george@australianpremierfinancegroup.com.au") is True
     assert is_broker_row("Email Address", "zhongjiewang.george@gmail.com") is True
     assert is_broker_row("Email Address", "ZHONGJIEWANG.George@Gmail.com") is True
     assert is_broker_row("Residential Address", "2 Aylesbury Way, Warrandyte VIC 3113") is True

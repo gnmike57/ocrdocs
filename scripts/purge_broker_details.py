@@ -56,6 +56,9 @@ if hasattr(sys.stdout, "reconfigure"):
 # last name is consistently WANG and these personal values repeat across many
 # applicants' pages.
 BROKER_EMAIL = "zhongjiewang.george@gmail.com"
+# The broking firm's domain: emails there on an applicant's page are the
+# broker's business contact, not the applicant's.
+BROKER_EMAIL_DOMAIN = "australianpremierfinancegroup.com.au"
 BROKER_ADDRESS_TOKENS = ("aylesbury", "warrandyte")  # NOT the Roxburgh Park address
 BROKER_ABNS = {"12004044937", "33007457141", "48123123124"}
 BROKER_MOBILE = "0425918838"
@@ -121,7 +124,7 @@ def is_broker_row(field_name: str, value: str) -> bool:
         return False
     low = raw.lower()
     if field_name == "Email Address":
-        return BROKER_EMAIL in low
+        return BROKER_EMAIL in low or BROKER_EMAIL_DOMAIN in low
     if field_name == "Residential Address":
         return all(t in low for t in BROKER_ADDRESS_TOKENS)
     if field_name == "Australian Business Number (ABN)":
