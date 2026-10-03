@@ -257,11 +257,23 @@ NOT_IDENTIFIER_VALUES: dict[str, tuple[str, ...]] = {
 }
 
 
+def canonicalise_identifier(value: str) -> str:
+    """Mirror canonicaliseIdentifier() from server/services/identifierKey.ts."""
+    v = (value or "").strip().upper()
+    v = re.split(r"[;/]", v, maxsplit=1)[0].strip()
+    for prefix in ("AUS", "CHN", "NZL", "GBR", "CAN", "USA", "HKG", "SGP", "IND", "PHL", "VNM"):
+        if v.startswith(prefix + " "):
+            v = v[len(prefix) + 1:].strip()
+            break
+    return re.sub(r"[\s\-.]+", "", v)
+
+
 def is_not_identifier_row(field_name: str, value: str) -> bool:
     raw = (value or "").strip()
     if not raw:
         return False
-    fields = NOT_IDENTIFIER_VALUES.get(raw)
+    canonical = canonicalise_identifier(raw)
+    fields = NOT_IDENTIFIER_VALUES.get(canonical)
     return bool(fields) and field_name in fields
 
 
