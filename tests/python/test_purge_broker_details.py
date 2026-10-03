@@ -31,6 +31,11 @@ def test_broker_rows_by_field():
     assert is_broker_row("Email Address", "ZHONGJIEWANG.George@Gmail.com") is True
     assert is_broker_row("Residential Address", "2 Aylesbury Way, Warrandyte VIC 3113") is True
     assert is_broker_row("Residential Address", "2 AYLESBURY WAY WARRANDYTE VIC 3113") is True
+    assert is_broker_row("Residential Address", "2 Aylesbury Way, WARRANTYTE VIC 3113") is True
+    assert is_broker_row("Postal / Mailing Address", "2 AYLESBURY WAY, WARRANDYTE VIC 3122") is True
+    assert is_broker_row("Employer / Workplace Address", "2 Aylesbury Way, Warrandyte, VIC, Australia, 311") is True
+    # The street component alone is unambiguous.
+    assert is_broker_row("Street Name and Type", "AYLESBURY WAY") is True
     # The Roxburgh Park address is a DIFFERENT address (an applicant's), not the broker's.
     assert is_broker_row("Residential Address", "2 AYLESBURY WAY ROXBURGH PARK VIC 3064") is False
     assert is_broker_row("Mobile Phone Number", "0425918838") is True
@@ -40,6 +45,19 @@ def test_broker_rows_by_field():
     assert is_broker_row("Given Names / First Name", "ZHONGJIE") is True
     assert is_broker_row("Given Names / First Name", "Zhongjie George") is True
     assert is_broker_row("Given Names / First Name", "QINGYUN") is False
+
+
+def test_fragment_rows():
+    assert is_fragment_row("Marital / Relationship Status", "Term Loan payment") is True
+    assert is_fragment_row("Employment Status / Type", "for more details.") is True
+    assert is_fragment_row("Occupation / Industry", "body, tribunal, court or otherwise in connection") is True
+    assert is_fragment_row("Employer / Company Name", "providing online verification of your identity") is True
+    assert is_fragment_row("Business Structure / Entity Type", "NAB 0.715% 0.385% $10,725.00 $481.25") is True
+    assert is_fragment_row("Visa Expiry Date", "P 20 Apr 2021 BNPL - Facility") is True
+    assert is_fragment_row("Employment Start / Commencement Date", "Latest cease date") is True
+    # A genuine value is never a fragment.
+    assert is_fragment_row("Occupation / Industry", "CHARTERED ACCOUNTANT - CA 483921") is False
+    assert is_fragment_row("Marital / Relationship Status", "Married") is False
 
 
 def test_broker_own_pages_are_kept():

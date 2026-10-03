@@ -59,7 +59,20 @@ BROKER_EMAIL = "zhongjiewang.george@gmail.com"
 # The broking firm's domain: emails there on an applicant's page are the
 # broker's business contact, not the applicant's.
 BROKER_EMAIL_DOMAIN = "australianpremierfinancegroup.com.au"
-BROKER_ADDRESS_TOKENS = ("aylesbury", "warrandyte")  # NOT the Roxburgh Park address
+BROKER_ADDRESS_TOKENS = ("aylesbury", "warr")  # warrandyte + its OCR misreads; NOT the Roxburgh Park address
+BROKER_STREET_FIELD = "Street Name and Type"  # the street component alone is unambiguous
+BROKER_ADDRESS_FIELDS = (
+    "Residential Address",
+    "Postal / Mailing Address",
+    "Employer / Workplace Address",
+    "Previous / Past Address",
+    "Australian Postcode",
+    "Suburb / Locality",
+    "Unit / Level / Apartment Number",
+    "Street Number",
+    "State / Territory Code",
+)
+BROKER_ADDRESS_POSTCODES = ("3113", "3122")
 BROKER_ABNS = {"12004044937", "33007457141", "48123123124"}
 BROKER_MOBILE = "0425918838"
 BROKER_DOB = (23, 12, 1989)
@@ -68,10 +81,29 @@ BROKER_GIVEN_TOKEN = "zhongjie"
 PURGE_FIELDS = (
     "Email Address",
     "Residential Address",
+    "Postal / Mailing Address",
+    "Employer / Workplace Address",
+    "Previous / Past Address",
+    "Street Name and Type",
+    "Australian Postcode",
+    "Suburb / Locality",
+    "Unit / Level / Apartment Number",
+    "Street Number",
+    "State / Territory Code",
     "Mobile Phone Number",
     "Australian Business Number (ABN)",
     "Date of Birth (DOB)",
     "Given Names / First Name",
+    "Employment Status / Type",
+    "Occupation / Industry",
+    "Employer / Company Name",
+    "Marital / Relationship Status",
+    "Visa Expiry Date",
+    "Employment Start / Commencement Date",
+    "Preferred Contact Method",
+    "Additional / Variable Income",
+    "Personal Loans, Car Loans & HECS/HELP",
+    "Business Structure / Entity Type",
 )
 
 _MONTHS = {
@@ -125,8 +157,14 @@ def is_broker_row(field_name: str, value: str) -> bool:
     low = raw.lower()
     if field_name == "Email Address":
         return BROKER_EMAIL in low or BROKER_EMAIL_DOMAIN in low
-    if field_name == "Residential Address":
-        return all(t in low for t in BROKER_ADDRESS_TOKENS)
+    if field_name == BROKER_STREET_FIELD:
+        # The street component of the broker's home address is unambiguous.
+        return "aylesbury" in low
+    if field_name in BROKER_ADDRESS_FIELDS:
+        # Full addresses and their components must tie to the Warrandyte house
+        # (or its OCR/postcode variants) — the Roxburgh Park "2 Aylesbury Way"
+        # is a DIFFERENT address and must survive.
+        return "aylesbury" in low and ("warr" in low or any(pc in low for pc in BROKER_ADDRESS_POSTCODES))
     if field_name == "Australian Business Number (ABN)":
         return re.sub(r"\D", "", raw) in BROKER_ABNS
     if field_name == "Mobile Phone Number":
@@ -140,6 +178,37 @@ def is_broker_row(field_name: str, value: str) -> bool:
     if field_name == "Given Names / First Name":
         return BROKER_GIVEN_TOKEN in tokens(raw)
     return False
+
+
+# Legal/footer boilerplate the parser reads into semantic fields. A value
+# matching these is a page fragment, not the person's marital status,
+# occupation, employer, and so on — on ANY person's page.
+FRAGMENT_FIELDS = (
+    "Employment Status / Type",
+    "Occupation / Industry",
+    "Employer / Company Name",
+    "Marital / Relationship Status",
+    "Visa Expiry Date",
+    "Employment Start / Commencement Date",
+    "Preferred Contact Method",
+    "Additional / Variable Income",
+    "Personal Loans, Car Loans & HECS/HELP",
+    "Business Structure / Entity Type",
+)
+FRAGMENT_RE = re.compile(
+    r"(tribunal|agreement|complaint|verif|credit provider|responsibility of the|"
+    r"you with your finances|for more details|payments they made|online verification|"
+    r"operates as a credit|homeaffairs|licen[cs]e no|n\s*/\s*tau|"
+    r"term loan payment|latest cease date|bnpl\s*-?\s*facility|nab \d)",
+    re.I,
+)
+
+
+def is_fragment_row(field_name: str, value: str) -> bool:
+    raw = (value or "").strip()
+    if field_name not in FRAGMENT_FIELDS or not raw:
+        return False
+    return bool(FRAGMENT_RE.search(raw))
 
 
 def is_broker_own_page(given: str, family: str, dob: str) -> bool:
@@ -224,7 +293,7 @@ def main() -> int:
             FROM fields f
             JOIN documents d ON d.latest_extraction_id = f.extraction_id
             JOIN fields s ON s.extraction_id = f.extraction_id
-            WHERE f.field_name IN (?,?,?,?,?,?)
+            WHERE f.field_name IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             GROUP BY f.id
             """,
             PURGE_FIELDS,
@@ -242,6 +311,15 @@ def main() -> int:
                     verdict, reason = "protected", "broker value but corrected/approved"
                 else:
                     verdict, reason = "purged", "the broker's value in another person's field"
+                    db.execute(
+                        "UPDATE fields SET corrected_value = '', validated = 0, validation_status = 'invalid' WHERE id = ?",
+                        (row["fid"],),
+                    )
+            elif is_fragment_row(row["field_name"], raw_value):
+                if protected:
+                    verdict, reason = "protected_fragment", "page fragment but corrected/approved"
+                else:
+                    verdict, reason = "purged", "page fragment read into a semantic field"
                     db.execute(
                         "UPDATE fields SET corrected_value = '', validated = 0, validation_status = 'invalid' WHERE id = ?",
                         (row["fid"],),
