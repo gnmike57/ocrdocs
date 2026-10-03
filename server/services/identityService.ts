@@ -689,6 +689,11 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
         const set = clusterLicences.get(root) ?? new Set<string>();
         set.add(key);
         clusterLicences.set(root, set);
+        // Ownership is weighed on multi-document profiles only: the measured
+        // contamination pattern is ONE junk page (empty raw text, garbage
+        // names) bleeding a number that a real person's 12+ documents carry.
+        // A single stray page must not make a genuinely-read licence ambiguous.
+        if (snapshot.groups.get(root)!.documents.length < 2) continue;
         const norm = normLicence(key);
         const owned = owners.get(norm) ?? new Set<string>();
         owned.add(root);
