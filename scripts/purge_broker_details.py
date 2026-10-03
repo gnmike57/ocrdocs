@@ -73,6 +73,7 @@ BROKER_ADDRESS_FIELDS = (
     "State / Territory Code",
 )
 BROKER_ADDRESS_POSTCODES = ("3113", "3122")
+NAME_FIELDS = ("Given Names / First Name", "Family Name / Surname")
 BROKER_ABNS = {"12004044937", "33007457141", "48123123124"}
 BROKER_MOBILE = "0425918838"
 BROKER_DOB = (23, 12, 1989)
@@ -229,6 +230,10 @@ def is_fragment_row(field_name: str, value: str) -> bool:
         # A web address or hotline footer inside a contact field is never a
         # real contact value.
         return bool(re.search(r"(www\.|homeaffairs|telephone:|\bverif)", raw, re.I))
+    if field_name in NAME_FIELDS:
+        # UI chrome read into name fields creates junk profiles ("Print
+        # Export", "Untitled").
+        return bool(re.search(r"(print\s+export|untitled|no\s*file|scan\d*)", raw, re.I))
     if field_name not in FRAGMENT_FIELDS:
         return False
     return bool(FRAGMENT_RE.search(raw))
