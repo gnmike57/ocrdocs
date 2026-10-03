@@ -705,6 +705,7 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
       }
     }
     const placements = placeRears(snapshot, rears);
+
     const cardRoots = new Set<string>();
     for (const rear of rears) {
       const placed = placements.get(rear.occurrenceKey);
@@ -714,7 +715,15 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
     }
     const flags = new Map<string, { licence: boolean; card: boolean }>();
     for (const [root, keys] of clusterLicences) {
-      const licence = keys.size > 0 && [...keys].every((key) => (owners.get(normLicence(key)) ?? new Set()).size === 1);
+      // The profile has read ITS licence when at least one format-valid number
+      // standing on its documents is attributed corpus-wide to exactly THIS
+      // profile (leading-zero normalized). Numbers contaminated onto the
+      // profile from someone else's page don't count, and extras read off a
+      // joint-application page don't cancel the genuine read.
+      const licence = keys.size > 0 && [...keys].some((key) => {
+        const owned = owners.get(normLicence(key)) ?? new Set<string>();
+        return owned.size === 1 && owned.has(root);
+      });
       if (licence || cardRoots.has(root)) flags.set(root, { licence, card: cardRoots.has(root) });
     }
     for (const root of cardRoots) if (!flags.has(root)) flags.set(root, { licence: false, card: true });
