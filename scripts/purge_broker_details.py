@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Purge the broker's personal details from other people's identity fields.
 
 PROBLEM (measured on the corpus, 2026-10-03)
@@ -248,6 +248,23 @@ def is_broker_own_page(given: str, family: str, dob: str) -> bool:
         and parse_dob(dob) == BROKER_DOB
     )
 
+# Values the corpus proves are NOT personal identifiers, wherever they stand:
+# 285571 is the AFS Licence number of Auto & General Insurance Company Limited
+# (ABN 42 111 586 353) read off Budget Direct PDS pages — the extractor
+# misclassified it as a Driver's Licence value on three documents.
+NOT_IDENTIFIER_VALUES: dict[str, tuple[str, ...]] = {
+    "285571": ("Driver’s Licence Details",),
+}
+
+
+def is_not_identifier_row(field_name: str, value: str) -> bool:
+    raw = (value or "").strip()
+    if not raw:
+        return False
+    fields = NOT_IDENTIFIER_VALUES.get(raw)
+    return bool(fields) and field_name in fields
+
+
 def namekey(value: str) -> str:
     """Lowercase letters-only name key (mirrors the app's normalizeNameKey)."""
     return "".join(tokens(value))
@@ -387,6 +404,15 @@ def main() -> int:
                     "UPDATE fields SET corrected_value = '', validated = 0, validation_status = 'invalid' WHERE id = ?",
                     (row["fid"],),
                 )
+            elif is_not_identifier_row(row["field_name"], raw_value):
+                if protected:
+                    verdict, reason = "protected_notidentifier", "corporate number but corrected/approved"
+                else:
+                    verdict, reason = "purged", "corporate number misclassified as a personal identifier"
+                    db.execute(
+                        "UPDATE fields SET corrected_value = '', validated = 0, validation_status = 'invalid' WHERE id = ?",
+                        (row["fid"],),
+                    )
             else:
                 verdict, reason = "kept", "not a broker value"
             stats[verdict] += 1
