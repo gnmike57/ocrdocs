@@ -11,6 +11,7 @@
 import React, { useEffect, useState } from 'react';
 import { FileText, FileImage, FileQuestion } from 'lucide-react';
 import type { DocumentPreview } from '../../types';
+import { ZoomableImage } from './Lightbox';
 
 const MAX_VISIBLE = 4;
 const CYCLE_MS = 2600;
@@ -79,7 +80,13 @@ export const FlipStack: React.FC<{ documents: DocumentPreview[]; size?: number }
             className="absolute top-1/2 left-1/2 rounded-lg overflow-hidden border border-matrix-500/25 bg-black/60 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.7)] flex items-center justify-center"
           >
             {isImage ? (
-              <img src={`/api/documents/${doc.id}/file`} alt={doc.filename} className="w-full h-full object-cover" loading="lazy" />
+              <ZoomableImage
+                src={`/api/documents/${doc.id}/file`}
+                alt={doc.filename}
+                caption={doc.filename}
+                className="block w-full h-full"
+                imgClassName="w-full h-full object-cover"
+              />
             ) : (
               extIcon(doc.filename)
             )}

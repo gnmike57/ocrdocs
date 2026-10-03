@@ -8,6 +8,7 @@
  */
 
 import React from 'react';
+import { ZoomableImage } from './Lightbox';
 
 interface FaceThumbProps {
   url?: string | null;
@@ -15,9 +16,20 @@ interface FaceThumbProps {
   size?: number;
   className?: string;
   rounded?: boolean;
+  /** Wrap the photo in the lightbox so clicking enlarges it. Off by default
+   * because several callers already sit inside a <button> (nested interactive
+   * elements are invalid HTML); opt in where the thumb is not clickable. */
+  zoomable?: boolean;
 }
 
-export const FaceThumb: React.FC<FaceThumbProps> = ({ url, name, size = 40, className = '', rounded = true }) => {
+export const FaceThumb: React.FC<FaceThumbProps> = ({
+  url,
+  name,
+  size = 40,
+  className = '',
+  rounded = true,
+  zoomable = false,
+}) => {
   const initials =
     name
       .split(/\s+/)
@@ -28,13 +40,27 @@ export const FaceThumb: React.FC<FaceThumbProps> = ({ url, name, size = 40, clas
   const style = { width: size, height: size };
   const shape = rounded ? 'rounded-full' : 'rounded-lg';
   if (url) {
+    const imgClass = `${shape} object-cover shrink-0 bg-black/40 border border-matrix-500/25`;
+    if (zoomable) {
+      return (
+        <ZoomableImage
+          src={url}
+          alt={`${name} head photo`}
+          title={`${name} head photo`}
+          caption={`${name} head photo`}
+          style={style}
+          className={className}
+          imgClassName={imgClass}
+        />
+      );
+    }
     return (
       <img
         src={url}
         alt={`${name} head photo`}
         title={`${name} head photo`}
         style={style}
-        className={`${className} ${shape} object-cover shrink-0 bg-black/40 border border-matrix-500/25`}
+        className={`${className} ${imgClass}`}
       />
     );
   }

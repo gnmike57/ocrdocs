@@ -14,6 +14,7 @@ import { ArrowLeft, Download, User, Calendar, FileStack, CheckCircle2, Clock, XC
 import type { IdentityDetail, IdentityDocumentDetail, IdentityPhoto, KeyIdentifier, LocalJob, RearLicenceEvidence } from '../types';
 import { DocumentCard } from './identity/DocumentCard';
 import { FaceThumb } from './identity/FaceThumb';
+import { ZoomableImage } from './identity/Lightbox';
 
 export type DetailSelection = { type: 'identity'; id: string } | { type: 'document'; id: string };
 
@@ -110,15 +111,18 @@ function HeadPhotoGrid({ photos }: { photos: IdentityPhoto[] }) {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-3">
       {photos.map((p, i) => (
-        <a
+        <div
           key={`${p.url}-${i}`}
-          href={p.url}
-          target="_blank"
-          rel="noreferrer"
-          title={`${p.document} · page ${p.page}${p.verified ? '' : ' · unverified'}`}
+          title={`${p.document} page ${p.page}${p.verified ? '' : ' (unverified)'}`}
           className="group relative block rounded-lg overflow-hidden border border-white/10 hover:border-cyan-500/50 transition-colors bg-black/40"
         >
-          <img src={p.url} alt={`Head photo from ${p.document}`} loading="lazy" className="w-full aspect-square object-cover group-hover:scale-105 transition-transform" />
+          <ZoomableImage
+            src={p.url}
+            alt={`Head photo from ${p.document}`}
+            caption={`${p.document} page ${p.page}${p.verified ? '' : ' (unverified)'}`}
+            className="block w-full"
+            imgClassName="w-full aspect-square object-cover group-hover:scale-105"
+          />
           <span className="absolute bottom-1 left-1 right-1 flex items-center justify-between gap-1 px-1.5 py-0.5 bg-black/70 rounded text-[9px] font-mono text-slate-300 truncate">
             <span className="truncate">{p.document.split(/[\\/]/).pop()}</span>
             {p.verified ? (
@@ -127,7 +131,7 @@ function HeadPhotoGrid({ photos }: { photos: IdentityPhoto[] }) {
               <span className="shrink-0 text-amber-400" title="Unverified crop — flagged by the detector QA pass">?</span>
             )}
           </span>
-        </a>
+        </div>
       ))}
     </div>
   );
@@ -144,25 +148,22 @@ function RearLicenceGrid({ items }: { items: RearLicenceEvidence[] }) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
       {items.map((item) => (
-        <a
-          key={item.occurrenceKey}
-          href={item.pageUrl}
-          target="_blank"
-          rel="noreferrer"
+        <div
           className="group rounded-lg overflow-hidden border border-white/10 hover:border-cyan-500/50 transition-colors bg-black/40"
-          title={`Open the source page for this rear licence (${item.document}, page ${item.page})`}
+          title={`Rear licence card crop: ${item.document} page ${item.page}`}
         >
-          <img
+          <ZoomableImage
             src={item.cardUrl}
             alt={`Rear driver licence from ${item.document}, page ${item.page}`}
-            loading="lazy"
-            className="w-full aspect-[1.586] object-cover group-hover:scale-[1.02] transition-transform"
+            caption={`Rear licence: ${item.document} page ${item.page}`}
+            className="block w-full"
+            imgClassName="w-full aspect-[1.586] object-cover group-hover:scale-[1.02]"
           />
           <div className="p-2 text-[10px] font-mono text-slate-400 flex items-center justify-between gap-2">
             <span className="truncate">{item.document} · p{item.page}</span>
             <span className="shrink-0 text-amber-300">{item.assignmentState === 'assigned' ? 'Open source' : 'Review only'}</span>
           </div>
-        </a>
+        </div>
       ))}
     </div>
   );
@@ -302,7 +303,7 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {/* Name */}
             <div className="flex items-start gap-4 min-w-0">
-              <FaceThumb url={identity.thumbnailUrl} name={identity.fullName} size={96} rounded={false} className="hidden sm:flex" />
+              <FaceThumb url={identity.thumbnailUrl} name={identity.fullName} size={96} rounded={false} zoomable className="hidden sm:flex" />
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-matrix-400 mb-2">
                   <User className="w-5 h-5" />

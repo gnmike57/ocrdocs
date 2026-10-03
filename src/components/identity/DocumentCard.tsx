@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type { IdentityDocumentDetail, LocalJob } from '../../types';
 import { FieldReviewPanel } from './FieldReviewPanel';
+import { ZoomableImage } from './Lightbox';
 
 const STATUS_META: Record<string, { label: string; dot: string; text: string; border: string }> = {
   uploaded: { label: 'UPLOADED', dot: 'bg-slate-400', text: 'text-slate-300', border: 'border-slate-600/50' },
@@ -79,7 +80,13 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({ detail, jobs = [], d
       <div className="flex items-start gap-3">
         <div className="w-16 h-16 rounded-lg overflow-hidden border border-white/10 bg-black/50 flex items-center justify-center shrink-0">
           {isImage ? (
-            <img src={`/api/documents/${document.id}/file`} alt={document.filename} className="w-full h-full object-cover" />
+            <ZoomableImage
+              src={`/api/documents/${document.id}/file`}
+              alt={document.filename}
+              caption={document.filename}
+              className="block w-full h-full"
+              imgClassName="w-full h-full object-cover"
+            />
           ) : (
             <FileText className="w-6 h-6 text-rose-400" />
           )}

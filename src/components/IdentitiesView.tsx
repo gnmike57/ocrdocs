@@ -33,6 +33,7 @@ import {
 import type { IdentitySummary, UnassignedDocument, UnassignedEvidenceItem } from '../types';
 import { FlipStack } from './identity/FlipStack';
 import { FaceThumb } from './identity/FaceThumb';
+import { ZoomableImage } from './identity/Lightbox';
 import { IdentityDetailPage, type DetailSelection } from './IdentityDetailPage';
 
 const ALLOWED_EXTENSIONS = ['.pdf', '.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.webp', '.docx', '.rtf', '.xml', '.txt', '.json'];
@@ -694,17 +695,30 @@ export const IdentitiesView: React.FC = () => {
                       : `↳ ${suggested.fullName} ${similarity}%`
                     : null;
                   return (
-                    <button
+                    <div
                       key={item.evidenceId}
-                      type="button"
-                      disabled={!item.documentId}
+                      role="button"
+                      aria-disabled={!item.documentId}
+                      tabIndex={item.documentId ? 0 : -1}
                       onClick={() => item.documentId && setSelection({ type: 'document', id: item.documentId })}
+                      onKeyDown={(e) => {
+                        if (item.documentId && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault();
+                          setSelection({ type: 'document', id: item.documentId });
+                        }
+                      }}
                       className="group text-left disabled:cursor-default"
                       title={`${item.kind} · ${item.assignmentState}${item.document ? ` · ${item.document}` : ''}${suggestionLabel ? ` · suggested: ${suggestionLabel.replace('↳ ', '')}` : ''}`}
                     >
                       <span className="block aspect-square rounded border border-white/10 bg-black/50 overflow-hidden">
                         {imageUrl ? (
-                          <img src={imageUrl} alt="" className="w-full h-full object-cover group-hover:border-amber-400/60" />
+                          <ZoomableImage
+                            src={imageUrl}
+                            alt={item.document || item.kind}
+                            caption={`${item.kind} ${item.assignmentState}${item.document ? ` ${item.document}` : ''}`}
+                            className="block w-full h-full"
+                            imgClassName="w-full h-full object-cover"
+                          />
                         ) : (
                           <span className="w-full h-full flex items-center justify-center text-[9px] font-mono text-slate-600">no preview</span>
                         )}
@@ -717,7 +731,7 @@ export const IdentitiesView: React.FC = () => {
                           {suggestionLabel}
                         </span>
                       )}
-                    </button>
+                    </div>
                   );
                 })}
               </div>
