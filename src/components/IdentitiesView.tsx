@@ -668,11 +668,18 @@ export const IdentitiesView: React.FC = () => {
               <div className="p-3 grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-8 gap-2 max-h-64 overflow-y-auto">
                 {evidence.map((item) => {
                   const imageUrl = item.url || item.cardUrl;
-                  // Face-match suggestion: resolve the profile name from the
+                  // Face-match suggestion: resolve the profile name(s) from the
                   // identities the view already has (the suggestion carries the
                   // exact-bucket id of the nearest assigned crop's profile).
-                  const suggested = item.faceSuggestion?.meetsThreshold
-                    ? identities.find((identity) => identity.identityId === item.faceSuggestion?.suggestedIdentityId || identity.mergedIdentityIds.includes(item.faceSuggestion!.suggestedIdentityId))
+                  const byId = (bucketId: string | undefined) =>
+                    bucketId ? identities.find((identity) => identity.identityId === bucketId || identity.mergedIdentityIds.includes(bucketId)) : undefined;
+                  const suggested = item.faceSuggestion?.meetsThreshold ? byId(item.faceSuggestion.suggestedIdentityId) : undefined;
+                  const runnerUp = item.faceSuggestion?.tier === 'ambiguous' ? byId(item.faceSuggestion.runnerUpIdentityId) : undefined;
+                  const similarity = Math.round((item.faceSuggestion?.similarity ?? 0) * 100);
+                  const suggestionLabel = suggested
+                    ? runnerUp
+                      ? `↳ ${suggested.fullName} / ${runnerUp.fullName} ${similarity}%`
+                      : `↳ ${suggested.fullName} ${similarity}%`
                     : null;
                   return (
                     <button
@@ -681,7 +688,7 @@ export const IdentitiesView: React.FC = () => {
                       disabled={!item.documentId}
                       onClick={() => item.documentId && setSelection({ type: 'document', id: item.documentId })}
                       className="group text-left disabled:cursor-default"
-                      title={`${item.kind} · ${item.assignmentState}${item.document ? ` · ${item.document}` : ''}${suggested ? ` · suggested: ${suggested.fullName} (${Math.round((item.faceSuggestion?.similarity ?? 0) * 100)}%)` : ''}`}
+                      title={`${item.kind} · ${item.assignmentState}${item.document ? ` · ${item.document}` : ''}${suggestionLabel ? ` · suggested: ${suggestionLabel.replace('↳ ', '')}` : ''}`}
                     >
                       <span className="block aspect-square rounded border border-white/10 bg-black/50 overflow-hidden">
                         {imageUrl ? (
@@ -693,9 +700,9 @@ export const IdentitiesView: React.FC = () => {
                       <span className="block mt-1 text-[9px] font-mono uppercase text-slate-500 truncate">
                         {item.kind === 'headshot' ? 'head' : 'rear'} · {item.assignmentState === 'unassigned' ? 'unassigned' : 'review'}
                       </span>
-                      {suggested && (
+                      {suggestionLabel && (
                         <span className="block mt-0.5 text-[9px] font-mono text-cyan-300 truncate" data-testid="face-suggestion">
-                          ↳ {suggested.fullName} {Math.round((item.faceSuggestion?.similarity ?? 0) * 100)}%
+                          {suggestionLabel}
                         </span>
                       )}
                     </button>

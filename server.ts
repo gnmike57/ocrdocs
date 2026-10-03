@@ -1,4 +1,4 @@
-import express from "express";
+﻿import express from "express";
 import path from "path";
 import dotenv from "dotenv";
 import { createHash, timingSafeEqual } from "crypto";
@@ -85,20 +85,20 @@ const rearLicenceService = createRearLicenceService(REAR_LICENCES_ROOT);
 const identityService = createIdentityService(documentRepo, extractionRepo, headshotService);
 
 // Face-match PROPOSALS written by scripts/face_match_proposals.py. They are
-// advisory only — the identity policy requires a human to confirm every
-// assignment — so the evidence queue shows them as suggestions, never states.
+// advisory only â€” the identity policy requires a human to confirm every
+// assignment â€” so the evidence queue shows them as suggestions, never states.
 const FACE_PROPOSALS_FILE = path.join(HEADSHOTS_ROOT, "face_proposals.jsonl");
 let faceProposalCache: {
   mtimeMs: number;
   byRel: Map<
     string,
-    { suggestedIdentityId: string; similarity: number; runnerUpSimilarity: number; margin: number; model: string; meetsThreshold: boolean }
+    { suggestedIdentityId: string; runnerUpIdentityId: string; similarity: number; runnerUpSimilarity: number; margin: number; model: string; tier: string; meetsThreshold: boolean }
   >;
 } | null = null;
 
 function faceProposals(): Map<
   string,
-  { suggestedIdentityId: string; similarity: number; runnerUpSimilarity: number; margin: number; model: string; meetsThreshold: boolean }
+  { suggestedIdentityId: string; runnerUpIdentityId: string; similarity: number; runnerUpSimilarity: number; margin: number; model: string; tier: string; meetsThreshold: boolean }
 > {
   let mtimeMs = -1;
   try {
@@ -109,7 +109,7 @@ function faceProposals(): Map<
   if (faceProposalCache && faceProposalCache.mtimeMs === mtimeMs) return faceProposalCache.byRel;
   const byRel = new Map<
     string,
-    { suggestedIdentityId: string; similarity: number; runnerUpSimilarity: number; margin: number; model: string; meetsThreshold: boolean }
+    { suggestedIdentityId: string; runnerUpIdentityId: string; similarity: number; runnerUpSimilarity: number; margin: number; model: string; tier: string; meetsThreshold: boolean }
   >();
   if (mtimeMs >= 0) {
     const text = fs.readFileSync(FACE_PROPOSALS_FILE, "utf8");
@@ -121,10 +121,12 @@ function faceProposals(): Map<
         if (!rel || typeof row.suggestedIdentityId !== "string") continue;
         byRel.set(rel, {
           suggestedIdentityId: row.suggestedIdentityId,
+          runnerUpIdentityId: typeof row.runnerUpIdentityId === "string" ? row.runnerUpIdentityId : "",
           similarity: Number(row.similarity) || 0,
           runnerUpSimilarity: Number(row.runnerUpSimilarity) || 0,
           margin: Number(row.margin) || 0,
           model: String(row.model ?? ""),
+          tier: String(row.tier ?? ""),
           meetsThreshold: Boolean(row.meetsThreshold),
         });
       } catch {
@@ -172,9 +174,9 @@ async function quarantineDuplicateUpload(filePath: string): Promise<void> {
 const WORKER_LEASE_SECONDS = Number(process.env.OCRDOCS_WORKER_LEASE_SECONDS || 900);
 const MAX_JOB_ATTEMPTS = Number(process.env.OCRDOCS_MAX_JOB_ATTEMPTS || 3);
 
-// — Resilience ladder state (see server/services/ocrFallbackDirector.ts) ------
+// â€” Resilience ladder state (see server/services/ocrFallbackDirector.ts) ------
 // `lastWorkerPollAtMs` is the liveness signal the ladder runs on: every worker
-// poll — including an empty claim that returns 204 — refreshes it, so "nobody
+// poll â€” including an empty claim that returns 204 â€” refreshes it, so "nobody
 // is polling us" is directly observable without adding a heartbeat endpoint or
 // a second source of truth. `resilienceState` is the latest ladder snapshot,
 // surfaced read-only on /api/health so an operator can see which rung is active
@@ -188,9 +190,9 @@ let resilienceState: DirectorState | null = null;
 // so it is capped before matching rather than trusted to be a sane size.
 const MAX_EXTRACTION_TEXT_CHARS = Number(process.env.OCRDOCS_MAX_EXTRACTION_TEXT_CHARS || 2_000_000);
 
-// — Batch import (`ocr.local`) configuration. Read at module scope to mirror the
+// â€” Batch import (`ocr.local`) configuration. Read at module scope to mirror the
 // other operational flags above (WORKER_LEASE_SECONDS etc.). env.ts is
-// intentionally NOT modified for import flags — see docs/GX10_DEPLOYMENT.md.
+// intentionally NOT modified for import flags â€” see docs/GX10_DEPLOYMENT.md.
 const IMPORT_ROOT = process.env.OCRDOCS_IMPORT_ROOT ||
   (process.platform === "win32" ? "C:\\NVIDIA-Workbench\\ocr" : path.join(process.cwd(), "storage", "ocr"));
 const QUEUED_DIR = process.env.OCRDOCS_QUEUED_DIR || path.join(IMPORT_ROOT, "queued");
@@ -539,7 +541,7 @@ function boundedString(value: unknown, maxLength: number): string | undefined {
     return undefined;
   }
   const str = String(value);
-  return str.length > maxLength ? `${str.slice(0, maxLength)}… [truncated]` : str;
+  return str.length > maxLength ? `${str.slice(0, maxLength)}â€¦ [truncated]` : str;
 }
 
 /**
@@ -651,7 +653,7 @@ app.post("/api/chat", async (req, res) => {
 
 // Real document intake: stores the upload, enqueues a job, and for native
 // (digital-text) PDFs extracts and persists fields immediately. Scanned PDFs
-// and images have no local OCR path yet — they stay queued pending the DGX
+// and images have no local OCR path yet â€” they stay queued pending the DGX
 // worker (Phase 2) and are reported honestly as such, not faked.
 app.post("/api/documents", upload.single("file"), async (req, res) => {
   try {
@@ -931,9 +933,9 @@ app.post("/api/documents/batch", bulkUpload(IMPORT_MAX_FILES), async (req, res) 
   }
 });
 
-// — Batch import (`ocr.local`) endpoints. Full pipeline lives in
-// server/services/importService.ts: stage → run pre-parse script (TARGET_DIR=$1)
-// → finalize (rename staged→parsed/<ts>, content-hash dedup, enqueue one OCR
+// â€” Batch import (`ocr.local`) endpoints. Full pipeline lives in
+// server/services/importService.ts: stage â†’ run pre-parse script (TARGET_DIR=$1)
+// â†’ finalize (rename stagedâ†’parsed/<ts>, content-hash dedup, enqueue one OCR
 // job per surviving file, identical to POST /api/documents). Auth mirrors
 // requireWorkerAuth (fail-closed + constant-time).
 app.post(
@@ -1066,9 +1068,11 @@ app.get("/api/unassigned/evidence", (req, res) => {
         faceSuggestion: proposal
           ? {
               suggestedIdentityId: proposal.suggestedIdentityId,
+              runnerUpIdentityId: proposal.runnerUpIdentityId,
               similarity: proposal.similarity,
               margin: proposal.margin,
               model: proposal.model,
+              tier: proposal.tier,
               meetsThreshold: proposal.meetsThreshold,
             }
           : null,
@@ -1173,7 +1177,7 @@ app.get("/api/identities/:identityId", (req: express.Request<{ identityId: strin
 });
 
 // ---------------------------------------------------------------------------
-// Medicare index — the full archive PHI extraction, indexed in SQLite and
+// Medicare index â€” the full archive PHI extraction, indexed in SQLite and
 // served as a searchable/filterable/sortable page (the "Medicare" tab).
 // These endpoints carry real patient PHI: same trust level as /api/identities.
 // ---------------------------------------------------------------------------
@@ -1347,7 +1351,7 @@ app.get("/api/identities/:identityId/export.zip", async (req: express.Request<{ 
 /**
  * Consolidated export: one row per document, one column per field, across the
  * whole corpus. This is the artifact an analyst actually wants out of a batch
- * run — the per-document exports in the UI answer "what did this document
+ * run â€” the per-document exports in the UI answer "what did this document
  * say", this answers "what did all of them say".
  *
  * Reviewer corrections win over extracted values, because a corrected value is
@@ -1596,7 +1600,7 @@ app.post("/api/fields/:id/approve", (req: express.Request<{ id: string }>, res) 
   const approved = body.approved === undefined ? true : Boolean(body.approved);
 
   // A field with no extracted value and no reviewer correction has nothing to
-  // approve — approving it would record an approval of nothing.
+  // approve â€” approving it would record an approval of nothing.
   const effectiveValue = field.corrected_value ?? field.field_value;
   if (approved && (effectiveValue === null || String(effectiveValue).trim() === "")) {
     return res.status(400).json({
@@ -1613,7 +1617,7 @@ app.post("/api/fields/:id/approve", (req: express.Request<{ id: string }>, res) 
 // exposure. All three require a shared-secret bearer token.
 app.get("/api/jobs/claim", requireWorkerAuth, (_req, res) => {
   // Liveness signal for the resilience ladder (ocrFallbackDirector.ts): any
-  // claim — including the 204 empty-queue response below — proves a worker
+  // claim â€” including the 204 empty-queue response below â€” proves a worker
   // process is polling us right now. Recorded before the work so a worker that
   // polls while the queue is empty still counts as alive.
   lastWorkerPollAtMs = Date.now();
@@ -1705,7 +1709,7 @@ app.post("/api/jobs/:id/result", requireWorkerAuth, (req: express.Request<{ id: 
     }
 
     // Node's regex/validation engine is the single source of truth for field
-    // matching — the Python side's own field guesses (used only to drive its
+    // matching â€” the Python side's own field guesses (used only to drive its
     // pass loop's early-stop heuristic) are never persisted directly, so the
     // TS and Python field dictionaries can never silently drift apart.
     const capped = capExtractionText(rawText);
@@ -1758,7 +1762,7 @@ app.use((err: any, _req: express.Request, res: express.Response, next: express.N
   return res.status(400).json({ error: err?.message || "Upload failed" });
 });
 
-// — Resilience ladder executors -------------------------------------------------
+// â€” Resilience ladder executors -------------------------------------------------
 // The director (server/services/ocrFallbackDirector.ts) decides WHAT should
 // happen and how urgently; these functions do it and report honestly whether it
 // worked, because the director's circuit breakers are fed only by real outcomes.
@@ -1808,7 +1812,7 @@ const LOCAL_WORKER_SPAWN_COOLDOWN_MS = 120_000;
  * Rung 2, in order of preference:
  *   1. the full worker service (GPU engines, whatever the host still has);
  *   2. one lite instance (Tesseract-only, memory-light, keeps the queue moving);
- *   3. a detached local worker from this checkout — the case where the host's
+ *   3. a detached local worker from this checkout â€” the case where the host's
  *      unit files were removed entirely by a reimage/package change but the
  *      code and Python runtime are still present.
  */
@@ -1848,7 +1852,7 @@ function shellQuote(value: string): string {
 }
 
 /**
- * Rung 3 config: cloud OCR. "Configured" means the pieces really exist — an
+ * Rung 3 config: cloud OCR. "Configured" means the pieces really exist â€” an
  * explicit command template, or the shipped LlamaCloud bridge plus a key and
  * `OCRDOCS_LLAMAPARSE=full`. A cloud rung that is "enabled" but cannot actually
  * run would just burn the ladder's attempt budget, so it reports itself off.
@@ -1878,7 +1882,7 @@ async function runCloudRescue(action: DirectorAction, port: number): Promise<boo
     .replace(/\{server\}/g, shellQuote(`http://127.0.0.1:${port}`))
     .replace(/\{token\}/g, shellQuote(process.env.DGX_WORKER_TOKEN || ""));
   // A cloud parse is measured in minutes (~77s for agentic_plus), so this must
-  // never be a synchronous wait on the event loop — the ladder cycle itself
+  // never be a synchronous wait on the event loop â€” the ladder cycle itself
   // awaits this promise, and its re-entrance guard keeps cycles from stacking.
   const ok = await runProcess(resolved, [], 900_000, true);
   if (ok) {
@@ -1893,7 +1897,7 @@ async function applyRescueAction(action: DirectorAction, port: number): Promise<
   if (action.kind === "ensure-worker") return ensureWorkerAlive(port);
   if (action.kind === "cloud-rescue") return runCloudRescue(action, port);
   if (action.kind === "mark-review" && action.jobId && action.documentId) {
-    // The end of the ladder is a visible, reviewable state — never a silent
+    // The end of the ladder is a visible, reviewable state â€” never a silent
     // deletion and never an endless queue. The original file stays on disk, so
     // a future worker can still reprocess it.
     jobRepo.markFailed(action.jobId, `Parked for review by the resilience ladder: ${action.reason}`);
@@ -1983,7 +1987,7 @@ async function startServer(options?: {
     queueTimer.unref();
   }
 
-  // — Resilience ladder runtime ------------------------------------------------
+  // â€” Resilience ladder runtime ------------------------------------------------
   // One unref'd interval: it must never keep the process alive on its own (the
   // test suite imports this module directly), and a slow cycle must never
   // overlap itself. All decisions come from ocrFallbackDirector; all effects

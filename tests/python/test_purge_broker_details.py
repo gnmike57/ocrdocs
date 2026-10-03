@@ -1,0 +1,51 @@
+"""Tests for the broker-details purge (male Wang fingerprint)."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "scripts"))
+
+from purge_broker_details import (  # noqa: E402
+    is_broker_own_page,
+    is_broker_row,
+    parse_dob,
+)
+
+
+def test_dob_parser_handles_corpus_shapes():
+    assert parse_dob("23/12/1989") == (23, 12, 1989)
+    assert parse_dob("23-12-1989") == (23, 12, 1989)
+    assert parse_dob("1989-12-23") == (23, 12, 1989)
+    assert parse_dob("23 December 1989") == (23, 12, 1989)
+    assert parse_dob("23 Dec 1989") == (23, 12, 1989)
+    assert parse_dob("11th Nov 1986") is None or parse_dob("11 Nov 1986") == (11, 11, 1986)
+
+
+def test_broker_rows_by_field():
+    assert is_broker_row("Email Address", "george@australianpremierfinancegroup.com.au") is False
+    assert is_broker_row("Email Address", "zhongjiewang.george@gmail.com") is True
+    assert is_broker_row("Email Address", "ZHONGJIEWANG.George@Gmail.com") is True
+    assert is_broker_row("Residential Address", "2 Aylesbury Way, Warrandyte VIC 3113") is True
+    assert is_broker_row("Residential Address", "2 AYLESBURY WAY WARRANDYTE VIC 3113") is True
+    # The Roxburgh Park address is a DIFFERENT address (an applicant's), not the broker's.
+    assert is_broker_row("Residential Address", "2 AYLESBURY WAY ROXBURGH PARK VIC 3064") is False
+    assert is_broker_row("Mobile Phone Number", "0425918838") is True
+    assert is_broker_row("Mobile Phone Number", "+61 425 918 838") is True
+    assert is_broker_row("Australian Business Number (ABN)", "12 004 044 937") is True
+    assert is_broker_row("Australian Business Number (ABN)", "72068153926") is False
+    assert is_broker_row("Given Names / First Name", "ZHONGJIE") is True
+    assert is_broker_row("Given Names / First Name", "Zhongjie George") is True
+    assert is_broker_row("Given Names / First Name", "QINGYUN") is False
+
+
+def test_broker_own_pages_are_kept():
+    assert is_broker_own_page("ZHONGJIE", "WANG", "23/12/1989") is True
+    assert is_broker_own_page("Zhongjie George", "Wang", "23 December 1989") is True
+    # An alias page (different DOB) is NOT his real page: its broker rows purge.
+    assert is_broker_own_page("Zhongjie", "Wang", "28-06-1984") is False
+    # Another applicant named Wang (different given/DOB) is not the broker.
+    assert is_broker_own_page("Weijuan", "Wang", "23/12/1989") is False

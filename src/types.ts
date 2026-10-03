@@ -284,9 +284,12 @@ export interface UnassignedEvidenceItem {
   /** Advisory face-match suggestion; a human must confirm every assignment. */
   faceSuggestion?: {
     suggestedIdentityId: string;
+    runnerUpIdentityId?: string;
     similarity: number;
     margin: number;
     model: string;
+    /** 'strong' | 'suggested' | 'ambiguous' — ambiguous shares a reference page with another profile. */
+    tier: string;
     meetsThreshold: boolean;
   } | null;
 }

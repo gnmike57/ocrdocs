@@ -86,31 +86,43 @@ def main() -> int:
     unassigned = [r for r in embedded if not r.get("identityId")]
     print(f"profiles with references: {len(by_profile)}; unassigned crops: {len(unassigned)}")
 
-    # Profile centroid for the ranking + best single-embedding similarity kept
-    # for the report (a profile with several reference photos is more reliable).
-    centroids = {pid: [sum(col) / len(col) for col in zip(*embs)] for pid, embs in by_profile.items()}
-
+    # Rank by each profile's BEST single reference embedding (centroids blur
+    # multi-face pages, and several profiles share the same certificate page,
+    # so the runner-up must be the best DIFFERENT profile, not another
+    # reference of the same one).
     proposals = []
     sims_for_histogram = []
     for row in unassigned:
-        best_pid, best_sim, runner = None, -1.0, -1.0
-        for pid, centroid in centroids.items():
-            sim = cosine(row["embedding"], centroid)
-            if sim > best_sim:
-                runner, best_sim, best_pid = best_sim, sim, pid
-            elif sim > runner:
-                runner = sim
-        margin = best_sim - runner if best_pid else 0.0
+        best_sim_by_profile: dict[str, float] = {}
+        for pid, embs in by_profile.items():
+            best_sim_by_profile[pid] = max(cosine(row["embedding"], e) for e in embs)
+        ranked = sorted(best_sim_by_profile.items(), key=lambda kv: kv[1], reverse=True)
+        best_pid, best_sim = ranked[0] if ranked else (None, -1.0)
+        other = [(pid, sim) for pid, sim in ranked[1:] if pid != best_pid]
+        runner_pid, runner_sim = other[0] if other else (None, -1.0)
+        margin = best_sim - runner_sim if best_pid and runner_pid else 1.0
         sims_for_histogram.append(best_sim)
+        tier = None
+        if best_pid and best_sim >= 0.60 and margin >= 0.05:
+            tier = "strong"
+        elif best_pid and best_sim >= 0.45 and margin >= 0.03:
+            tier = "suggested"
+        elif best_pid and best_sim >= 0.45 and margin < 0.03:
+            # The nearest two profiles share (a copy of) the same reference
+            # photo: the crop is ambiguous between them and only a human can
+            # pick — surface both rather than pretending one is right.
+            tier = "ambiguous"
         proposals.append(
             {
                 "relPath": row["relPath"],
                 "docId": row["docId"],
                 "suggestedIdentityId": best_pid,
+                "runnerUpIdentityId": runner_pid,
                 "similarity": round(best_sim, 4),
-                "runnerUpSimilarity": round(runner, 4),
+                "runnerUpSimilarity": round(runner_sim, 4),
                 "margin": round(margin, 4),
-                "meetsThreshold": bool(best_pid and best_sim >= args.sim_floor and margin >= args.margin_floor),
+                "tier": tier,
+                "meetsThreshold": tier is not None,
                 "model": row.get("model"),
                 "generatedAt": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
             }
@@ -136,8 +148,10 @@ def main() -> int:
         else:
             buckets["<0.35"] += 1
     meeting = sum(1 for p in proposals if p["meetsThreshold"])
+    strong = sum(1 for p in proposals if p["tier"] == "strong")
+    ambiguous = sum(1 for p in proposals if p["tier"] == "ambiguous")
     print(f"proposals: {len(proposals)} -> {out_file}")
-    print(f"meeting sim>={args.sim_floor} + margin>={args.margin_floor}: {meeting}")
+    print(f"strong (sim>=0.60, gap>=0.05): {strong}; suggested: {meeting - strong - ambiguous}; ambiguous: {ambiguous}")
     for k in sorted(buckets):
         print(f"  sim {k}: {buckets[k]}")
     return 0
