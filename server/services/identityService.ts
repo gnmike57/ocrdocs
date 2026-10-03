@@ -1,4 +1,4 @@
-/**
+﻿/**
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -45,8 +45,8 @@ const LICENCE_NUMBER_FIELD = displayNameFor('drivers_licence');
 const ADDRESS_FIELD = displayNameFor('residential_address');
 
 /**
- * The field catalogue's logical order (title → given → middle → family → dob →
- * … → structural identifiers 104+), keyed by the display name that `fields`
+ * The field catalogue's logical order (title â†’ given â†’ middle â†’ family â†’ dob â†’
+ * â€¦ â†’ structural identifiers 104+), keyed by the display name that `fields`
  * rows actually store. `fieldBreakdown` is sorted by this so every identity's
  * lines read in the catalogue's order instead of alphabetically.
  */
@@ -101,7 +101,7 @@ export interface IdentitySummary {
   /**
    * What has been READ for this one person: a format-valid driver's licence
    * number attributed to exactly this identity, and the licence card number
-   * read off the card itself — an assigned rear occurrence whose document
+   * read off the card itself â€” an assigned rear occurrence whose document
    * OCR carries the card's number.
    */
   licencesRead: { licence: boolean; card: boolean };
@@ -133,7 +133,7 @@ function applyPlacements(rears: RearLicenceEvidence[], placements: Map<string, R
 /** Where a rear-licence row belongs right now, and why. */
 export interface RearPlacement {
   identityId: string | null;
-  basis: 'document' | 'stored_identity' | 'licence_number' | 'dob_and_name' | 'dob_and_address' | 'name_and_address' | null;
+  basis: 'document' | 'stored_identity' | 'licence_number' | 'licence_and_name' | 'dob_and_name' | 'dob_and_address' | 'name_and_address' | null;
 }
 
 export interface UnassignedDocument {
@@ -234,7 +234,7 @@ interface IdentityGroup {
 export function createIdentityService(documentRepo: DocumentRepo, extractionRepo: ExtractionRepo, headshotService: HeadshotService) {
   /**
    * `getExtractionsByDocument` is ORDER BY created_at DESC, so index 0 is the
-   * latest extraction — this is the one grouping and the breakdown read from.
+   * latest extraction â€” this is the one grouping and the breakdown read from.
    */
   function latestExtraction(documentId: string) {
     const extractions = extractionRepo.getExtractionsByDocument(documentId);
@@ -363,13 +363,12 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
   /**
    * The format-valid government identifiers a document carries on its latest
    * extraction. These are person-unique numbers, so they are the strongest
-   * linking evidence this pipeline has — used both for consolidating buckets
+   * linking evidence this pipeline has â€” used both for consolidating buckets
    * (maiden/married surnames) and for attaching dob-less documents.
    */
   function documentIdentifiers(fields: ReturnType<ExtractionRepo['getFields']>): Set<string> {
     const out = new Set<string>();
-    const licence = licenceKey(fieldValue(fields, LICENCE_NUMBER_FIELD));
-    if (licence) out.add(licence);
+    for (const key of licenceKeysOf(fieldValue(fields, LICENCE_NUMBER_FIELD))) out.add(key);
     const passportCanonical = canonicaliseIdentifier(fieldValue(fields, PASSPORT_FIELD));
     if (passportCanonical && isValidIdentifier('passport', passportCanonical)) out.add(passportCanonical);
     return out;
@@ -411,10 +410,14 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       const givenNames = fieldValue(fields, GIVEN_NAMES_FIELD);
       const familyName = fieldValue(fields, FAMILY_NAME_FIELD);
       const dob = fieldValue(fields, DATE_OF_BIRTH_FIELD);
-      const licence = licenceKey(fieldValue(fields, LICENCE_NUMBER_FIELD));
+      // Keep the licence cell RAW (e.g. `38608335; D0736379`): reducing it here
+      // would glue two card numbers into one key that can never match. The
+      // consumers split it with licenceKeysOf().
+      const licence = fieldValue(fields, LICENCE_NUMBER_FIELD);
+      const licenceKeys = licenceKeysOf(licence);
       const passportCanonical = canonicaliseIdentifier(fieldValue(fields, PASSPORT_FIELD));
       const passport =
-        passportCanonical && isValidIdentifier('passport', passportCanonical) && passportCanonical !== licence
+        passportCanonical && isValidIdentifier('passport', passportCanonical) && !licenceKeys.includes(passportCanonical)
           ? passportCanonical
           : '';
       linkFields.set(doc.id, {
@@ -448,7 +451,7 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       for (const doc of group.documents) {
         const lf = linkFields.get(doc.id);
         if (!lf) continue;
-        if (lf.licence) ids.add(lf.licence);
+        for (const key of licenceKeysOf(lf.licence)) ids.add(key);
         if (lf.passport) ids.add(lf.passport);
       }
       if (ids.size > 0) bucketIdentifiers.set(id, ids);
@@ -613,6 +616,26 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
         for (const id of byLicence.get(normLicence(key)) ?? []) licenceCandidates.add(id);
       }
       const byNumber = licenceCandidates.size === 1 ? [...licenceCandidates][0] : null;
+      // A contested licence (a junk profile's page bled the same number) is
+      // still placeable when the rear's own family name disambiguates: only
+      // ONE candidate profile's names share a token with the rear's OCR.
+      let byNumberAndName: string | null = null;
+      if (licenceCandidates.size > 1 && own.family) {
+        const familyTokens = new Set(nameTokens(own.family));
+        const matching = new Set<string>();
+        for (const candidate of licenceCandidates) {
+          const profile = snapshot.groups.get(candidate);
+          if (!profile) continue;
+          const tokens = new Set([...nameTokens(profile.givenNames), ...nameTokens(profile.familyName)]);
+          if ([...familyTokens].some((t) => tokens.has(t))) matching.add(candidate);
+        }
+        // A surname-only candidate matches every family token, so it can never
+        // disambiguate: prefer the named matches when they reduce to exactly
+        // one profile.
+        const named = [...matching].filter((root) => nameTokens(snapshot.groups.get(root)!.givenNames).length > 0);
+        const finalists = named.length > 0 ? named : [...matching];
+        if (finalists.length === 1) byNumberAndName = finalists[0];
+      }
       const sameDob = own.dob ? byDob.get(own.dob) ?? [] : [];
       const byName = own.family ? unique(sameDob.filter((c) => c.family === own.family).map((c) => c.id)) : null;
       const byAddress = own.address ? unique(sameDob.filter((c) => c.address === own.address).map((c) => c.id)) : null;
@@ -621,6 +644,7 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
           ? unique((byFamilyAddress.get(own.address) ?? []).filter((c) => c.family === own.family).map((c) => c.id))
           : null;
       if (byNumber) placement = { identityId: byNumber, basis: 'licence_number' };
+      else if (byNumberAndName) placement = { identityId: byNumberAndName, basis: 'licence_and_name' };
       else if (byName) placement = { identityId: byName, basis: 'dob_and_name' };
       else if (byAddress) placement = { identityId: byAddress, basis: 'dob_and_address' };
       else if (byFamilyAddressMatch) placement = { identityId: byFamilyAddressMatch, basis: 'name_and_address' };
@@ -872,3 +896,4 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
 }
 
 export type IdentityService = ReturnType<typeof createIdentityService>;
+
