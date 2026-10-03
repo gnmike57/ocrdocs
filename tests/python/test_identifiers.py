@@ -59,6 +59,35 @@ def test_invalid_licences(value):
     assert not format_ok("licence", canonicalise(value)), value
 
 
+# --- digit-less garbage (identity page "Format check failed" noise) ----------
+def test_digitless_readings_are_garbage():
+    """The repair rule: every AU licence/passport format contains a digit.
+
+    These are real corpus values (2026-10-03): a table header row read as the
+    licence value, form labels, legal boilerplate, state names. A digit-less
+    value cannot be an identifier, so `repair_identifier_garbage.py` clears it
+    and the identity page must not report it as a format failure.
+    """
+    from repair_identifier_garbage import is_garbage
+
+    assert is_garbage("Name Australian Credit License Number")
+    assert is_garbage("licence no")
+    assert is_garbage("to use this Agreement.")
+    assert is_garbage("VICtoRIa")
+    assert is_garbage("CHN")
+    assert is_garbage("Pasport/")
+    assert is_garbage("IS WHOLLY THE RESPONSIBILITY OF THE DRIVER")
+    # A stray state code glued to nothing is still not a number.
+    assert is_garbage("VIC")
+    # Real numbers are never garbage.
+    assert not is_garbage("P2945484")
+    assert not is_garbage("038608335; D0736379")
+    assert not is_garbage("86 605 667")
+    assert not is_garbage("081793L")
+    assert not is_garbage("G50429525")
+    assert not is_garbage("CHN EH9692611")
+
+
 # --- triple-check classification -------------------------------------------
 def test_single_source_is_single_source():
     tier, canon = classify("passport", "G50429525", source_count=1)

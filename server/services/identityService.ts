@@ -42,6 +42,7 @@ const GIVEN_NAMES_FIELD = displayNameFor('given_names');
 const FAMILY_NAME_FIELD = displayNameFor('family_name');
 const DATE_OF_BIRTH_FIELD = displayNameFor('date_of_birth');
 const LICENCE_NUMBER_FIELD = displayNameFor('drivers_licence');
+const LICENCE_EXPIRY_FIELD = displayNameFor('licence_expiry');
 const ADDRESS_FIELD = displayNameFor('residential_address');
 
 /**
@@ -108,7 +109,11 @@ export interface IdentitySummary {
 }
 
 /** A rear-licence row as currently placed; `assignmentBasis` says why. */
-export type PlacedRearLicence = RearLicenceEvidence & { assignmentBasis: RearPlacement['basis'] };
+export type PlacedRearLicence = RearLicenceEvidence & {
+  assignmentBasis: RearPlacement['basis'];
+  /** The DOB printed on the rear card (day-first key or ''), for month/year sorting. */
+  rearDob: string;
+};
 
 /**
  * Overlay live placements on the sidecar rows. A row the sidecar called
@@ -118,14 +123,22 @@ export type PlacedRearLicence = RearLicenceEvidence & { assignmentBasis: RearPla
 function applyPlacements(rears: RearLicenceEvidence[], placements: Map<string, RearPlacement>): PlacedRearLicence[] {
   return rears.map((rear) => {
     const placed = placements.get(rear.occurrenceKey);
+    const rearDob = placed?.rearDob ?? '';
     if (placed?.identityId) {
-      return { ...rear, identityId: placed.identityId, assignmentState: 'assigned', assignmentBasis: placed.basis };
+      return {
+        ...rear,
+        identityId: placed.identityId,
+        assignmentState: 'assigned' as const,
+        assignmentBasis: placed.basis,
+        rearDob,
+      };
     }
     return {
       ...rear,
       identityId: null,
-      assignmentState: rear.assignmentState === 'assigned' ? 'unassigned' : rear.assignmentState,
+      assignmentState: (rear.assignmentState === 'assigned' ? 'unassigned' : rear.assignmentState) as RearLicenceEvidence['assignmentState'],
       assignmentBasis: null,
+      rearDob,
     };
   });
 }
@@ -133,7 +146,27 @@ function applyPlacements(rears: RearLicenceEvidence[], placements: Map<string, R
 /** Where a rear-licence row belongs right now, and why. */
 export interface RearPlacement {
   identityId: string | null;
-  basis: 'document' | 'stored_identity' | 'licence_number' | 'licence_and_name' | 'dob_and_name' | 'dob_and_address' | 'name_and_address' | null;
+  basis:
+    | 'document'
+    | 'stored_identity'
+    | 'licence_number'
+    | 'licence_and_name'
+    | 'dob_and_name'
+    | 'dob_and_address'
+    | 'name_and_address'
+    | 'expiry_date'
+    | 'expiry_and_name'
+    | 'dob_only'
+    | 'dob_month_year'
+    | 'name_only'
+    | null;
+  /**
+   * The DOB printed on the rear card's own document (day-first key,
+   * `yyyymmdd`, or '' when the rear OCR carries none). The evidence queue
+   * sorts unplaced rears by its month and year so a reviewer sees all the
+   * cards of one birth month together.
+   */
+  rearDob: string;
 }
 
 export interface UnassignedDocument {
@@ -285,6 +318,14 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
           if (!effective) continue;
           const canonical = canonicaliseIdentifier(effective);
           if (!canonical) continue;
+          // Every Australian licence and passport format contains at least one
+          // digit. A digit-less "reading" (form labels like `Driver's Licence
+          // Details = Name Australian Credit License Number`, legal fragments)
+          // is a parse artifact of the surrounding text, not an identifier: it
+          // can never be a number, so it is not a reading at all. Reporting it
+          // as `format_fail` would tell the reviewer to look for a number that
+          // was never on the page.
+          if (!/\d/.test(canonical)) continue;
           const existing = bucket.seen.get(canonical);
           if (existing) {
             existing.docs.set(detail.document.id, detail);
@@ -353,7 +394,10 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
     /** Document id -> consolidated id, for documents that belong to a person. */
     documentIdentity: Map<string, string>;
     /** Latest linking fields for every document, grouped or not. */
-    linkFields: Map<string, { family: string; dob: string; licence: string; passport: string; address: string }>;
+    linkFields: Map<
+      string,
+      { family: string; given: string; dob: string; licence: string; passport: string; address: string; expiry: string }
+    >;
     /** Documents attached to a profile by identifier evidence in this snapshot. */
     attachedDocumentIds: string[];
     /** Consolidated id -> the format-valid identifiers its documents carry. */
@@ -420,12 +464,17 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
         passportCanonical && isValidIdentifier('passport', passportCanonical) && !licenceKeys.includes(passportCanonical)
           ? passportCanonical
           : '';
+      // The licence expiry is printed on BOTH sides of the card, so a rear
+      // scan's expiry can be matched against the fronts of the same holder.
+      const licenceExpiry = fieldValue(fields, LICENCE_EXPIRY_FIELD);
       linkFields.set(doc.id, {
         family: nameTokens(familyName).join(''),
+        given: nameTokens(givenNames).join(''),
         dob: isReliableDob(dob) ? looseDobKey(dob) : '',
         licence,
         passport,
         address: addressKey(fieldValue(fields, ADDRESS_FIELD)),
+        expiry: isReliableDob(licenceExpiry) ? looseDobKey(licenceExpiry) : '',
       });
 
       if (!familyName || !dob || !isReliableDob(dob) || !isPlausibleIdentityDob(dob)) {
@@ -576,6 +625,8 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
   const byLicence = new Map<string, Set<string>>();
   const byDob = new Map<string, Array<{ id: string; family: string; address: string }>>();
   const byFamilyAddress = new Map<string, Array<{ id: string; family: string }>>();
+  const byExpiry = new Map<string, Set<string>>();
+  const byDobMonthYear = new Map<string, Set<string>>();
   for (const [docId, fields] of snapshot.linkFields) {
     const id = snapshot.documentIdentity.get(docId);
     if (!id) continue;
@@ -589,26 +640,58 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
       const list = byDob.get(fields.dob) ?? [];
       list.push({ id, family: fields.family, address: fields.address });
       byDob.set(fields.dob, list);
+      // Birth month/year is the fallback key the owner asked for: a date
+      // digit on the rear card may be misread, the month and year cannot be
+      // confused with another person's unless they truly share it.
+      const my = byDobMonthYear.get(fields.dob.slice(0, 6)) ?? new Set<string>();
+      my.add(id);
+      byDobMonthYear.set(fields.dob.slice(0, 6), my);
     }
     if (fields.family && fields.address) {
       const list = byFamilyAddress.get(fields.address) ?? [];
       list.push({ id, family: fields.family });
       byFamilyAddress.set(fields.address, list);
     }
+    // The licence expiry is printed on BOTH sides of the card, so a rear
+    // scan's expiry can be matched against the fronts of grouped documents.
+    if (fields.expiry) {
+      const set = byExpiry.get(fields.expiry) ?? new Set<string>();
+      set.add(id);
+      byExpiry.set(fields.expiry, set);
+    }
   }
   const unique = (ids: Iterable<string>) => {
     const set = new Set(ids);
     return set.size === 1 ? [...set][0] : null;
   };
+  // The profile's head names, as a token set, for name corroboration.
+  const nameTokensOf = (root: string) => {
+    const profile = snapshot.groups.get(root);
+    if (!profile) return new Set<string>();
+    return new Set([...nameTokens(profile.givenNames), ...nameTokens(profile.familyName)]);
+  };
+  // Surname-only fragment piles match every family token; prefer named
+  // matches when they reduce to one profile.
+  const namedReduction = (candidates: Iterable<string>, tokens: Set<string>): string[] => {
+    const matching = new Set<string>();
+    for (const candidate of candidates) {
+      const profileTokens = nameTokensOf(candidate);
+      if (profileTokens.size === 0) continue;
+      if ([...tokens].some((t) => profileTokens.has(t))) matching.add(candidate);
+    }
+    const named = [...matching].filter((root) => nameTokens(snapshot.groups.get(root)!.givenNames).length > 0);
+    return named.length > 0 ? named : [...matching];
+  };
 
   const placements = new Map<string, RearPlacement>();
   for (const rear of rears) {
-    let placement: RearPlacement = { identityId: null, basis: null };
+    let placement: RearPlacement = { identityId: null, basis: null, rearDob: '' };
     const fromDoc = rear.documentId ? snapshot.documentIdentity.get(rear.documentId) : undefined;
     const fromStored = rear.identityId ? snapshot.alias.get(rear.identityId) : undefined;
     const own = rear.documentId ? snapshot.linkFields.get(rear.documentId) : undefined;
-    if (fromDoc) placement = { identityId: fromDoc, basis: 'document' };
-    else if (fromStored) placement = { identityId: fromStored, basis: 'stored_identity' };
+    const rearDob = own?.dob ?? '';
+    if (fromDoc) placement = { identityId: fromDoc, basis: 'document', rearDob };
+    else if (fromStored) placement = { identityId: fromStored, basis: 'stored_identity', rearDob };
     else if (own && rear.verificationState === 'verified') {
       // Every part of a multi-value cell is a candidate.
       const licenceCandidates = new Set<string>();
@@ -621,19 +704,7 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
       // ONE candidate profile's names share a token with the rear's OCR.
       let byNumberAndName: string | null = null;
       if (licenceCandidates.size > 1 && own.family) {
-        const familyTokens = new Set(nameTokens(own.family));
-        const matching = new Set<string>();
-        for (const candidate of licenceCandidates) {
-          const profile = snapshot.groups.get(candidate);
-          if (!profile) continue;
-          const tokens = new Set([...nameTokens(profile.givenNames), ...nameTokens(profile.familyName)]);
-          if ([...familyTokens].some((t) => tokens.has(t))) matching.add(candidate);
-        }
-        // A surname-only candidate matches every family token, so it can never
-        // disambiguate: prefer the named matches when they reduce to exactly
-        // one profile.
-        const named = [...matching].filter((root) => nameTokens(snapshot.groups.get(root)!.givenNames).length > 0);
-        const finalists = named.length > 0 ? named : [...matching];
+        const finalists = namedReduction(licenceCandidates, new Set(nameTokens(own.family)));
         if (finalists.length === 1) byNumberAndName = finalists[0];
       }
       const sameDob = own.dob ? byDob.get(own.dob) ?? [] : [];
@@ -643,11 +714,69 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
         own.family && own.address
           ? unique((byFamilyAddress.get(own.address) ?? []).filter((c) => c.family === own.family).map((c) => c.id))
           : null;
-      if (byNumber) placement = { identityId: byNumber, basis: 'licence_number' };
-      else if (byNumberAndName) placement = { identityId: byNumberAndName, basis: 'licence_and_name' };
-      else if (byName) placement = { identityId: byName, basis: 'dob_and_name' };
-      else if (byAddress) placement = { identityId: byAddress, basis: 'dob_and_address' };
-      else if (byFamilyAddressMatch) placement = { identityId: byFamilyAddressMatch, basis: 'name_and_address' };
+      // Expiry: printed on the front AND the back of the licence, so the rear
+      // scan's expiry can be matched against the fronts of grouped documents.
+      const expiryCandidates = own.expiry ? [...(byExpiry.get(own.expiry) ?? [])] : [];
+      const byExpiryUnique = expiryCandidates.length === 1 ? expiryCandidates[0] : null;
+      let byExpiryAndName: string | null = null;
+      if (expiryCandidates.length > 1 && own.family) {
+        const finalists = namedReduction(expiryCandidates, new Set(nameTokens(own.family)));
+        if (finalists.length === 1) byExpiryAndName = finalists[0];
+      }
+      // Full DOB printed on the rear, matching exactly one profile — unless
+      // the rear's own family name contradicts that profile's name.
+      let byDobOnly: string | null = null;
+      if (sameDob.length > 0) {
+        const dobUnique = unique(sameDob.map((c) => c.id));
+        if (dobUnique && own.family) {
+          const profileTokens = nameTokensOf(dobUnique);
+          const contradicts = [...nameTokens(own.family)].every((t) => !profileTokens.has(t)) && nameTokens(own.family).length > 0;
+          byDobOnly = contradicts ? null : dobUnique;
+        } else {
+          byDobOnly = dobUnique;
+        }
+      }
+      // Month/year fallback: unique across the corpus, and the rear's own
+      // family name (when it read one) must not contradict the candidate.
+      let byDobMonthYearUnique: string | null = null;
+      if (own.dob) {
+        const dobCandidates = [...(byDobMonthYear.get(own.dob.slice(0, 6)) ?? [])];
+        const familyTokens = own.family ? new Set(nameTokens(own.family)) : null;
+        let finalists = dobCandidates;
+        if (familyTokens && familyTokens.size > 0) {
+          const named = namedReduction(dobCandidates, familyTokens);
+          if (named.length === 1) finalists = named;
+          else if (named.length === 0) {
+            // Every candidate's names contradict the rear's family: a birth
+            // month coincidence must not place the card.
+            finalists = [];
+          }
+        }
+        if (finalists.length === 1) byDobMonthYearUnique = finalists[0];
+      }
+      // Name-only: the rear read a family AND given name that together match
+      // exactly one profile.
+      let byNameOnly: string | null = null;
+      if (own.family && own.given) {
+        const tokens = new Set([...nameTokens(own.family), ...nameTokens(own.given)]);
+        const finalists = namedReduction(snapshot.groups.keys(), tokens).filter((root) => {
+          const profileTokens = nameTokensOf(root);
+          return [...nameTokens(own.given)].every((t) => profileTokens.has(t)) && [...nameTokens(own.family)].every((t) => profileTokens.has(t));
+        });
+        if (finalists.length === 1) byNameOnly = finalists[0];
+      }
+      if (byNumber) placement = { identityId: byNumber, basis: 'licence_number', rearDob };
+      else if (byNumberAndName) placement = { identityId: byNumberAndName, basis: 'licence_and_name', rearDob };
+      else if (byName) placement = { identityId: byName, basis: 'dob_and_name', rearDob };
+      else if (byAddress) placement = { identityId: byAddress, basis: 'dob_and_address', rearDob };
+      else if (byFamilyAddressMatch) placement = { identityId: byFamilyAddressMatch, basis: 'name_and_address', rearDob };
+      else if (byExpiryUnique) placement = { identityId: byExpiryUnique, basis: 'expiry_date', rearDob };
+      else if (byExpiryAndName) placement = { identityId: byExpiryAndName, basis: 'expiry_and_name', rearDob };
+      else if (byDobOnly) placement = { identityId: byDobOnly, basis: 'dob_only', rearDob };
+      else if (byDobMonthYearUnique) placement = { identityId: byDobMonthYearUnique, basis: 'dob_month_year', rearDob };
+      else if (byNameOnly) placement = { identityId: byNameOnly, basis: 'name_only', rearDob };
+    } else {
+      placement = { ...placement, rearDob };
     }
     placements.set(rear.occurrenceKey, placement);
   }

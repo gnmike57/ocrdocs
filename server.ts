@@ -1026,10 +1026,30 @@ app.get("/api/unassigned/evidence", (req, res) => {
         modelDecision: evidence.modelDecision,
         identityId: evidence.identityId,
         assignmentBasis: evidence.assignmentBasis,
+        // The DOB printed on the rear card (yyyymmdd or ''): the queue sorts
+        // unplaced rears by its month/year so a reviewer works through one
+        // birth month at a time.
+        rearDob: evidence.rearDob,
       });
     }
   }
-  items.sort((a, b) => String(a.kind).localeCompare(String(b.kind)) || String(a.document).localeCompare(String(b.document)) || Number(a.page) - Number(b.page) || String(a.evidenceId).localeCompare(String(b.evidenceId)));
+  // Rear licences lead the queue (they carry the strongest machine-readable
+  // evidence: card numbers, expiry and DOB), then headshots. Within the
+  // unplaced rears, group by the rear card's birth month and year so the
+  // month/year sweep the owner asked for is what the reviewer sees.
+  const kindPriority = (kind_: unknown) => (String(kind_) === "rear_licence" ? 0 : 1);
+  const rearMonth = (item: Record<string, unknown>) => {
+    const dob = typeof item.rearDob === "string" ? item.rearDob : "";
+    return dob.length >= 6 ? dob.slice(0, 6) : "";
+  };
+  items.sort((a, b) =>
+    Number(!!a.identityId) - Number(!!b.identityId) ||
+    kindPriority(a.kind) - kindPriority(b.kind) ||
+    (rearMonth(a) || "999999").localeCompare(rearMonth(b) || "999999") ||
+    String(a.document).localeCompare(String(b.document)) ||
+    Number(a.page) - Number(b.page) ||
+    String(a.evidenceId).localeCompare(String(b.evidenceId)),
+  );
   const byKind: Record<string, number> = {};
   const byState: Record<string, number> = {};
   for (const item of items) {
