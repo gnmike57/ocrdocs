@@ -1,0 +1,422 @@
+================================================================================
+AUSTRALIAN PERSONAL-DETAILS IDENTIFICATION SYSTEM
+TXT INPUT EXTRACTION EDITION
+Finding and verifying AU personal details in plain .txt document text
+(the stage where OCR output has already become text)
+================================================================================
+Generated : 2026-09-30
+Companion : AU_PERSONAL_DETAILS_IDENTIFICATION_SYSTEM.md (code-anchored edition)
+Use case  : you are given one or more .txt files that contain document text (loan
+            form, licence, passport bio page, payslip, statement, letter).
+            Find the Australian personal details they contain, verify what can be
+            verified, and report everything else as not found / needs review.
+
+HOW TO READ THIS FILE
+  LABEL = text that says which field the following value belongs to.
+  VALUE = the captured text.
+  CHECK = statutory or format rule to apply.
+  TRAP  = known false positive to avoid.
+Match case-insensitively. A label may be written with spaces, hyphens or
+underscores ("Given Name", "given-name", "given_names" all count).
+Delimiters after a label: ":" "=" "-" "#" or whitespace.
+
+--------------------------------------------------------------------------------
+0. NON-NEGOTIABLE RULES
+--------------------------------------------------------------------------------
+0.1 Never invent a value. Missing means "not found", never a guess.
+0.2 The value must be on the SAME LINE as its label; take 2-95 characters.
+0.3 A bare number is not an identifier. TFN / ACN / Medicare / account number
+    require their own label to be present.
+0.4 Prefer the checksum. Shape alone is never proof of a valid identifier.
+0.5 An ambiguous day/month is never guessed; report it as ambiguous.
+0.6 Do not merge or split people. Report what each document's text says.
+0.7 If the capture is the form's own label or an instruction sentence, the value
+    is empty (section 8).
+
+--------------------------------------------------------------------------------
+1. EXTRACTION ALGORITHM (8 steps)
+--------------------------------------------------------------------------------
+Step 1  Split the .txt into lines; keep line numbers for evidence.
+Step 2  Detect section headings to know whose details follow:
+        "1. PERSONAL", "APPLICANT", "PERSONAL IDENTIFIER"     -> identity
+        "2. RESIDENTIAL", "ADDRESS & ACCOMMODATION", "RESIDENTIAL:" -> address
+        "3. EMPLOYMENT", "JOB & INCOME"                        -> employment
+        "4. FINANCIAL POSITION", "HEM ... LIVING COSTS"        -> finance
+        "5. FACILITY REQUEST", "BALANCE TRANSFER"              -> facility
+        A value under a heading about another person (co-applicant, next of kin,
+        emergency contact, referrer) is NOT the applicant's detail.
+Step 3  For each field, scan for its LABEL (sections 2 and 6).
+Step 4  Capture the VALUE: optional filler ("no.", "number", "#"), then a
+        separator (":" "=" "-" "#") or whitespace, then the remainder of the
+        line, trimmed. Discard captures shorter than 2 or longer than 95 chars.
+Step 5  Apply the value shape for that field (section 2). Identifiers must match
+        their pattern AND have the label present.
+Step 6  Apply the REJECT rules (section 8). Rejected -> not found.
+Step 7  Verify with the checks (section 7). Keep failures, flag for review.
+Step 8  Emit one record per field (section 9). Never upgrade an unverified value
+        to "valid".
+Precedence: if the same label appears several times, use the first occurrence
+unless the section context shows it belongs to another person.
+
+--------------------------------------------------------------------------------
+2. FIELD REFERENCE (labels, value shapes, checks, traps)
+--------------------------------------------------------------------------------
+2.1 NAMES AND IDENTITY TEXT
+  title_salutation    labels: title, salutation, honorific, prefix, mr, mrs, ms,
+                      miss, dr, prof, rev, sir, master  (also "M.", "Mrs.")
+                      trap: "ms"/"dr" inside ordinary words only matter when a
+                      value follows a separator.
+  given_names         labels: given name(s), first name, forename, christian name,
+                      primary name, 1st name
+                      value : a name, at most 4 words, no digits, no ()/\@#
+  middle_name         labels: middle name(s), middle initials, other names,
+                      second name, initials
+  family_name         labels: family name(s), surname, last name, maiden name,
+                      second surname, family_nm
+  preferred_name      labels: preferred name, known as, alias, informal name,
+                      call me, chosen name, nickname    (value: name shape)
+  previous_name       labels: previous name(s), prior name, former name,
+                      maiden name, birth name, name at birth, changed name
+  gender              labels: gender, gender identity, sex, biological sex
+  country_of_birth    labels: country of birth, birth country, place of birth,
+                      birthplace, born country
+  residency_status    labels: residency status, citizenship, nationality,
+                      permanent resident, visa holder, citizen, PR status
+  marital_status      labels: marital status, relationship status, single,
+                      married, de facto, divorced, separated, widowed
+  dependants_count    labels: dependants, dependents, children, kids,
+                      child count, family members
+  joint_applicant     labels: joint applicant, second applicant, applicant 2,
+                      co-borrower, joint borrower, secondary applicant
+  applicant_role      labels: applicant role, borrowing capacity, primary
+                      applicant, borrower type, guarantor, trustee applicant
+  credit_score        labels: credit score, equifax one score, apply one score,
+                      overall score, consumer score, bureau score, vedaScore
+                      value : a number; AU bureaus differ (0-1000, 0-1200)
+  visa_subclass       labels: visa subclass, subclass 186/482/..., visa type,
+                      immigration status, permit type
+  visa_expiry         labels: visa expiry, visa expires, visa valid to,
+                      permit expiry, cease date, visa end date
+
+2.2 DATE OF BIRTH
+  date_of_birth       labels: dob, d.o.b, date of birth, birth date, birthdate,
+                      born on, day month year, birth yr, b-day
+  Accepted value forms: DD/MM/YYYY (AU day-first), DD-MM-YYYY, DD.MM.YYYY, and
+  month-name forms ("14 August 1988", "August 14, 1988", "16JUL2019").
+  Rules: real calendar date; not in the future; age within 16-120 for a living
+  applicant (OCRDOCS_MIN_APPLICANT_AGE can move the lower bound).
+  AMBIGUITY: if BOTH leading components are <= 12 (e.g. 09/02/1991) the order
+  cannot be proven from the text. Report the literal value, mark it ambiguous;
+  never convert it to an ISO date.
+  Two-digit years pivot at 30: 00-29 -> 2000s, 30-99 -> 1900s.
+
+2.3 CONTACT
+  mobile_number       labels: mobile, mobile number, contact number, cell,
+                      cell phone, phone, tel, ph
+                      CHECK: 10 digits; mobile 04xxxxxxxx or +61 4xxxxxxxx
+                      TRAP: 13/1300/1800 lines and 02/03/07/08 landlines are NOT
+                      mobile numbers (use home_phone / work_phone instead).
+  email_address       labels: email, e-mail, electronic mail, contact email,
+                      inbox, mail address
+                      shape: [^\s@]+@[^\s@]+\.[^\s@]{2,}
+  home_phone          labels: home phone, landline, home number, residence phone
+  work_phone          labels: work phone, business phone, office phone,
+                      direct line
+                      CHECK: landline 0[2378]xxxxxxxx (10 digits)
+  emergency_phone     labels: emergency phone, next of kin phone, NOK phone
+
+2.4 ADDRESS
+  residential_address labels: residential address, current address, home address,
+                      street address, property address
+  postal_address      labels: postal address, mailing address, mail address,
+                      post address          (distinct from residential)
+  previous_address    labels: previous address, prior address, former address,
+                      past address, prior residence
+  Address shape: needs a digit AND a street word AND length >= 8 and no "|".
+  Street words: street, st, road, rd, avenue, ave, drive, dr, court, ct, place,
+  pl, lane, ln, crescent, cres, highway, hwy, parade, pde, boulevard, blvd,
+  terrace, tce, way, close, circuit, cct, square, sq, esplanade, esp, grove,
+  rise, row, walk, track, trail, mews, view, ridge, glen, loop, path, unit, lot,
+  apartment, apt, level, po box, gpo box, locked bag.
+  Components to split out: unit/level, street number, street name + type, suburb,
+  state (NSW VIC QLD WA SA TAS ACT NT), postcode.
+  CHECK: the postcode must be coherent with the state in the same address
+  (e.g. 2000 with NSW). Incoherent pair -> report both and flag for review.
+
+2.5 AUSTRALIAN STATUTORY IDENTIFIERS (label required; checksum preferred)
+  tfn                 labels: tfn, tax file number
+                      pattern: \d{3}[ -]?\d{3}[ -]?\d{2,3}   (8 or 9 digits)
+                      CHECK: mod-11 (section 7).
+                      TRAP: any 8-9 digit run without the label.
+  acn                 labels: acn, australian company number
+                      pattern: \d{3} ?\d{3} ?\d{3}             (9 digits)
+                      CHECK: mod-10. TRAP: ABN/TFN fragments.
+  abn                 labels: abn, australian business number
+                      pattern: \d{2} ?\d{3} ?\d{3} ?\d{3}      (11 digits)
+                      CHECK: mod-89.
+                      TRAP: an ABN contains a "3+3" digit group; that group must
+                      never be reported as a BSB.
+  medicare_number     labels: medicare, medicare card, medicare number/no
+                      pattern: [2-6]\d{3} ?\d{5} ?\d([- /]?\d)?  (10 digits + IRN)
+                      CHECK: mod-10; IRN (10th digit) must not be 0.
+  bsb                 labels: bsb, bank state branch, branch code/number
+                      pattern: \d{3}[- ]\d{3}                    (6 digits)
+                      TRAP: an unlabelled 3-3 group is ambiguous; digits already
+                      used by an ABN or phone must not be reused.
+                      Region from the 3rd digit: 2 NSW/ACT, 3 VIC/TAS, 4 QLD,
+                      5 SA/NT, 6 WA; institution from the first 2-3 digits (APRA).
+  account_number      labels: account, account number/no, acc no, bank account
+                      pattern: \d{3}[- ]\d{3}[- ]\d{3}  or  \d{6,10}
+                      CHECK: shape only (6-10 digits).
+                      TRAP: a 6-digit account looks like a BSB; only fill the
+                      account when its own label is present.
+  bpay_biller_code    labels: bpay biller code, biller code, bpay code
+                      pattern: \d{4,6} (shape only)
+  card_number_masked  labels: masked card number, card PAN, credit/debit card no,
+                      card number
+                      pattern: \d{4}[ -]?([*X]{4}[ -]?){2}\d{4}
+                               | ([*X]{4}[ -]?){3}\d{4} | [*X]{12}\d{4} | \d{16}
+                      CHECK: Luhn only when unmasked; masked is format-only.
+  postcode            labels: postcode, postal code
+                      pattern: (0[2-9]|[1-9][0-9])\d{2}   (0200-9999)
+                      TRAP: years, amounts and DOB fragments are not postcodes.
+                      Accept only when a state token precedes it within ~12 chars
+                      or "postcode" precedes it within ~20 chars.
+
+2.6 DOCUMENT IDENTIFIERS (photo ID)
+  drivers_licence     labels: driver licence, driver's license, licence number,
+                      DL number, licence no, licence NSW/VIC/QLD/...
+                      value: 7-10 alphanumerics, >= 1 digit, <= 2 letters
+                      (a trailing state code is tolerated, e.g. 081793L)
+  licence_state       labels: licence state, issuing state, licence jurisdiction,
+                      state of issue, DL state
+                      value: NSW VIC QLD WA SA TAS ACT NT
+  licence_expiry      labels: licence expiry, DL expiry, licence exp, card expiry
+                      value: a date (AU day-first)
+  passport_details    labels: passport number/no, passport, travel document,
+                      document number, passport expiry
+                      value: 1-2 letters + 6-8 digits
+                      (e.g. G50429525, E9628011, PB24868462, N6354675)
+                      Strip issuing-country prefixes first: AUS, CHN, NZL, GBR,
+                      CAN, USA, HKG, SGP, IND, PHL, VNM.
+
+--------------------------------------------------------------------------------
+5. WORKED EXAMPLE (illustrative; values are catalogue examples, not real people)
+--------------------------------------------------------------------------------
+INPUT EXCERPT (a loan application form converted to plain text):
+
+  1. PERSONAL DETAILS
+  Title: Mr.                       Given Names: Oliver Benjamin
+  Family Name: Fitzgerald          Date of Birth: 14/08/1988
+  Residency Status: Australian Citizen
+  Mobile: 0412 987 654             Email: oliver.fitzgerald@apexfinance.com.au
+  Tax File Number: 123 456 782
+  Medicare Number: 2123 45670 1
+  Passport Number: PA9283710       Driver Licence: 081793L
+  ABN: 53 102 443 916              ACN: 102 443 916
+  BSB: 083-004                     Account Number: 492019482
+  Residential Address: 18 Barangaroo Ave, Sydney NSW 2000
+
+EXPECTED OUTPUT (one record per field you can support):
+
+  field             value                           verdict
+  given_names       Oliver Benjamin                 extracted (name shape OK)
+  family_name       Fitzgerald                      extracted
+  date_of_birth     14/08/1988                      valid: real date, day 14 proves
+                                                    day-first, age ~38
+  residency_status  Australian Citizen               extracted
+  mobile_number     0412 987 654                    valid AU mobile
+  email_address     oliver.fitzgerald@...           valid shape
+  tfn               123 456 782                     valid: mod-11 = 0
+  medicare_number   2123 45670 1                   valid: mod-10 = digit 9, IRN 1
+  passport_details  PA9283710                      valid shape (2 letters + 7 digits)
+  drivers_licence   081793L                        valid format (7 chars, 1 letter)
+  abn               53 102 443 916                  valid: mod-89 = 0
+  acn               102 443 916                     valid: mod-10
+  bsb               083-004                         valid: 6 digits; issuer from "08"
+                                                    (APRA map); region from 3rd digit 3
+  account_number    492019482                       extracted: 9 digits, own label present
+  postcode          2000                            valid range; check coherence with NSW
+  residential_addr  18 Barangaroo Ave, Sydney NSW 2000   extracted; street word "Ave",
+                                                    state NSW, postcode 2000
+
+WHAT YOU MUST NOT DO WITH THIS EXAMPLE:
+  - Do not read "443 916" out of the ABN as a BSB (ABN digits are claimed).
+  - Do not report the 6-10 digit account number as a BSB (its own label is present).
+  - Do not reorder 14/08/1988 or invent a middle name.
+  - A licence written as "83920194 VIC" is still acceptable as a field value, but
+    the strict identifier check prefers <= 2 letters, so a trailing state code
+    makes it "needs review" rather than "format valid".
+
+--------------------------------------------------------------------------------
+6. LABEL PATTERN QUICK REFERENCE (match case-insensitively)
+--------------------------------------------------------------------------------
+The production extractor's accepted label vocabularies. Read as:
+  number id  ->  (alternative|alternative|...)
+"[_-]?" means an optional space, hyphen or underscore; when matching plain text
+treat it as [\s_-]? so real spaced labels ("Given Name") match.
+
+ADDRESS / CONTACT / NAME / DOB
+  1  title_salutation (tit[l1]e|sa[l1]utation|honorific|prefix|salution|mr|mrs|ms|miss|dr|prof|rev|lord|lady|sir|master|m\.?r\.?|m\.?s\.?|m\.?r\.?s\.?)
+  2  given_names      (given[_-]?names?|first[_-]?name|forename|christian[_-]?name|primary[_-]?name|givenname|firstname|forenames|1st[_-]?name)
+  3  middle_name      (middle[_-]?names?|middle[_-]?initials?|other[_-]?names?|second[_-]?name|initials|middlename|mid[_-]?name)
+  4  family_name      (family[_-]?names?|surname|last[_-]?name|maiden[_-]?name|second[_-]?surname|familyname|lastname|sur[_-]?name|family[_-]?nm)
+  5  date_of_birth    (dob|d\.?o\.?b|date[_-]?of[_-]?birth|birth[_-]?date|birthdate|born[_-]?on|day[_-]?month[_-]?year|birth[_-]?yr|dobdate|b[_-]?day)
+  6  residency_status (residency[_-]?status|citizenship|nationality|permanent[_-]?resident|visa[_-]?holder|citizen|residentstatus|pr[_-]?status|citizen[_-]?status)
+  7  marital_status   (marital[_-]?status|relationship[_-]?status|single|married|de[_-]?facto|defacto|divorced|spouse|maritalstatus|relationship)
+  8  dependants_count (dependants?|dependents?|children|kids|dependant[_-]?count|family[_-]?members|dependentscount|child[_-]?count|deps)
+ 13  mobile_number    (mobile|phone|cellular|telephone|contact[_-]?number|cell|sms[_-]?number|mob|phonenumber|cellphone|contact[_-]?no|ph|04\d{2})
+ 14  email_address    (email|electronic[_-]?mail|mail|contact[_-]?email|e[_-]?mail|inbox|emailaddress|mailaddr|e[_-]?mail[_-]?address)
+ 15  drivers_licence  (driver[_-]?licence|drivers[_-]?license|license|licence[_-]?(?:number|no)|dl[_-]?number|driverslicence|licenceno|drv[_-]?lic|licence[_-]?(?:nsw|vic|qld|wa|sa|tas|act|nt))
+ 16  passport_details (passport[_-]?(?:number|no)|passport|travel[_-]?document|document[_-]?number|passport[_-]?expiry|passportno|passpt|travel[_-]?doc)
+ 31  preferred_name   (preferred[_-]?names?|kn[o0]wn[_-]?as|a[l1]ias|inf[o0]rma[l1][_-]?name|ca[l1][l1][_-]?me|pref[_-]?name|ch[o0]sen[_-]?name|n[l1]ck[_-]?name|pref[_-]?nm)
+ 32  previous_name    (previ[o0]us[_-]?names?|pri[o0]r[_-]?name|f[o0]rmer[_-]?name|maiden[_-]?names?|birth[_-]?name|prev[_-]?name|name[_-]?at[_-]?birth|changed[_-]?name|f[o0]rmer[_-]?nm)
+ 33  gender           (gender[_-]?identity|bi[o0][l1][o0]gica[l1][_-]?sex|gender[_-]?desc|pers[o0]n[_-]?gender|ma[l1]e|fema[l1]e|n[o0]n[_-]?binary|indeterminate|gender)
+ 34  country_of_birth (c[o0]untry[_-]?of[_-]?birth|birth[_-]?c[o0]untry|p[l1]ace[_-]?of[_-]?birth|birthp[l1]ace|c[o0]b|b[o0]rn[_-]?c[o0]untry|nativity[_-]?c[o0]untry|[o0]rigin[_-]?c[o0]untry)
+ 35  visa_subclass    (vi[s5]a[_-]?subc[l1]a[s5][s5]|subc[l1]a[s5][s5][_-]?\d{3}|vi[s5]a[_-]?type|vi[s5]a[_-]?categ[o0]ry|immigrati[o0]n[_-]?status|vi[s5]a[_-]?c[l1]a[s5][s5]|permit[_-]?type|vev[o0][_-]?status)
+ 36  visa_expiry      (vi[s5]a[_-]?expiry|vi[s5]a[_-]?expires|vi[s5]a[_-]?va[l1]id[_-]?t[o0]|permit[_-]?expiry|cease[_-]?date|vi[s5]a[_-]?end[_-]?date|vi[s5]a[_-]?exp|vev[o0][_-]?expiry)
+ 37  licence_state    (licen[cs]e[_-]?state|issuing[_-]?state|lic[_-]?state|licen[cs]e[_-]?jurisdicti[o0]n|driver[_-]?state|d[l1][_-]?state|state[_-]?of[_-]?issue|d[l1][_-]?jurisdicti[o0]n)
+ 38  licence_expiry   (licen[cs]e[_-]?expiry|d[l1][_-]?expiry|lic[_-]?exp|licen[cs]e[_-]?expires|licen[cs]e[_-]?va[l1]id[_-]?t[o0]|d[l1][_-]?exp[_-]?date|card[_-]?expiry|driver[_-]?expiry)
+ 39  joint_applicant  (j[o0]int[_-]?app[l1]icant|sec[o0]nd[_-]?app[l1]icant|app[l1]icant[_-]?2|c[o0][_-]?b[o0]rr[o0]wer|c[o0][_-]?app[l1]icant|j[o0]int[_-]?b[o0]rr[o0]wer|sec[o0]ndary[_-]?app[l1]icant|j[o0]int[_-]?party)
+ 40  applicant_role   (app[l1]icant[_-]?r[o0][l1]e|b[o0]rr[o0]wing[_-]?capacity|primary[_-]?app[l1]icant|b[o0]rr[o0]wer[_-]?type|guarant[o0]r|direct[o0]r[_-]?app[l1]icant|trustee[_-]?app[l1]icant|signat[o0]ry[_-]?r[o0][l1]e)
+ 91  credit_score     (credit[_-]?score|equifax[_-]?one[_-]?score|apply[_-]?one[_-]?score|overall[_-]?score|consumer[_-]?score|experian[_-]?score|bureau[_-]?score|credit[_-]?rating|comprehensive[_-]?score|vedascore)
+
+WHY THE ODD CHARACTERS: [l1] tolerates l/1/I misreads, [o0] tolerates o/0,
+[s5] tolerates s/5, [cs] tolerates c/s. They are deliberate OCR-confusion sets -
+do not "simplify" them when matching.
+
+STRUCTURAL IDENTIFIERS (label AND value pattern; label is mandatory)
+  101 abn              label: (abn|australian[\s_-]business[\s_-]number)
+                       value: \b\d{2}[ ]?\d{3}[ ]?\d{3}[ ]?\d{3}\b
+  102 bsb              label: (bsb|bank[\s_-]state[\s_-]branch|branch([\s_-]?(code|number|no\.?))?)
+                       value: \b\d{3}[- ]?\d{3}\b
+  103 postcode         label: (post(?:al)?[\s_-]?code)
+                       value: \b(0[2-9]|[1-9][0-9])\d{2}\b
+  104 account_number   label: (bank\s+)?acc(oun)?t([\s_-]?(number|no\.?|num|#))?
+                       value: \b\d{3}[- ]?\d{3}[- ]?\d{3}\b  or  \b\d{6,10}\b
+  105 acn              label: (acn|australian[\s_-]company[\s_-]number)
+                       value: \b\d{3}[ ]?\d{3}[ ]?\d{3}\b
+  106 tfn              label: (tfn|tax[\s_-]file[\s_-]number)
+                       value: \b\d{3}[ -]?\d{3}[ -]?\d{2,3}\b
+  107 medicare_number  label: medicare([\s_-]?(card|number|no\.?|num))*
+                       value: \b[2-6]\d{3}[ ]?\d{5}[ ]?\d([- /]?\d)?\b
+  108 bpay_biller_code label: (bpay[\s_-]?)?biller[\s_-]?code | bpay[\s_-]?code
+                       value: \b\d{4,6}\b
+  109 card_number_masked label: masked[\s_-]card[\s_-]number | card[\s_-]pan |
+                       (credit|debit)[\s_-]card([\s_-]?(number|no\.?))? |
+                       card[\s_-]number
+                       value: \d{4}[ -]?([*X]{4}[ -]?){2}\d{4}
+                              | ([*X]{4}[ -]?){3}\d{4} | [*X]{12}\d{4} | \d{16}
+
+--------------------------------------------------------------------------------
+7. VERIFICATION (recompute; never trust a bare "valid")
+--------------------------------------------------------------------------------
+TFN (mod 11)      strip spaces/hyphens; 8 or 9 digits.
+                  9 digits: weights 1,4,3,7,5,8,6,9,10
+                  8 digits: weights 10,7,8,4,6,3,5,1   (legacy)
+                  sum % 11 == 0.
+  WORKED: 123 456 782 -> 1+8+9+28+25+48+42+72+20 = 253; 253 % 11 == 0.
+ACN (mod 10)      9 digits; first 8 x 8,7,6,5,4,3,2,1;
+                  check = (10 - (sum % 10)) % 10 must equal digit 9.
+  WORKED: 102 443 916 -> 84; (10-4)%10 = 6 = last digit.
+Medicare (mod 10) 10 digits (10th = IRN); first digit 2-6;
+                  first 8 x 1,3,7,9,1,3,7,9; sum % 10 == digit 9; IRN != 0.
+  WORKED: 2123 45670 1 -> 170; 170%10 = 0 = digit 9; IRN 1.
+ABN (mod 89)      11 digits; subtract 1 from the FIRST digit;
+                  weights 10,1,3,5,7,9,11,13,15,17,19; sum % 89 == 0.
+  WORKED: 53 102 443 916 -> first digit 4; sum 445; 445 % 89 == 0.
+Luhn (cards)      13-19 digits, unmasked only; from the right double every
+                  second digit (minus 9 if > 9); total % 10 == 0.
+                  Masked (*/x/X) is format-only, no checksum.
+BSB               6 digits, reject 000000; 3rd digit region 2 NSW/ACT, 3 VIC/TAS,
+                  4 QLD, 5 SA/NT, 6 WA; issuer from the first 2-3 digits (APRA).
+Postcode          4 digits, 0200-9999; must cohere with the address state.
+Phone             10 digits: 04xxxxxxxx mobile, 02/03/07/08 landline;
+                  +61 4xxxxxxxx normalises to the local form.
+DOB               DD/MM/YYYY day-first; real date; not future; age 16-120.
+
+--------------------------------------------------------------------------------
+8. REJECT RULES AND COLLISION GUARDS (false-positive control)
+--------------------------------------------------------------------------------
+8.1 REJECT a captured value when any of these is true:
+    - empty or punctuation only.
+    - it is the form's own label (e.g. "Given Name", "Number", "Email").
+    - it is a label-word dominated phrase (>= 80% of words are label words).
+    - it is an instruction sentence: contains "you/your/please/must/provide/
+      attach/complete/tick/enter" (>= 4 words), or >= 6 words where >= 30% are
+      stop words, or >= 4 words starting with a lowercase letter.
+    - it ends with "?"  (a form question).
+    - names: more than 4 words, or contain digits, or ()/\@#.
+    - DOB: not date-shaped, or longer than 24 characters.
+    - email: fails [^\s@]+@[^\s@]+\.[^\s@]{2,}
+    - mobile: not 04xxxxxxxx / +61 4xxxxxxxx, or contains a real word.
+    - address: no digit, no street word, or longer text with "|".
+    - licence/passport: no digit, or more than 2 alphabetic words, or > 24 chars.
+8.2 COLLISION GUARDS (digits belong to exactly one field):
+    - An ABN span and an AU phone span are claimed. BSB / postcode must never be
+      read out of them ("824 753" inside "51 824 753 556" is NOT a BSB;
+      "345 678" inside "0412 345 678" is NOT a BSB or account).
+    - The same digits must not populate two fields. When both a BSB label and an
+      account label exist, each takes its own labelled value.
+    - A lone ABN must not populate TFN / ACN / account number / Medicare.
+    - TFN / ACN / Medicare are only reported when their own label is present.
+    - A postcode is only accepted with a state token before it or a "postcode"
+      label before it; years (1988), amounts (4,500) and DOB parts are excluded.
+    - An unlabelled 3-3 digit group is ambiguous: report it as such, never as a
+      confirmed BSB.
+8.3 If two candidates remain, prefer (in order): checksum-valid > labelled >
+    nearest to its label > first in reading order. Record which rule decided.
+
+--------------------------------------------------------------------------------
+9. OUTPUT FORMAT (one record per field)
+--------------------------------------------------------------------------------
+Use one line per field so the result is machine-checkable:
+
+  field | value | status | evidence | note
+
+  status values (use exactly these):
+    not_found     no label/value found, or the value was rejected
+    extracted     found and shaped correctly, but not independently verified
+    valid         passed its statutory/format check (checksum or shape rule)
+    ambiguous     real value but the form cannot be settled (e.g. 09/02/1991)
+    format_fail   found, but the shape/checksum failed -> needs review
+
+  evidence: "line N: \"<the original text of that line>\""
+  note:     one short reason ("mod-11 passed", "day-first proven by 14",
+            "unanchored 3-3 group", "IRN 1", "state NSW + postcode 2000")
+
+Example rows (from section 5):
+  tfn | 123 456 782 | valid | line 7: "Tax File Number: 123 456 782" | mod-11 passed
+  bsb | 083-004 | valid | line 11: "BSB: 083-004 ..." | issuer from 08; region 3
+  date_of_birth | 14/08/1988 | valid | line 4: "Date of Birth: 14/08/1988" | day-first proven
+  middle_name | - | not_found | - | no label in document
+
+If several .txt files are provided and a grouping is requested, group a person
+ONLY when family name AND a reliable DOB agree across files. Otherwise report the
+files separately. Never merge two people on a shared surname alone.
+
+--------------------------------------------------------------------------------
+10. HARD LIMITS FOR A TXT-ONLY READER
+--------------------------------------------------------------------------------
+10.1 Missing means "not found" - never inferred, never completed from context.
+10.2 Ambiguous day/month is reported literally and flagged, never converted.
+10.3 A checksum failure is "needs review", not "false" and not "absent".
+10.4 Do not merge or split identities; report the strings and the reason.
+10.5 Do not re-derive a person's age, gender, or address; only literal values.
+10.6 Do not output personal data beyond what the source text contains.
+10.7 State uncertainty explicitly; quote the source line for every value.
+
+--------------------------------------------------------------------------------
+11. PROVENANCE
+--------------------------------------------------------------------------------
+Source: docs/AU_PII_ID_TXT_EXTRACTION.txt in the ocrdocs repository, generated
+2026-09-30 from the working tree (commit 720cfea, branch main). Rules, patterns,
+checks and confidence semantics are taken from the production implementation
+(src/data/bankFields.ts + src/data/fields/*.ts, src/utils/ocrMatcherEngine.ts,
+src/utils/australianValidationUtility.ts, src/utils/valueSanity.ts,
+server/services/identifierKey.ts); the worked example uses catalogue sample
+values only. Full code-anchored edition:
+AU_PERSONAL_DETAILS_IDENTIFICATION_SYSTEM.md
+================================================================================
+END OF FILE
+================================================================================

@@ -1,0 +1,144 @@
+# ocr.local resilience — the multi-layer fallback system
+
+`ocr.local` is served from the GX10 (systemd app + worker on the same host, with
+an auto-update release manager). This document describes the layers that make it
+survive the host changing underneath it — and what each layer actually
+guarantees. It exists because these are not hypothetical:
+
+* `scripts/gx10_deploy.sh` documents a real incident where **node was removed
+  from the host** and the live server survived only because it was still in
+  memory;
+* the OCR vision services (Paddle-VL / Qwen / Chandra) have been down for days
+  while memory was held by other work, and the pipeline had to degrade to
+  Tesseract — correctly, but invisibly;
+* STATE.md (2026-09-24) measured the failure this system is built to kill:
+  **a document uploaded through the UI was never extracted** — it sat at
+  `status: queued` because no worker process existed to claim it and nothing
+  escalated.
+
+## The invariant
+
+> No uploaded document is ever silently stuck. Every job is either claimed by a
+> worker, escalated to a stronger fallback, or parked in a visible, reviewable
+> `needs_review` state. No change to the GX10 — reimage, rename, package
+> removal, GPU/model loss, service deletion — can leave the app with no way to
+> make progress.
+
+## The ladder (server side)
+
+| Rung | Trigger | What happens | Where |
+|------|---------|--------------|-------|
+| 0 | Upload of a PDF with a text layer | Native `pdf-parse` extraction runs immediately on the request thread | `server.ts` upload handler |
+| 1 | Worker polling normally | The full GPU worker claims jobs from the shared queue (`GET /api/jobs/claim`) | `scripts/dgx_worker.py` |
+| 2 | No worker poll for `OCRDOCS_WORKER_SILENCE_SECONDS` (default 90s) and queued jobs exist | **ensure-worker**: systemd restart of `ocrdocs-worker.service` → else start one `ocrdocs-worker-lite@1` → else the server spawns a detached local worker from the active release | `server/services/ocrFallbackDirector.ts` + executors in `server.ts` |
+| 3 | Still no worker, and a job is older than `OCRDOCS_RESCUE_CLOUD_AFTER_SECONDS` (default 600s), and cloud is configured | **cloud-rescue**: `scripts/cloud_rescue.py` parses the original with LlamaCloud and posts the result back as a normal worker result | same |
+| 4 | A job reaches `OCRDOCS_RESCUE_REVIEW_AFTER_SECONDS` (default 1800s) | **mark-review**: the job is failed with an explicit reason and the document becomes `needs_review` — terminal, visible, reviewable. The file stays on disk and can be reprocessed later | same |
+
+Every rung is protected by a **circuit breaker**: after
+`OCRDOCS_RESCUE_BREAKER_THRESHOLD` consecutive failures (default 3) the rung
+opens for `OCRDOCS_RESCUE_BREAKER_COOLDOWN_SECONDS` (default 600s), then allows
+one probe (half-open). A broken fallback is skipped and reported, never retried
+in a hot loop.
+
+The ladder only runs inside `startServer()`, on an **unref'd** interval, so
+importing the app in tests can never leave a background actor behind.
+
+## The ladder (worker side)
+
+| Failure | Fallback | Where |
+|---------|----------|-------|
+| The server URL no longer resolves (host renamed, IP changed, mDNS alias gone) | `OCRDOCS_SERVER_URLS` is a priority list; the worker fails over between candidates, treats 5xx as "try the next" and 4xx as a real answer, and is sticky to whichever answered last | `parse_server_urls`, `request_with_failover` |
+| The server restarts mid-upload of a finished result | The result is written to the **spool** (`OCRDOCS_WORKER_SPOOL_DIR`) *before* the POST is attempted; `flush_spool()` replays it before the next claim. The result endpoint is idempotent, so replay is a no-op when it already landed | `spool_result`, `flush_spool` |
+| Crash mid-write | Spool writes are temp-file + rename, so a partial JSON file can never make a job unsendable | `spool_result` |
+| Operator needs to see worker state | `worker-heartbeat.json` (host, pid, server list, spool backlog, current state) is written every loop | `write_heartbeat` |
+| All GPU engines are missing/broken | The engine chain already degrades (Tesseract-only path); a lite worker needs no GPU at all | `scripts/ocr_spark_engine.py` |
+
+## The host layer (watchdog + systemd + updater)
+
+| Failure | Handler |
+|---------|---------|
+| Server process dies | systemd `Restart=always` drop-in (installed by the resilience installer) |
+| Server process alive but not answering | Watchdog: restart → health wait → fall back to the previous release → health wait → CRITICAL log if still down |
+| `node` missing or broken after a host/package change | Watchdog: reinstall via apt (when available) and restart |
+| Worker unit stopped/deleted | Watchdog: start worker → start lite instance → detached worker from the active release |
+| Queued job older than `OCRDOCS_WATCHDOG_QUEUE_CRITICAL_SECONDS` (default 3600s) | CRITICAL log with the exact queue evidence (the ladder should have parked it; this is the alarm that something is wrong with the ladder itself) |
+| No verified database backup in the last 24h | Watchdog: SQLite online backup + `PRAGMA integrity_check`, rotated to `OCRDOCS_WATCHDOG_BACKUP_KEEP` (default 7) |
+| Bad code release | The existing updater (`ocrdocs-auto-update.sh`) switches atomically and rolls back on failed health; the watchdog adds a second, independent rollback path |
+| Host reboot | All units are `WantedBy=multi-user.target`; the timer uses `Persistent=true` |
+
+The watchdog never deletes documents, uploads, releases or backups, and never
+edits the database. It is observe-and-repair, not destructive.
+
+## Configuration
+
+All of these have safe defaults; see `.env.example` for the annotated list.
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `OCRDOCS_RESILIENCE_ENABLED` | `true` | Master switch for the server ladder |
+| `OCRDOCS_RESCUE_POLL_SECONDS` | `30` | Ladder evaluation interval |
+| `OCRDOCS_WORKER_SILENCE_SECONDS` | `90` | No claim poll for this long ⇒ worker absent |
+| `OCRDOCS_RESCUE_CLOUD_AFTER_SECONDS` | `600` | Job age before the cloud rung may act |
+| `OCRDOCS_RESCUE_REVIEW_AFTER_SECONDS` | `1800` | Job age before it becomes `needs_review` |
+| `OCRDOCS_RESCUE_MAX_JOBS_PER_CYCLE` | `3` | Cap on cloud/review actions per cycle |
+| `OCRDOCS_RESCUE_BREAKER_THRESHOLD` / `..._COOLDOWN_SECONDS` | `3` / `600` | Circuit breaker |
+| `OCRDOCS_LOCAL_WORKER_ENABLED` | `true` | Allow detached local worker spawn |
+| `OCRDOCS_PYTHON` | `python3` (POSIX) / `python` (Win) | Interpreter for worker/cloud bridge |
+| `OCRDOCS_CLOUD_RESCUE_CMD` | unset | Explicit rescue command; `{job} {file} {server} {token}` are substituted and shell-quoted. When unset, `scripts/cloud_rescue.py` is used only if `LLAMA_CLOUD_API_KEY` is set **and** `OCRDOCS_LLAMAPARSE=full` |
+| `OCRDOCS_SERVER_URLS` | unset | Worker-side candidate servers (comma/space/semicolon separated); `OCRDOCS_SERVER_URL` still works alone |
+| `OCRDOCS_WORKER_SPOOL_DIR` | `<download dir>/spool` | Durable result spool |
+| `OCRDOCS_WORKER_HEARTBEAT` | `<download dir>/worker-heartbeat.json` | Worker liveness file |
+
+Watchdog settings live in `/etc/default/ocrdocs-watchdog` (`AUTO_REPAIR`,
+`QUEUE_CRITICAL_SECONDS`, `BACKUP`, `BACKUP_KEEP`, `BACKUP_INTERVAL_SECONDS`).
+
+## Install / verify
+
+```bash
+# Host-level layer (root, on the machine serving ocr.local):
+sudo bash scripts/install_ocrdocs_resilience.sh
+# (the release updater remains a separate install: scripts/install_ocrdocs_auto_update.sh)
+```
+
+Verification:
+
+```bash
+curl -s http://127.0.0.1:3000/api/health | python3 -m json.tool   # resilience block
+cat /var/lib/ocrdocs-updater/watchdog-status.json                 # watchdog findings/actions
+systemctl list-timers ocrdocs-watchdog.timer
+journalctl -u ocrdocs-watchdog.service -n 100 --no-pager
+journalctl -u ocrdocs-server.service | grep RESILIENCE
+cat /mnt/nvme/ocrdocs_worker/worker-heartbeat.json                # worker state + spool backlog
+```
+
+The `resilience` block in `/api/health` reports `enabled`, `workerPresent`,
+`workerPollAgeSeconds`, `queuedJobs`, per-rung `tiers` (attempts/successes/
+failures/openedAtMs), `escalations`, and the `lastActions` taken. `workerPresent`
+false with jobs queued means the ladder is actively steering.
+
+## Tests
+
+```bash
+node --test tests/fallbackDirector.test.mjs              # 10 ladder-logic tests
+python -m pytest tests/python/test_worker_resilience.py  # 5 worker-transport tests
+node --test tests/dgxJobEndpoints.test.mjs tests/jobLeaseAndHardening.test.mjs
+```
+
+The ladder tests prove the four invariants that matter: no steering when the
+worker is healthy; escalation when it is silent; the cloud rung only past its
+threshold and only when configured; and the terminal guarantee — a job past the
+review ceiling always receives an action, so it can never sit in the queue
+forever. The Python tests prove spool-and-replay with an injected sender, so the
+one path that matters during a server outage is verified without a server.
+
+## Honest limits
+
+* The cloud rung needs credentials (`LLAMA_CLOUD_API_KEY` + `OCRDOCS_LLAMAPARSE=full`)
+  or an explicit `OCRDOCS_CLOUD_RESCUE_CMD`. Without them that rung reports
+  itself unconfigured and jobs go straight to review at the ceiling — by design,
+  rather than pretending a rescue exists.
+* GPU-tier engines remain host-dependent; the ladder guarantees the *queue moves*
+  (Tesseract/lite/cloud), not that every engine is available.
+* `needs_review` is a parking state, not a failure: the original file is intact
+  and the document can be reprocessed once a worker is healthy again.
+

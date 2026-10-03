@@ -1,0 +1,100 @@
+﻿1 | title_salutation | Title / Salutation
+2 | given_names | Given Names / First Name
+3 | middle_name | Middle Name / Initials
+4 | family_name | Family Name / Surname
+5 | date_of_birth | Date of Birth (DOB)
+6 | residency_status | Residency / Citizenship Status
+7 | marital_status | Marital / Relationship Status
+8 | dependants_count | Dependants / Children Count
+9 | residential_address | Residential Address
+10 | address_tenure | Address Tenure (Time at Address)
+11 | previous_address | Previous / Past Address
+12 | housing_situation | Housing Situation / Status
+13 | mobile_number | Mobile Phone Number
+14 | email_address | Email Address
+15 | drivers_licence | Driver’s Licence Details
+16 | passport_details | Passport / Travel Document
+17 | employment_status | Employment Status / Type
+18 | occupation_industry | Occupation / Industry
+19 | employer_details | Employer / Company Name
+20 | employment_tenure | Employment Tenure (Time in Job)
+21 | gross_annual_income | Gross Annual Income / Salary
+22 | net_monthly_income | Net Monthly Income (Take-Home)
+23 | additional_income | Additional / Variable Income
+24 | monthly_living_expenses | Monthly Living Expenses (HEM)
+25 | asset_holdings | Asset Holdings & Net Worth
+26 | liability_mortgages | Mortgage Liabilities & Home Loans
+27 | liability_credit_cards | Credit Card Limits & Balances
+28 | liability_other_loans | Personal Loans, Car Loans & HECS/HELP
+29 | credit_limit_requested | Requested Credit / Facility Limit
+30 | balance_transfer | Balance Transfer Amount & Biller
+31 | preferred_name | Preferred Name / Known As
+32 | previous_name | Previous Name / Maiden Name
+33 | gender | Gender / Sex
+34 | country_of_birth | Country of Birth
+35 | visa_subclass | Visa Subclass / Type
+36 | visa_expiry | Visa Expiry Date
+37 | licence_state | Driver Licence State / Territory
+38 | licence_expiry | Driver Licence Expiry Date
+39 | joint_applicant | Joint Applicant Indicator
+40 | applicant_role | Applicant Role / Capacity
+41 | postal_address | Postal / Mailing Address
+42 | unit_level | Unit / Level / Apartment Number
+43 | street_number | Street Number
+44 | street_name_type | Street Name and Type
+45 | suburb_locality | Suburb / Locality
+46 | state_territory | State / Territory Code
+47 | previous_address_tenure | Previous Address Tenure
+48 | address_verification_doc | Address Verification Document
+49 | home_phone | Home Phone / Landline
+50 | work_phone | Work / Business Phone
+51 | preferred_contact_method | Preferred Contact Method
+52 | contact_time | Contact Time
+53 | emergency_contact_name | Emergency Contact / Next of Kin Name
+54 | emergency_phone | Emergency Phone
+55 | language_interpreter | Language / Interpreter
+56 | employer_address | Employer / Workplace Address
+57 | employer_phone | Employer Phone / Switchboard
+58 | payroll_contact | Payroll / HR Contact Person
+59 | employment_start_date | Employment Start / Commencement Date
+60 | previous_employer | Previous Employer Name
+61 | previous_employment_tenure | Previous Employment Tenure
+62 | business_structure | Business Structure / Entity Type
+63 | anzsic_code | ANZSIC Industry Code
+64 | income_frequency | Income / Pay Frequency
+65 | gross_monthly_income | Gross Monthly Income
+66 | salary_sacrifice | Salary Sacrifice / Novated Lease
+67 | overtime_income | Overtime Earnings
+68 | bonus_commission | Bonus / Commission Income
+69 | rental_income | Rental Income (Gross / Net)
+70 | investment_income | Investment / Dividend Income
+71 | government_benefit | Government Benefit
+72 | income_verification_doc | Income Verification Document
+73 | rent_board_payment | Rent / Board Payment
+74 | utilities_expense | Utilities & Telecommunications
+75 | insurance_expense | Insurance Premiums
+76 | transport_fuel_expense | Transport / Fuel Expense
+77 | childcare_education_expense | Childcare & Education Expenses
+78 | child_support_paid | Child Support / Maintenance Paid
+79 | hem_benchmark_expense | HEM Benchmark Living Expenses
+80 | savings_balance | Savings & Offset Account Balances
+81 | superannuation_balance | Superannuation Fund Balance
+82 | vehicle_value | Motor Vehicle Market Value
+83 | investment_property_value | Investment Property Value
+84 | bnpl_commitments | Buy Now Pay Later (BNPL) Commitments
+85 | hecs_help_debt | HECS / HELP Student Loan Debt
+86 | product_type_requested | Credit Facility / Product Type Requested
+87 | loan_amount_requested | Loan Amount Requested
+88 | loan_purpose | Loan / Credit Purpose
+89 | repayment_frequency | Requested Repayment Frequency
+90 | direct_debit_account | Direct Debit / Settlement Account
+91 | credit_score | Credit Score
+101 | abn | Australian Business Number (ABN)
+102 | bsb | Bank State Branch (BSB)
+103 | postcode | Australian Postcode
+104 | account_number | Australian Bank Account Number
+105 | acn | Australian Company Number (ACN)
+106 | tfn | Tax File Number (TFN)
+107 | medicare_number | Medicare Number
+108 | bpay_biller_code | BPAY Biller Code
+109 | card_number_masked | Card Number (Masked)

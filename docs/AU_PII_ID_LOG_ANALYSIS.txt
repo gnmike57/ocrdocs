@@ -1,0 +1,547 @@
+================================================================================
+AUSTRALIAN PERSONAL-DETAILS IDENTIFICATION SYSTEM
+TXT LOG ANALYSIS EDITION - for an AI agent that can read .txt log files only
+================================================================================
+Generated : 2026-09-30
+Companion : AU_PERSONAL_DETAILS_IDENTIFICATION_SYSTEM.md (full code-anchored edition)
+Scope     : interpret .txt logs produced by the ocrdocs pipeline for AU personal
+            details (names, DOB, address, phone, TFN, Medicare, ABN, ACN, BSB,
+            licence, passport). No repository access required.
+
+HOW TO READ THIS FILE
+  EXACT    = a string that appears verbatim in code output; match it literally.
+  TEMPLATE = the shape of a message; {braces} are variable parts.
+  ACTION   = what the evidence justifies concluding. Do not exceed it.
+
+--------------------------------------------------------------------------------
+0. FIRST PRINCIPLES (never violate these when analysing the logs)
+--------------------------------------------------------------------------------
+0.1 The TypeScript engine is the source of truth for every stored field. Python
+    field lines are heuristics for stopping OCR passes early; never report a
+    Python field guess as a stored value.
+0.2 Never fabricate a value. If a log line does not contain it, it is unknown.
+0.3 Validation never deletes data: a failed rule keeps the value and lowers its
+    confidence. "checksum failed" means "review this", not "value absent".
+0.4 Absence of a message is not evidence. Only the lines you can see count.
+0.5 Ambiguity stays ambiguous: an unclear DD/MM ordering is never guessed.
+0.6 Treat all values as sensitive. Medicare index rows are real patient PHI;
+    never reproduce full identifiers beyond what the log already shows.
+
+--------------------------------------------------------------------------------
+1. WHAT WROTE THESE LOGS
+--------------------------------------------------------------------------------
+1.1 Node server (tags "[OCRD]", "[JOBS]", "[Medicare]", "[DGX-TELEMETRY]")
+    Accepts uploads, extracts native PDF text, runs the regex engine
+    extractBankFieldsFromText() and stores exactly what it returns; also claims
+    worker jobs and ingests results (POST /api/jobs/:id/result).
+1.2 Worker (scripts/dgx_worker.py; tags "[*]", "[+]", "[-]", "[!]")
+    Claims a job, downloads the original, runs process_document_multipass()
+    (up to 10 OCR passes, early stop, monotonic quality invariant) and returns
+    rawText + engineUsed + passes.
+1.3 Offline corpus scripts (results\*.jsonl, results\resume.log)
+    verify_fields.py, verify_identifiers.py, load_corpus_into_app.py,
+    build_headshots_index.py, critical_field_rules.py.
+1.4 Document status vocabulary seen in the pipeline
+    queued, processing, extracted, needs_review, failed, needs_ocr
+    (an HTTP 202 response corresponds to "needs_ocr" = queued for a worker).
+
+--------------------------------------------------------------------------------
+2. MESSAGE CATALOGUE (exact strings first)
+--------------------------------------------------------------------------------
+2.1 AU statutory validation outcomes (engine + validators)
+    EXACT  "TFN checksum verified (mod 11)."
+           -> TFN passed ATO mod-11; safe to treat as validated.
+    EXACT  "TFN checksum failed."
+           -> 8/9-digit shape but mod-11 failed: likely one misread digit.
+    EXACT  "TFN must be 8 or 9 digits."
+           -> wrong length; the parsed text is not a TFN.
+    EXACT  "ACN checksum verified (mod 10)."
+    EXACT  "ACN checksum failed."
+    EXACT  "ACN must be 9 digits."
+    EXACT  "Medicare checksum verified."
+    EXACT  "Medicare checksum failed."
+    EXACT  "Medicare must be 10 digits starting 2-6 (optional IRN)."
+    EXACT  "Medicare issue number cannot be 0."
+    EXACT  "Card number must be 13-19 digits."
+    EXACT  "Masked card number (checksum not applicable)."
+    EXACT  "BSB must be exactly 6 digits (XXX-XXX). Received {n} digits."
+    EXACT  "BSB 000-000 is a reserved non-operational code."
+    EXACT  "BSB value is empty."
+    TEMPLATE "APRA Verified: {institution} ({state region})"
+           -> BSB passed and the issuer was resolved from the APRA directory.
+    EXACT  "Valid 4-digit AU Postcode: {dddd} ({STATE})"
+    TEMPLATE "Postcode state mismatch: {dddd} is in {STATE1}
+              (Warning: Address specifies {STATE2}, but {dddd} belongs to {STATE1})"
+    TEMPLATE "Valid AU Mobile: {04xx xxx xxx}"
+    TEMPLATE "Valid AU Landline: {(0x) xxxx xxxx}"
+    EXACT  "Phone number is empty."
+    EXACT  "Invalid AU phone format. Expected 10 digits starting with 04 (mobile) or 02/03/07/08 (landline)."
+    TEMPLATE "Invalid ABN checksum: Modulo-89 remainder was {n} (expected 0). Value: {XX XXX XXX XXX}"
+    TEMPLATE "ATO Modulo-89 Checksum Verified ({XX XXX XXX XXX})"
+    DOB reason codes you may see attached to a DOB message:
+      INVALID_FORMAT, INVALID_CALENDAR_DATE, FUTURE_DATE, UNDERAGE, OUT_OF_RANGE
+      -> OUT_OF_RANGE or UNDERAGE means the date is real but outside the
+         applicant window (age 16-120; OCRDOCS_MIN_APPLICANT_AGE overrides 16).
+    Rule codes: AU_ABN_MOD89, AU_BSB_FORMAT, AU_TFN_MOD11, AU_ACN_MOD10,
+      AU_MEDICARE_MOD10, AU_CARD_LUHN, AU_DOB_FORMAT, AU_POSTCODE_4DIGIT,
+      AU_PHONE_FORMAT, AU_GENERAL.
+
+2.2 Extraction sanity rejections (the anti-fabrication guard)
+    TEMPLATE "Rejected {reason}: \"{value}\" is form text, not a value."
+    Reasons and what they mean:
+      label-text       the capture was the form's own label (e.g. "or Medicare card.")
+                       or a label-word dominated phrase; treat the field as empty.
+      instruction-text the capture was a sentence addressed to the applicant
+                       (e.g. "to request your tax file number (TFN)..."); empty.
+      question         value ended with "?" -> it was a form question, not data.
+      not-a-name       name field with >4 words, digits, or ()/\@# characters.
+      not-a-date       DOB that is not date-shaped or is longer than 24 chars.
+      not-an-email     fails email shape.
+      not-a-mobile     not 04xxxxxxxx or +61 4xxxxxxxx, or contains a word.
+      not-an-address   no digit, no street word, or contains "|".
+      not-an-id        licence/passport without a digit, >2 alpha words, or >24 chars.
+    ACTION: these are expected, healthy outcomes on blank/instruction-heavy forms.
+    They are not OCR failures. The field is intentionally left empty for a human.
+
+2.3 Collision and disambiguation notes (attached to matched fields)
+    Keywords to search:
+      "Anchored to a BSB label; resolved to {bank} via APRA routing matrix."
+        -> BSB had an explicit bsb/branch label: confidence 95, status matched.
+      "Unanchored 3-3 digit group outside any ABN/phone number; needs review."
+        -> confidence 55, status ambiguous. Do NOT report as a confirmed BSB.
+      "Four-digit code anchored by a state abbreviation or postcode label."
+        -> the postcode was accepted only because a state token or "postcode"
+           label preceded it.
+      "Verified via Australian Taxation Office (ATO) Modulo-89 Checksum
+       Algorithm. Disambiguated via spatial keyword proximity."
+        -> ABN validated by checksum and ATO-related wording nearby.
+      "REGEX_EXACT"                 -> plain pattern match, no NLP used.
+      "KEYWORD_PROXIMITY_HEURISTIC" -> candidate chosen by section/line proximity.
+      "NLP Disambiguated"           -> +4 confidence was applied (cap 99).
+    Collision rules the engine enforces (absence of these is a bug, not noise):
+      - ABN spans and AU phone spans are "claimed": BSB/postcode must not re-read
+        their digits (e.g. "824 753" inside ABN 51 824 753 556 is NOT a BSB).
+      - A lone ABN does not populate TFN / ACN / account number / Medicare.
+      - TFN, ACN and Medicare require their own label to be extracted at all.
+
+2.4 Python engine-side signals (heuristics only, never persisted)
+    Colon-gating: a label line yields a value only after ":", "-", "=" or tab.
+    Documented confidence caps: standalone BSB 0.60, standalone DOB 0.85;
+    a labelled line at native/OCR confidence always wins.
+    Config lines that explain a pass schedule: native text >= 300 chars
+    (OCRDOCS_NATIVE_TEXT_MIN_CHARS) stops after pass 1; fewer than 25 alnum
+    chars and zero fields after 2 passes (OCRDOCS_NO_TEXT_ALNUM_MIN) means the
+    page is an image/graphic; early stop when passes stop improving.
+
+2.5 Server / worker lifecycle lines
+    EXACT  "WARNING: GEMINI_API_KEY is not set in the environment."
+    TEMPLATE "[Medicare] index {reason}: {rows} patients ({path})"
+           -> Medicare PHI index sync result on boot.
+    TEMPLATE "[DGX-TELEMETRY] Report from {host} ({user})"
+    TEMPLATE "[JOBS] Expired stale leases: {n} requeued, {m} failed after {k} attempts"
+           -> a crashed worker; m documents were set to status "failed".
+    TEMPLATE "[OCRD] High-Throughput Server running on {host}:{port} (env={env})"
+    TEMPLATE "[OCRD] purge-unverified: checked {n} imported document(s), flagged {m} for review, re-queued {k}"
+    TEMPLATE "[OCRD] queue import {id}: {n} job(s) enqueued"
+    TEMPLATE "[OCRD] queue import {id} failed: {stderr}"
+    TEMPLATE "[OCRD] {error message}"
+    EXACT  "Document upload/extraction error:"   (followed by the error)
+    EXACT  "Job result ingestion error:"         (worker result rejected/failed)
+    EXACT  "Upload middleware error:"
+    Worker (dgx_worker.py) templates:
+      "[*] Claimed job {id} ({filename})"
+      "[*] DGX worker polling {url} every {n}s (max {n} passes/doc)"
+      "[+] Job {id}: complete ({n} passes run)."
+      "[-] Job {id}: failed to download original: {err}"
+      "[-] Job {id}: pipeline exceeded {n}s job-level timeout, abandoning."
+      "[!] Job {id}: pipeline reported failure: {error}"
+      "[!] Job {id}: failed to remove temp file {path}: {err}"
+      "[-] Claim request failed: {err}"
+      "OCRDOCS_SERVER_URL is not set." / "DGX_WORKER_TOKEN is not set."
+    TrOCR/handwriting fallbacks: "[*] TrOCR line reader loaded: {model} on {device}";
+      "[!] TrOCR unavailable ({err}); handwriting lines will use Tesseract only.";
+      "[!] TrOCR GPU out of memory ... falling back to CPU ...";
+      "[!] TrOCR failed ({err}); keeping Tesseract lines for this page."
+    Pipeline stage warnings: "[!] S1 probe failed on image {i}: {err}";
+      "[!] LlamaCloud analysis unavailable: {err}";
+      "[!] {reader} unavailable for page {p}: {err}";
+      "[!] agent verification failed: {err}"
+    Offline corpus: results\resume.log terminating with EXACT "ALL DONE" means
+      the bulk parse finished (per-file verdicts: ok / fatal / two-strike).
+
+2.6 Identity grouping signals
+    Look for: 16-hex-char identityId values, the word "unassigned",
+    "photoCount", and per-identity document counts.
+    - A document joins an identity only when its LATEST extraction has both a
+      family name and a reliable DOB. Missing either -> "unassigned" bucket;
+      this is intentional (no guessing), not a crash.
+    - identityId = sha256(family|given|dob)[:16] on normalized values; DOB forms
+      like "24 NOV 1963" and "24/11/1963" intentionally map to the same key.
+    - Ambiguous numeric DOBs (day and month both <= 12) keep their raw digits:
+      two different people must never merge.
+    - photoCount 0 can be a data limit (no face crop exists), not a code fault.
+
+2.7 Key identifier tiers (passport / driver licence)
+    EXACT strings: "triple_checked", "single_source", "format_fail", "absent"
+      triple_checked = format valid AND read from >= 2 independent documents.
+      single_source  = format valid, only one document.
+      format_fail    = did not match the expected AU format -> review source.
+    Shape rules in force:
+      passport: 1-2 letters then 6-8 digits (e.g. G50429525, PB24868462).
+      licence : 7-10 alphanumerics, >=1 digit, <=2 letters (e.g. 081793L).
+      Issuing-country prefixes (AUS, CHN, ...) are stripped before comparison.
+    ACTION: report the tier, never upgrade single_source to "verified".
+
+--------------------------------------------------------------------------------
+3. DIAGNOSTIC TREES (symptom -> checks -> verdict)
+--------------------------------------------------------------------------------
+T1  "A field is empty, but the document visibly contains it"
+    1. Search the log for "Rejected" near that field -> the anti-fabrication
+       guard removed label/instruction text. Expected; the field waits for a human.
+    2. Search for a length/shape message ("must be 8 or 9 digits", "must be 9
+       digits", "must be 10 digits", "must be exactly 6 digits") -> the text was
+       found but rejected on shape.
+    3. No message at all: the label may not have preceded the value with a
+       separator (: = - # or whitespace). Unlabelled numbers are ignored by
+       design for TFN / ACN / Medicare / account number.
+    4. For BSB / postcode: unanchored values are held back (ambiguous) or dropped.
+    VERDICT choices: guard rejection | shape failure | no label | collision claim
+    | genuinely absent. State which check decided it.
+
+T2  "A value is present but a checksum failed"
+    - Expect one misread digit rather than a different number.
+    - Recompute the rule yourself (section 6) before concluding.
+    - TFN: 8/9 digits, mod-11 must be 0. Medicare: first digit 2-6, mod-10 must
+      equal digit 9, IRN (digit 10) must not be 0. ABN: mod-89 must be 0.
+    VERDICT: "format found, statutory check failed -> review"; never "invalid
+    person" and never silently drop it.
+
+T3  "Digits landed in the wrong field"
+    - BSB showing ABN or phone digits: claimed-span protection failed; report it
+      as a defect with the exact line and context.
+    - Postcode showing a year/amount: postcode requires a preceding state token
+      or the word "postcode"; if neither is present, the match is a defect.
+    - Account number showing a BSB: account number needs its own label and is
+      accepted at 6-10 digits; verify the label was actually there.
+
+T4  "A document is not attached to any person (unassigned)"
+    Checks on the LATEST extraction only:
+      1. family name present but no DOB        -> cannot group.
+      2. DOB present but no family name        -> cannot group.
+      3. neither present                       -> likely a non-identity document
+         (statement, invoice, tax return); legitimate.
+      4. multi-subject document where the first name/DOB belongs to a different
+         person (known cause of under-grouping; subject-aware grouping is a
+         documented future fix).
+    VERDICT: name the missing ingredient; do not call it data loss.
+
+T5  "Two people merged, or one person split into two identities"
+    - Split: compare the DOB spellings in the logs. "24 NOV 1963" and
+      "24/11/1963" must key the same; an ambiguous numeric DOB (day and month
+      both <= 12) deliberately keys by raw digits, so identical spellings group
+      and different spellings may not.
+    - Split by name: fuzzy consolidation allows at most 1 edit difference per
+      name token; larger differences stay separate on purpose.
+    - Merge: identical family + given + canonical DOB. That is by design.
+    VERDICT: quote the exact name/DOB strings found; recommend the specific
+    correction only if logs show both spellings for one person.
+
+T6  "Confidence looks low"
+    Explain from the messages present:
+      -25 statutory validation failure (floor 45)
+      +3  statutory validation pass (cap 99)
+      -15 postcode/state incoherence (floor 60)
+      95  BSB with an explicit label; 55 unanchored (ambiguous); 30 invalid
+      90/40 valid/invalid anchored postcode
+      +4  NLP-disambiguated candidate (cap 99)
+
+T7  "A person has no photo"
+    photoCount 0. Possible causes: no face crop produced for their documents;
+    crop exists but the index was not rebuilt (the index must be generated with
+    the same sha256(family|given|dob)[:16] scheme as the app); or the crop was
+    not marked verified. A zero count is not proof of a bug.
+
+T8  "A job is stuck or failed"
+    "[JOBS] Expired stale leases: ... failed after {k} attempts" -> documents set
+    to failed; the worker died mid-job.
+    "[!] Job {id}: pipeline reported failure: ..." or "... job-level timeout,
+    abandoning." -> worker-side failure; retried until the attempt cap.
+    "Job result ingestion error:" -> the server rejected/ingested badly.
+    Document queued (needs_ocr) with no worker lines -> worker not running;
+    check for "OCRDOCS_SERVER_URL is not set." / "DGX_WORKER_TOKEN is not set."
+    or the absence of "[*] DGX worker polling ...".
+
+--------------------------------------------------------------------------------
+4. GREP KIT (keywords that pull evidence out of the log text)
+--------------------------------------------------------------------------------
+Statutory outcomes:
+  checksum failed | checksum verified | Modulo-89 | APRA Verified | APRA Registered
+  must be exactly 6 digits | must be 8 or 9 digits | must be 9 digits
+  must be 10 digits | cannot be 0 | 13-19 digits | reserved non-operational
+  Postcode state mismatch | Valid 4-digit AU Postcode | Invalid AU phone format
+Guard / matching:
+  is form text, not a value | Rejected | Unanchored | Anchored to a BSB label
+  NLP Disambiguated | KEYWORD_PROXIMITY_HEURISTIC
+Grouping / verification:
+  unassigned | triple_checked | single_source | format_fail | photoCount
+Lifecycle:
+  Expired stale leases | pipeline reported failure | complete ( | ALL DONE
+  needs_ocr | failed | Job result ingestion error
+Value lifters (use to extract candidates from raw lines, not to validate them):
+  ABN-like       \b\d{2} \d{3} \d{3} \d{3}\b
+  BSB-like       \b\d{3}[- ]\d{3}\b
+  TFN-like       \b\d{3}[ -]?\d{3}[ -]?\d{2,3}\b
+  Medicare-like  \b[2-6]\d{3} ?\d{5} ?\d([- /]?\d)?\b
+  AU phone       (?:\+?61 ?|0)[2-478](?:[ -]?\d){8}
+  AU date        \b\d{1,2}[/.-]\d{1,2}[/.-](?:19|20)?\d{2}\b
+
+--------------------------------------------------------------------------------
+5. FIELD ID <-> DISPLAY NAME MAP (all 100 catalogue definitions)
+--------------------------------------------------------------------------------
+Why this matters: stored field rows and UI labels use the DISPLAY NAME, not the
+short id. Map any name found in a log here before reasoning about the layer.
+(identity) = category 'identity'. Numbers 92-100 are intentionally unused; the
+jump separates the 91 application fields from the 9 structural identifiers.
+Apostrophes may render as a curly quote (U+2019) in stored display names.
+
+   1 | title_salutation             | Title / Salutation (identity)
+   2 | given_names                  | Given Names / First Name (identity)
+   3 | middle_name                  | Middle Name / Initials (identity)
+   4 | family_name                  | Family Name / Surname (identity)
+   5 | date_of_birth                | Date of Birth (DOB) (identity)
+   6 | residency_status             | Residency / Citizenship Status (identity)
+   7 | marital_status               | Marital / Relationship Status (identity)
+   8 | dependants_count             | Dependants / Children Count (identity)
+   9 | residential_address          | Residential Address
+  10 | address_tenure               | Address Tenure (Time at Address)
+  11 | previous_address             | Previous / Past Address
+  12 | housing_situation            | Housing Situation / Status
+  13 | mobile_number                | Mobile Phone Number
+  14 | email_address                | Email Address
+  15 | drivers_licence              | Driver's Licence Details (identity)
+  16 | passport_details             | Passport / Travel Document (identity)
+  17 | employment_status            | Employment Status / Type
+  18 | occupation_industry          | Occupation / Industry
+  19 | employer_details             | Employer / Company Name
+  20 | employment_tenure            | Employment Tenure (Time in Job)
+  21 | gross_annual_income          | Gross Annual Income / Salary
+  22 | net_monthly_income           | Net Monthly Income (Take-Home)
+  23 | additional_income            | Additional / Variable Income
+  24 | monthly_living_expenses      | Monthly Living Expenses (HEM)
+  25 | asset_holdings               | Asset Holdings & Net Worth
+  26 | liability_mortgages          | Mortgage Liabilities & Home Loans
+  27 | liability_credit_cards       | Credit Card Limits & Balances
+  28 | liability_other_loans        | Personal Loans, Car Loans & HECS/HELP
+  29 | credit_limit_requested       | Requested Credit / Facility Limit
+  30 | balance_transfer             | Balance Transfer Amount & Biller
+  31 | preferred_name               | Preferred Name / Known As (identity)
+  32 | previous_name                | Previous Name / Maiden Name (identity)
+  33 | gender                       | Gender / Sex (identity)
+  34 | country_of_birth             | Country of Birth (identity)
+  35 | visa_subclass                | Visa Subclass / Type (identity)
+  36 | visa_expiry                  | Visa Expiry Date (identity)
+  37 | licence_state                | Driver Licence State / Territory (identity)
+  38 | licence_expiry               | Driver Licence Expiry Date (identity)
+  39 | joint_applicant              | Joint Applicant Indicator (identity)
+  40 | applicant_role               | Applicant Role / Capacity (identity)
+  41 | postal_address               | Postal / Mailing Address
+  42 | unit_level                   | Unit / Level / Apartment Number
+  43 | street_number                | Street Number
+  44 | street_name_type             | Street Name and Type
+  45 | suburb_locality              | Suburb / Locality
+  46 | state_territory              | State / Territory Code
+  47 | previous_address_tenure      | Previous Address Tenure
+  48 | address_verification_doc     | Address Verification Document
+  49 | home_phone                   | Home Phone / Landline
+  50 | work_phone                   | Work / Business Phone
+  51 | preferred_contact_method     | Preferred Contact Method
+  52 | contact_time                 | Contact Time
+  53 | emergency_contact_name       | Emergency Contact / Next of Kin Name
+  54 | emergency_phone              | Emergency Phone
+  55 | language_interpreter         | Language / Interpreter
+  56 | employer_address             | Employer / Workplace Address
+  57 | employer_phone               | Employer Phone / Switchboard
+  58 | payroll_contact              | Payroll / HR Contact Person
+  59 | employment_start_date        | Employment Start / Commencement Date
+  60 | previous_employer            | Previous Employer Name
+
+  61 | previous_employment_tenure   | Previous Employment Tenure
+  62 | business_structure           | Business Structure / Entity Type
+  63 | anzsic_code                  | ANZSIC Industry Code
+  64 | income_frequency             | Income / Pay Frequency
+  65 | gross_monthly_income         | Gross Monthly Income
+  66 | salary_sacrifice             | Salary Sacrifice / Novated Lease
+  67 | overtime_income              | Overtime Earnings
+  68 | bonus_commission             | Bonus / Commission Income
+  69 | rental_income                | Rental Income (Gross / Net)
+  70 | investment_income            | Investment / Dividend Income
+  71 | government_benefit           | Government Benefit
+  72 | income_verification_doc      | Income Verification Document
+  73 | rent_board_payment           | Rent / Board Payment
+  74 | utilities_expense            | Utilities & Telecommunications
+  75 | insurance_expense            | Insurance Premiums
+  76 | transport_fuel_expense       | Transport / Fuel Expense
+  77 | childcare_education_expense  | Childcare & Education Expenses
+  78 | child_support_paid           | Child Support / Maintenance Paid
+  79 | hem_benchmark_expense        | HEM Benchmark Living Expenses
+  80 | savings_balance              | Savings & Offset Account Balances
+  81 | superannuation_balance       | Superannuation Fund Balance
+  82 | vehicle_value                | Motor Vehicle Market Value
+  83 | investment_property_value    | Investment Property Value
+  84 | bnpl_commitments             | Buy Now Pay Later (BNPL) Commitments
+  85 | hecs_help_debt               | HECS / HELP Student Loan Debt
+  86 | product_type_requested       | Credit Facility / Product Type Requested
+  87 | loan_amount_requested        | Loan Amount Requested
+  88 | loan_purpose                 | Loan / Credit Purpose
+  89 | repayment_frequency          | Requested Repayment Frequency
+  90 | direct_debit_account         | Direct Debit / Settlement Account
+  91 | credit_score                 | Credit Score (identity)
+ 101 | abn                          | Australian Business Number (ABN)
+ 102 | bsb                          | Bank State Branch (BSB)
+ 103 | postcode                     | Australian Postcode
+ 104 | account_number               | Australian Bank Account Number
+ 105 | acn                          | Australian Company Number (ACN)
+ 106 | tfn                          | Tax File Number (TFN)
+ 107 | medicare_number              | Medicare Number
+ 108 | bpay_biller_code             | BPAY Biller Code
+ 109 | card_number_masked           | Card Number (Masked)
+
+5b. Valid sample shapes (identity + structural) - useful to sanity-check a value
+    seen in a log without re-deriving the pattern:
+      title_salutation   Mr.
+      given_names        Oliver Benjamin          middle_name   Benjamin
+      family_name        Fitzgerald
+      date_of_birth      14/08/1988
+      residency_status   Australian Citizen       marital_status  De Facto
+      dependants_count   2
+      drivers_licence    83920194 VIC             passport_details PA9283710
+      preferred_name     Ollie                    previous_name   Oliver Vance
+      gender             Male                     country_of_birth Australia
+      visa_subclass      Subclass 186             visa_expiry     28/02/2028
+      licence_state      VIC                      licence_expiry  19/11/2027
+      joint_applicant    Yes - Secondary Applicant
+      applicant_role     Primary Borrower
+      credit_score       740
+      abn                53 102 443 916           bsb             083-004
+      postcode           3000                     account_number  492019482
+      acn                102 443 916              tfn             123 456 782
+      medicare_number    2123 45670 1             bpay_biller_code 84920
+      card_number_masked 4532 **** **** 1234
+    Note: samples are catalogue examples, not real people. Values in logs are
+    live personal data - handle accordingly.
+
+--------------------------------------------------------------------------------
+6. CHECKSUM MATH (recompute independently, never trust a bare "valid")
+--------------------------------------------------------------------------------
+TFN (mod 11)          strip spaces/hyphens; 8 or 9 digits.
+  9 digits: weights 1,4,3,7,5,8,6,9,10            (left to right)
+  8 digits: weights 10,7,8,4,6,3,5,1  (legacy)
+  sum % 11 == 0.
+  WORKED: 123 456 782 -> 1+8+9+28+25+48+42+72+20 = 253; 253 % 11 == 0 (valid).
+
+ACN (mod 10)          9 digits.
+  first 8 digits x weights 8,7,6,5,4,3,2,1; check = (10 - (sum % 10)) % 10;
+  check must equal digit 9.
+  WORKED: 102 443 916 -> sum 84; (10 - 4) % 10 = 6 = last digit (valid).
+
+Medicare (mod 10)     10 digits (+ optional IRN as the 10th).
+  first digit 2-6; first 8 digits x weights 1,3,7,9,1,3,7,9;
+  sum % 10 must equal digit 9; digit 10 (IRN) must not be 0.
+  WORKED: 2123 45670 1 -> sum 170; 170 % 10 = 0 = digit 9; IRN 1 (valid).
+
+ABN (mod 89)          11 digits.
+  subtract 1 from the FIRST digit, then weights 10,1,3,5,7,9,11,13,15,17,19;
+  sum % 89 == 0.
+  WORKED: 53 102 443 916 -> first digit 4; sum 445; 445 % 89 == 0 (valid).
+
+Luhn (cards)          13-19 digits, unmasked only; masked (*/x/X) is format-only.
+  from the right, double every second digit (subtract 9 if > 9); total % 10 == 0.
+
+BSB                   6 digits; reject 000000.
+  3rd digit -> region: 2 NSW/ACT, 3 VIC/TAS, 4 QLD, 5 SA/NT, 6 WA.
+  Institution comes from the first 2-3 digits (APRA directory).
+
+Postcode              4 digits, range 0200-9999; must be coherent with any
+  address state present (mismatch lowers confidence by 15, floor 60).
+
+Phone                 10 digits: 04xxxxxxxx mobile, or 02/03/07/08 landline;
+  "+61 4xxxxxxxx" normalises to the local form.
+
+DOB                   DD/MM/YYYY (also - and . separators); real calendar date;
+  not in the future; age 16-120 evaluated in Australia/Sydney.
+
+--------------------------------------------------------------------------------
+7. CONFIDENCE NUMBERS SEEN IN OUTPUT
+--------------------------------------------------------------------------------
+  95   BSB with an explicit bsb/branch label (status matched)
+  55   BSB without a label (status ambiguous - do not report as confirmed)
+  30   BSB that failed format
+  90   anchored postcode that validated / 40 if it did not
+  +3   statutory rule passed (cap 99)          -25 statutory rule failed (floor 45)
+  -15  address state vs postcode incoherent (floor 60)
+  +4   candidate chosen by NLP disambiguation (cap 99)
+  0.60 standalone BSB / 0.85 standalone DOB    (Python engine-side only)
+
+--------------------------------------------------------------------------------
+8. ENVIRONMENT VARIABLES THAT APPEAR IN / EXPLAIN THE LOGS
+--------------------------------------------------------------------------------
+  OCRDOCS_MIN_APPLICANT_AGE        default 16  (DOB UNDERAGE / OUT_OF_RANGE)
+  OCRDOCS_ENABLE_HANDWRITING_ENGINE default true
+  OCRDOCS_HANDWRITING_MODEL        default microsoft/trocr-large-handwritten
+  OCRDOCS_HYBRID_TIMEOUT_SECONDS   default 240 (whole-page handwriting deadline)
+  OCRDOCS_ENGINE_TIMEOUT_SECONDS   default 45  (per-engine deadline)
+  OCRDOCS_NATIVE_TEXT_MIN_CHARS    default 300 (native text -> stop after pass 1)
+  OCRDOCS_NO_TEXT_ALNUM_MIN        default 25  (below this + 0 fields = graphic)
+  OCRDOCS_HEADSHOTS_DIR            default data/headshots
+  OCRDOCS_LLAMAPARSE               cloud reader switch (off unless set)
+  OCRDOCS_SERVER_URL               worker -> server URL (unset = worker cannot start)
+  DGX_WORKER_TOKEN                 worker auth token (unset = worker cannot start)
+  NVME_ROOT                        default /mnt/nvme/ocr_pipeline (logs/, output/)
+  Worker runtime constants seen in logs: POLL_INTERVAL_SECONDS, MAX_PASSES,
+  JOB_TIMEOUT_SECONDS.
+
+--------------------------------------------------------------------------------
+9. WHAT NOT TO CONCLUDE (hard limits for a log-only reader)
+--------------------------------------------------------------------------------
+9.1 Do not claim a stored value exists unless a log line shows it as stored
+    (matched/extracted/validated). Python pass output is not storage.
+9.2 Do not treat "not mentioned" as "not present" in the document.
+9.3 Do not upgrade confidence wording: "ambiguous" is not "matched",
+    "single_source" is not "verified", "checksum failed" is not "forged".
+9.4 Do not merge or split identities yourself; report the exact strings and let
+    the documented rules above explain the outcome.
+9.5 Do not re-derive a person's DOB from context; only use the literal value.
+9.6 Do not output more personal data than the log excerpt already contains.
+9.7 Do not assume the format of a line you have not seen - see section 10.
+
+--------------------------------------------------------------------------------
+10. UNKNOWN-FORMAT PROTOCOL (when a line is not in this catalogue)
+--------------------------------------------------------------------------------
+10.1 Quote the line verbatim first (with its tag, e.g. "[OCRD]" or "[!]"), then
+     classify it with the nearest keyword family:
+       checksum|valid|checksum failed  -> statutory validation (section 2.1)
+       Rejected|form text              -> anti-fabrication guard (section 2.2)
+       Anchored|Unanchored|NLP         -> matching/disambiguation (section 2.3)
+       unassigned|identity             -> grouping (section 2.6)
+       triple_checked|format_fail      -> key identifiers (section 2.7)
+       Claimed job|pipeline|lease      -> lifecycle (section 2.5)
+10.2 State explicitly: "format not catalogued; interpretation based on keywords".
+10.3 Never invent field names, rule codes, or thresholds that are not in this
+     file or visible in the line.
+10.4 If the evidence is insufficient, say what extra lines would settle it
+     (e.g. the surrounding pass output, the validation message, the job id).
+
+--------------------------------------------------------------------------------
+11. PROVENANCE
+--------------------------------------------------------------------------------
+Source of this file: docs/AU_PII_ID_LOG_ANALYSIS.txt in the ocrdocs repository,
+generated 2026-09-30 from the working tree (commit 720cfea, branch main).
+Counts, strings and formulas were measured from the code, not assumed:
+  - catalogue: 91 application fields + 9 structural identifiers = 100
+  - message strings: src/utils/australianValidationUtility.ts,
+    src/utils/ocrMatcherEngine.ts, src/utils/valueSanity.ts, server.ts,
+    scripts/ocr_spark_engine.py, scripts/dgx_worker.py
+Companion full reference: AU_PERSONAL_DETAILS_IDENTIFICATION_SYSTEM.md
+================================================================================
+END OF FILE
+================================================================================
