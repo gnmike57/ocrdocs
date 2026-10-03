@@ -1145,3 +1145,13 @@ purge/garbage suites passing; `npm test` 290/290; lint + build clean.
   as tiny thumbnails and enlarge on click (Esc/backdrop closes). Lint and
   build clean; updater health gate green.
 
+
+  Duplicate audit (same session, follow-up): all 14,683 originals SHA-256ed
+  plus 8x8 dHash over every image (PIL 10.2.0, zero errors): 0 exact
+  duplicates, 357 perceptual groups over 925 documents (775 failed / 150
+  extracted; largest 45), 38 failed JPEGs truncated at exactly 64 KiB from
+  the bulk upload, and 415 stored content_hash mismatches explained by the
+  EXIF-orientation bake rewriting originals in place (uploads 2026-09-19,
+  mtimes 2026-10-03). Review: docs/IMAGE_DUPLICATES_REVIEW.md; full report
+  data/duplicate_images_report.json (local-only).
+
