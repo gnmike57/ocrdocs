@@ -422,12 +422,20 @@ export const IdentitiesView: React.FC = () => {
     return identities.filter((i) => i.fullName.toLowerCase().includes(q));
   }, [identities, filter]);
 
+  // Status-aware totals. Awaiting OCR only counts documents genuinely waiting
+  // on a worker (needs_ocr / queued / processing, plus not-yet-extracted docs
+  // already attached to an identity). Extracted documents that no identity
+  // claimed are NOT awaiting OCR: they are awaiting assignment, so they get
+  // their own card instead of being folded into this one.
   const totals = useMemo(
     () => ({
       people: identities.length,
       documents: identities.reduce((sum, i) => sum + i.documentCount, 0) + unassignedTotal,
       pending: identities.reduce((sum, i) => sum + i.pendingCount, 0)
-        + Object.entries(unassignedByStatus).reduce((sum, [status, count]) => sum + (status === 'failed' ? 0 : Number(count) || 0), 0),
+        + Object.entries(unassignedByStatus)
+            .filter(([status]) => status === 'needs_ocr' || status === 'queued' || status === 'processing')
+            .reduce((sum, [, count]) => sum + (Number(count) || 0), 0),
+      unassignedExtracted: unassignedByStatus.extracted ?? 0,
       failed: identities.reduce((sum, i) => sum + i.failedCount, 0) + (unassignedByStatus.failed ?? 0),
     }),
     [identities, unassignedTotal, unassignedByStatus],
@@ -573,7 +581,7 @@ export const IdentitiesView: React.FC = () => {
           </div>
         )}
 
-        <div className="relative grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-5 border-t border-matrix-500/10">
+        <div className="relative grid grid-cols-2 sm:grid-cols-5 gap-3 mt-5 pt-5 border-t border-matrix-500/10">
           <div className="p-3 bg-black/40 rounded-lg border border-matrix-500/15">
             <div className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest">People</div>
             <div className="text-2xl font-bold text-matrix-400 text-glow-green mt-0.5 font-mono">{totals.people}</div>
@@ -585,6 +593,10 @@ export const IdentitiesView: React.FC = () => {
           <div className="p-3 bg-black/40 rounded-lg border border-amber-500/15">
             <div className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest">Awaiting OCR</div>
             <div className="text-2xl font-bold text-amber-400 mt-0.5 font-mono">{totals.pending}</div>
+          </div>
+          <div className="p-3 bg-black/40 rounded-lg border border-cyan-500/15">
+            <div className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest">Unassigned</div>
+            <div className="text-2xl font-bold text-cyan-300 mt-0.5 font-mono">{totals.unassignedExtracted}</div>
           </div>
           <div className="p-3 bg-black/40 rounded-lg border border-rose-500/15">
             <div className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest">Failed</div>
@@ -713,9 +725,20 @@ export const IdentitiesView: React.FC = () => {
           )}
           {unassigned.length > 0 && (
             <div data-testid="unassigned-queue" className="neon-card rounded-xl overflow-hidden">
-              <div className="p-3 border-b border-amber-500/20 bg-black/30 flex items-center gap-2">
-                <Inbox className="w-4 h-4 text-amber-400" />
-                <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-amber-300">Unassigned Queue // {unassignedTotal}</h2>
+              <div className="p-3 border-b border-amber-500/20 bg-black/30 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Inbox className="w-4 h-4 text-amber-400" />
+                  <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-amber-300">Unassigned Queue // {unassignedTotal}</h2>
+                </div>
+                {Object.keys(unassignedByStatus).length > 0 && (
+                  <div className="flex items-center gap-2 text-[10px] font-mono">
+                    {Object.entries(unassignedByStatus).map(([status, count]) => (
+                      <span key={status} className={status === 'failed' ? 'text-rose-400' : 'text-amber-300'}>
+                        {status} {count}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="divide-y divide-white/5 max-h-56 overflow-y-auto">
                 {unassigned.map((doc) => (
