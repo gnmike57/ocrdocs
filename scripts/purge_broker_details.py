@@ -1,9 +1,9 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Purge the broker's personal details from other people's identity fields.
 
 PROBLEM (measured on the corpus, 2026-10-03)
 --------------------------------------------
-The broker — a male WANG who signs as Zhongjie / Zhongjie George — appears on
+The broker â€” a male WANG who signs as Zhongjie / Zhongjie George â€” appears on
 nearly every application he prepared, and the extractor repeatedly read HIS
 contact details into the APPLICANT's fields: his email
 (`zhongjiewang.george@gmail.com` on 176 documents across 11 profiles), his home
@@ -17,7 +17,7 @@ RULE
 ----
 A row is purged when BOTH hold:
   * its (field, normalised value) matches the broker fingerprint below, and
-  * its document is NOT one of the broker's own pages — a page whose extracted
+  * its document is NOT one of the broker's own pages â€” a page whose extracted
     given name contains `zhongjie`, family name contains `wang` AND whose DOB
     parses to 23 December 1989 (his real identity pages keep their values).
 
@@ -91,6 +91,8 @@ PURGE_FIELDS = (
     "Street Number",
     "State / Territory Code",
     "Mobile Phone Number",
+    "Home Phone / Landline",
+    "Work / Business Phone Number",
     "Australian Business Number (ABN)",
     "Date of Birth (DOB)",
     "Given Names / First Name",
@@ -162,7 +164,7 @@ def is_broker_row(field_name: str, value: str) -> bool:
         return "aylesbury" in low
     if field_name in BROKER_ADDRESS_FIELDS:
         # Full addresses and their components must tie to the Warrandyte house
-        # (or its OCR/postcode variants) — the Roxburgh Park "2 Aylesbury Way"
+        # (or its OCR/postcode variants) â€” the Roxburgh Park "2 Aylesbury Way"
         # is a DIFFERENT address and must survive.
         return "aylesbury" in low and ("warr" in low or any(pc in low for pc in BROKER_ADDRESS_POSTCODES))
     if field_name == "Australian Business Number (ABN)":
@@ -182,7 +184,19 @@ def is_broker_row(field_name: str, value: str) -> bool:
 
 # Legal/footer boilerplate the parser reads into semantic fields. A value
 # matching these is a page fragment, not the person's marital status,
-# occupation, employer, and so on — on ANY person's page.
+# occupation, employer, and so on â€” on ANY person's page.
+# Fields where a URL/phone-hotline/footer signature is always a page fragment
+# (an address or phone number never contains a web address).
+FOOTER_FIELDS = (
+    "Residential Address",
+    "Postal / Mailing Address",
+    "Employer / Workplace Address",
+    "Previous / Past Address",
+    "Mobile Phone Number",
+    "Home Phone / Landline",
+    "Work / Business Phone Number",
+    "Email Address",
+)
 FRAGMENT_FIELDS = (
     "Employment Status / Type",
     "Occupation / Industry",
@@ -194,19 +208,27 @@ FRAGMENT_FIELDS = (
     "Additional / Variable Income",
     "Personal Loans, Car Loans & HECS/HELP",
     "Business Structure / Entity Type",
+    "Rental Income (Gross / Net)",
 )
 FRAGMENT_RE = re.compile(
     r"(tribunal|agreement|complaint|verif|credit provider|responsibility of the|"
     r"you with your finances|for more details|payments they made|online verification|"
     r"operates as a credit|homeaffairs|licen[cs]e no|n\s*/\s*tau|"
-    r"term loan payment|latest cease date|bnpl\s*-?\s*facility|nab \d)",
+    r"term loan payment|latest cease date|bnpl\s*-?\s*facility|nab \d|"
+    r"www\.|telephone:|solicitor/conveyancer)",
     re.I,
 )
 
 
 def is_fragment_row(field_name: str, value: str) -> bool:
     raw = (value or "").strip()
-    if field_name not in FRAGMENT_FIELDS or not raw:
+    if not raw:
+        return False
+    if field_name in FOOTER_FIELDS:
+        # A web address or hotline footer inside a contact field is never a
+        # real contact value.
+        return bool(re.search(r"(www\.|homeaffairs|telephone:|\bverif)", raw, re.I))
+    if field_name not in FRAGMENT_FIELDS:
         return False
     return bool(FRAGMENT_RE.search(raw))
 
@@ -283,8 +305,9 @@ def main() -> int:
         db.execute("BEGIN IMMEDIATE")
         # Latest extraction per document, joined with that document's own
         # applicant name/DOB so the broker's REAL pages can be kept.
+        placeholders = ",".join("?" for _ in PURGE_FIELDS)
         rows = db.execute(
-            """
+            f"""
             SELECT f.id AS fid, f.field_name, f.field_value, f.corrected_value, f.approved,
                    d.filename,
                    MAX(CASE WHEN s.field_name = 'Given Names / First Name' THEN COALESCE(s.corrected_value, s.field_value) END) AS given,
@@ -293,7 +316,7 @@ def main() -> int:
             FROM fields f
             JOIN documents d ON d.latest_extraction_id = f.extraction_id
             JOIN fields s ON s.extraction_id = f.extraction_id
-            WHERE f.field_name IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            WHERE f.field_name IN ({placeholders})
             GROUP BY f.id
             """,
             PURGE_FIELDS,
