@@ -281,6 +281,14 @@ export interface UnassignedEvidenceItem {
   cardUrl?: string;
   pageUrl?: string;
   modelDecision?: string;
+  /** Advisory face-match suggestion; a human must confirm every assignment. */
+  faceSuggestion?: {
+    suggestedIdentityId: string;
+    similarity: number;
+    margin: number;
+    model: string;
+    meetsThreshold: boolean;
+  } | null;
 }
 
 export interface IdentityDetail extends IdentitySummary {

@@ -3,6 +3,7 @@ import path from "path";
 import dotenv from "dotenv";
 import { createHash, timingSafeEqual } from "crypto";
 import { existsSync, readFileSync, statSync } from "fs";
+import fs from "fs";
 import { mkdir, readFile, rename, unlink } from "fs/promises";
 import { PDFParse } from "pdf-parse";
 import { GoogleGenAI } from "@google/genai";
@@ -82,6 +83,58 @@ const REAR_LICENCES_ROOT =
   path.join(path.dirname(path.resolve(process.env.DATABASE_PATH || "data/app.db")), "rear_licences");
 const rearLicenceService = createRearLicenceService(REAR_LICENCES_ROOT);
 const identityService = createIdentityService(documentRepo, extractionRepo, headshotService);
+
+// Face-match PROPOSALS written by scripts/face_match_proposals.py. They are
+// advisory only — the identity policy requires a human to confirm every
+// assignment — so the evidence queue shows them as suggestions, never states.
+const FACE_PROPOSALS_FILE = path.join(HEADSHOTS_ROOT, "face_proposals.jsonl");
+let faceProposalCache: {
+  mtimeMs: number;
+  byRel: Map<
+    string,
+    { suggestedIdentityId: string; similarity: number; runnerUpSimilarity: number; margin: number; model: string; meetsThreshold: boolean }
+  >;
+} | null = null;
+
+function faceProposals(): Map<
+  string,
+  { suggestedIdentityId: string; similarity: number; runnerUpSimilarity: number; margin: number; model: string; meetsThreshold: boolean }
+> {
+  let mtimeMs = -1;
+  try {
+    mtimeMs = fs.statSync(FACE_PROPOSALS_FILE).mtimeMs;
+  } catch {
+    mtimeMs = -1;
+  }
+  if (faceProposalCache && faceProposalCache.mtimeMs === mtimeMs) return faceProposalCache.byRel;
+  const byRel = new Map<
+    string,
+    { suggestedIdentityId: string; similarity: number; runnerUpSimilarity: number; margin: number; model: string; meetsThreshold: boolean }
+  >();
+  if (mtimeMs >= 0) {
+    const text = fs.readFileSync(FACE_PROPOSALS_FILE, "utf8");
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const row = JSON.parse(line) as Record<string, unknown>;
+        const rel = typeof row.relPath === "string" ? row.relPath : "";
+        if (!rel || typeof row.suggestedIdentityId !== "string") continue;
+        byRel.set(rel, {
+          suggestedIdentityId: row.suggestedIdentityId,
+          similarity: Number(row.similarity) || 0,
+          runnerUpSimilarity: Number(row.runnerUpSimilarity) || 0,
+          margin: Number(row.margin) || 0,
+          model: String(row.model ?? ""),
+          meetsThreshold: Boolean(row.meetsThreshold),
+        });
+      } catch {
+        continue;
+      }
+    }
+  }
+  faceProposalCache = { mtimeMs, byRel };
+  return byRel;
+}
 
 // The headshot index contains local provenance and absolute source paths. Those
 // are useful to the extractor but are not part of the browser contract.
@@ -994,9 +1047,11 @@ app.get("/api/unassigned/evidence", (req, res) => {
   const offset = Number.isFinite(rawOffset) ? Math.max(0, rawOffset) : 0;
 
   const items: Array<Record<string, unknown>> = [];
+  const proposals = faceProposals();
   if (kind === "all" || kind === "headshot") {
     for (const photo of headshotService.allPhotos()) {
       if (state !== "all" && photo.assignmentState !== state) continue;
+      const proposal = proposals.get(photo.relPath);
       items.push({
         evidenceId: `headshot:${photo.documentId}:${photo.crop}`,
         kind: "headshot",
@@ -1006,6 +1061,17 @@ app.get("/api/unassigned/evidence", (req, res) => {
         assignmentState: photo.assignmentState,
         verificationState: photo.verified ? "verified" : "needs_review",
         url: photo.url,
+        // Advisory only: the matcher's nearest profile for this crop. The UI
+        // resolves the profile name from the identities it already has.
+        faceSuggestion: proposal
+          ? {
+              suggestedIdentityId: proposal.suggestedIdentityId,
+              similarity: proposal.similarity,
+              margin: proposal.margin,
+              model: proposal.model,
+              meetsThreshold: proposal.meetsThreshold,
+            }
+          : null,
       });
     }
   }
