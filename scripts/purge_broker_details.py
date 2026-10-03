@@ -243,6 +243,11 @@ def is_broker_own_page(given: str, family: str, dob: str) -> bool:
         and parse_dob(dob) == BROKER_DOB
     )
 
+def namekey(value: str) -> str:
+    """Lowercase letters-only name key (mirrors the app's normalizeNameKey)."""
+    return "".join(tokens(value))
+
+
 def now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
@@ -322,6 +327,25 @@ def main() -> int:
             """,
             PURGE_FIELDS,
         ).fetchall()
+        # Third-party contacts: an email whose address appears on documents of
+        # TWO OR MORE differently-named people belongs to neither (the
+        # accountant's, the broker's, a shared office box). Clear it from
+        # everyone.
+        email_docs: dict[str, set[str]] = {}
+        doc_names: dict[str, str] = {}
+        for row in rows:
+            if row["field_name"] == "Email Address" and row["corrected_value"] is None:
+                v = (row["field_value"] or "").strip().lower()
+                if "@" in v and len(v) >= 7:
+                    email_docs.setdefault(v, set()).add(row["filename"])
+                    doc_names[row["filename"]] = namekey(row["given"] or "") + "|" + namekey(row["family"] or "")
+        third_party: set[str] = set()
+        for v, files in email_docs.items():
+            if len(files) < 2:
+                continue
+            owners = {doc_names.get(f, "") for f in files}
+            if len(owners) > 1:
+                third_party.add(v)
         for row in rows:
             value = row["corrected_value"] if row["corrected_value"] is not None else row["field_value"]
             raw_value = (str(value) if value is not None else "").strip()
@@ -348,6 +372,16 @@ def main() -> int:
                         "UPDATE fields SET corrected_value = '', validated = 0, validation_status = 'invalid' WHERE id = ?",
                         (row["fid"],),
                     )
+            elif (
+                row["field_name"] == "Email Address"
+                and row["corrected_value"] is None
+                and raw_value.strip().lower() in third_party
+            ):
+                verdict, reason = "purged", "third-party contact address (read on 2+ differently-named people's pages)"
+                db.execute(
+                    "UPDATE fields SET corrected_value = '', validated = 0, validation_status = 'invalid' WHERE id = ?",
+                    (row["fid"],),
+                )
             else:
                 verdict, reason = "kept", "not a broker value"
             stats[verdict] += 1
