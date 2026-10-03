@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 
 import pytest
 from PIL import Image, ImageDraw
+from pathlib import Path
 
 import ocr_spark_engine as engine
 
@@ -71,7 +72,7 @@ def test_dgx_worker_keeps_temp_file_on_timeout_but_deletes_it_on_success(tmp_pat
     def _make_claim(job_id: str, fname: str) -> dict:
         return {"job": {"id": job_id}, "document": {"filename": fname}}
 
-    def _fake_download(job_id: str, filename: str) -> "Path":
+    def _fake_download(job_id: str, filename: str) -> Path:
         p = tmp_path / f"{job_id}-{filename}"
         p.write_bytes(b"fake document bytes")
         return p

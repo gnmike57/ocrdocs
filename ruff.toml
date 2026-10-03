@@ -1,0 +1,12 @@
+# Ruff configuration for the Python side of the repo (scripts/ + tests/python/).
+# Run with: ruff check scripts tests/python   (or: npm run py:lint)
+line-length = 120
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W"]
+ignore = [
+  "E501", # long lines are common in the catalogue/field tables
+  "E731", # lambda assignments are used deliberately in the pipeline tooling
+  "E741", # `l` is the established line variable in the OCR geometry code; renaming is a follow-up
+]

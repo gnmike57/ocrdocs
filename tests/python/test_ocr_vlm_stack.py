@@ -71,7 +71,8 @@ def test_classify_returns_kind_and_downscales_the_image():
 
     assert qm.classify_page(img(3000, 2000), post=post) == "handwritten"
     assert seen["body"]["response_format"]["json_schema"]["schema"]["properties"]["kind"]["enum"] == qm.PAGE_KINDS
-    import base64, io
+    import base64
+    import io
     b64 = seen["body"]["messages"][0]["content"][0]["image_url"]["url"].split(",", 1)[1]
     sent = Image.open(io.BytesIO(base64.b64decode(b64)))
     assert max(sent.size) == qm.CLASSIFY_MAX_SIDE

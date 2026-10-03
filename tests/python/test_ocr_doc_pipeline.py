@@ -163,7 +163,7 @@ def test_majority_document_type(types, expected):
 
 
 # ---- LlamaCloud analysis joined into the document ---------------------------------------------------------------------
-import ocr_llamacloud as llc
+import ocr_llamacloud as llc  # noqa: E402
 
 
 def cloud_result(fields=(), doc="loan_application", conf=0.93, texts=("cloud page text",)):

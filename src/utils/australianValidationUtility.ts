@@ -514,7 +514,7 @@ export function validateAustralianBsb(rawBsb: string): BsbValidationOutput {
   const prefix3 = digits.substring(0, 3);
   const stateDigit = digits[2];
 
-  let institutionName = APRA_ADI_MAP[prefix3] || APRA_ADI_MAP[prefix2] || 'Authorized Financial Institution';
+  const institutionName = APRA_ADI_MAP[prefix3] || APRA_ADI_MAP[prefix2] || 'Authorized Financial Institution';
   const stateRegion = BSB_STATE_DIGIT_MAP[stateDigit] || 'National / Central Processing';
 
   const canonicalBsb = `${digits.substring(0, 3)}-${digits.substring(3, 6)}`;

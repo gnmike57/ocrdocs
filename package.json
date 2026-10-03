@@ -10,6 +10,11 @@
     "start": "node dist/server.cjs",
     "start:dev": "tsx server.ts",
     "lint": "tsc --noEmit",
+    "lint:eslint": "eslint .",
+    "lint:all": "npm run lint && npm run lint:eslint",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "py:lint": "python -m ruff check scripts tests/python",
     "test": "node --test --test-timeout=30000 tests/*.test.mjs tests/parity/*.test.mjs",
     "test:unit": "node --test --test-timeout=30000 tests/australianValidation.test.mjs tests/ocrEngine.test.mjs tests/bankFields.test.mjs tests/rearLicenceService.test.mjs tests/stage3Architecture.test.mjs tests/stage4DemoSeparation.test.mjs tests/stage5Dependencies.test.mjs tests/stage6Startup.test.mjs",
     "test:integration": "node --test --test-timeout=30000 tests/dgxJobEndpoints.test.mjs tests/identities.test.mjs",
@@ -38,17 +43,25 @@
     "vite": "6.4.3"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@types/archiver": "6.0.3",
     "@types/better-sqlite3": "9.6.0",
     "@types/express": "5.0.6",
     "@types/jsonwebtoken": "9.0.10",
     "@types/multer": "2.2.0",
     "@types/node": "22.20.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
     "autoprefixer": "10.5.6",
     "esbuild": "0.28.2",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "eslint-plugin-react-refresh": "^0.4.26",
+    "prettier": "^3.9.9",
     "tailwindcss": "4.3.3",
     "tsx": "4.23.13",
-    "typescript": "5.8.3"
+    "typescript": "5.8.3",
+    "typescript-eslint": "^8.71.0"
   },
   "engines": {
     "node": ">=20.0.0",

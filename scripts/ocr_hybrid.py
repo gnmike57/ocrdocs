@@ -214,7 +214,7 @@ def recognize_page(
     todo_boxes = [l.box for l in weak] + ink_boxes
     if len(todo_boxes) > MAX_TROCR_LINES:  # pathological page: keep the biggest candidates
         todo_boxes = sorted(todo_boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), reverse=True)[:MAX_TROCR_LINES]
-    keep = {id(l) for l in lines}
+    _keep = {id(l) for l in lines}
     if todo_boxes:
         try:
             results = reader.recognize([_crop(image, b) for b in todo_boxes])

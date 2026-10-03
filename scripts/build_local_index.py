@@ -36,7 +36,6 @@ contains what the vendor already saw, kept on disk, never re-sent. Delete the .d
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re

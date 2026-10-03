@@ -38,8 +38,12 @@ from PIL import Image
 
 MODEL_URL = "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
 MODEL_FILENAME = "face_detection_yunet_2023mar.onnx"
+# Machine-specific default is overridable: set $OCRDOCS_HEADSHOTS_CORPUS to the
+# headshots corpus root on this machine (its index.jsonl is then the default).
 DEFAULT_INDICES = [
-    r"C:\Users\lnxzf\Desktop\llamaparse_bulk\data\headshots_corpus\index.jsonl",
+    str(Path(os.environ["OCRDOCS_HEADSHOTS_CORPUS"]) / "index.jsonl")
+    if os.environ.get("OCRDOCS_HEADSHOTS_CORPUS")
+    else r"C:\Users\lnxzf\Desktop\llamaparse_bulk\data\headshots_corpus\index.jsonl",
 ]
 
 
@@ -144,7 +148,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 bucket = "rejected"
             agg[bucket] += 1
             rows.append([str(cp), bucket, top, 1 if haar_ok else 0, rec.get("doc_type") or ""])
-        src = rec.get("file") or str(idx)
+        _src = rec.get("file") or str(idx)
         print(f"{idx.name:<24} {n_hit:>3}/{n_tot:<3} YuNet hits  ({100 * n_hit / max(n_tot, 1):.0f}%)")
 
     print("--- cross-tab vs Haar verified flag ---")

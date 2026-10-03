@@ -22,7 +22,6 @@ from verify_identifiers import (  # noqa: E402
     canonicalise,
     classify,
     format_ok,
-    strip_country,
 )
 from extract_credit_score import equifax_one_score, other_scores  # noqa: E402
 

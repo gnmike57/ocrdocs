@@ -15,7 +15,6 @@ import sqlite3
 import sys
 from collections import Counter
 from datetime import datetime, timezone
-from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from critical_field_rules import CRITICAL_FIELDS, classify_critical_field  # noqa: E402

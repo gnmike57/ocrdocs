@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw
 torch = pytest.importorskip("torch")
 pytest.importorskip("torchvision")
 
-import ocr_triage as tri
+import ocr_triage as tri  # noqa: E402
 
 
 def page(ink=False):

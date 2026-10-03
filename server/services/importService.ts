@@ -578,7 +578,7 @@ export function createImportService(cfg: ImportConfig) {
   function purgeUnverified(): { checked: number; purged: number; requeued: number } {
     let checked = 0;
     let purged = 0;
-    let requeued = 0;
+    const requeued = 0;
     const root = cfg.parsedDir.replace(/[\\/]+$/, "");
     for (const doc of cfg.documentRepo.getAll()) {
       if (!doc.original_path.startsWith(root)) continue;

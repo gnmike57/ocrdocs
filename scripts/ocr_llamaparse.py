@@ -95,7 +95,7 @@ class ParsedPage:
 
 def base_url(region: str) -> str:
     """API base URL for a region.
-    
+
     Gateways in Australia (au), Europe (eu), and USA/North America (us/usa/na) are greenlighted.
     Africa gateways are banned.
     """

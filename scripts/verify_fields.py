@@ -287,7 +287,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     per_reason: Counter = Counter()
     per_field: Counter = Counter()
     ndocs = njunk_docs = 0
-    out_fields: List[Dict] = []
+    _out_fields: List[Dict] = []
     with open(src, encoding="utf-8") as fh, open(dst, "w", encoding="utf-8") as oh:
         for line in fh:
             if not line.strip():

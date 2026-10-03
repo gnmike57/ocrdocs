@@ -32,7 +32,6 @@ import os
 import sqlite3
 import sys
 import uuid
-from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

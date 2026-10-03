@@ -28,15 +28,13 @@ import hashlib
 import json
 import os
 import posixpath
-import shutil
 import sqlite3
 import sys
 import uuid
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -261,7 +259,7 @@ def reconcile_row(
 ) -> None:
     document_id = document["id"]
     extraction = latest_extraction(db, document_id)
-    created_extraction = False
+    _created_extraction = False
     if extraction is None:
         extraction_id = "ext_reconcile_" + hashlib.sha256(document_id.encode()).hexdigest()[:24]
         metadata = {
@@ -283,7 +281,7 @@ def reconcile_row(
             (extraction_id, document_id),
         )
         extraction = latest_extraction(db, document_id)
-        created_extraction = True
+        _created_extraction = True
         stats["extractions_created"] += 1
     assert extraction is not None
     extraction_id = extraction["id"]

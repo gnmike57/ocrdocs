@@ -23,7 +23,6 @@ Run:  python scripts/extract_headshots.py [--db data/app.db] [--out data/headsho
 from __future__ import annotations
 
 import argparse
-import csv
 import hashlib
 import json
 import os

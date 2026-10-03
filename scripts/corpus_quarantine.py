@@ -17,7 +17,6 @@ import os
 import sqlite3
 import time
 from collections import Counter
-from pathlib import Path
 
 
 def plan(survey: dict, db: str, status: str, root: str, quarantine: str, ai_confirmed=None):

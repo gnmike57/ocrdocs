@@ -36,7 +36,7 @@ export type VerificationTier = 'triple_checked' | 'single_source' | 'format_fail
 
 /** Strip a leading issuing-country code such as `CHN ` or `AUS` from an identifier. */
 export function stripCountry(value: string): string {
-  let v = value.trim().toUpperCase();
+  const v = value.trim().toUpperCase();
   for (const prefix of COUNTRY_PREFIXES) {
     if (v.startsWith(`${prefix} `)) {
       return v.slice(prefix.length + 1).trim();

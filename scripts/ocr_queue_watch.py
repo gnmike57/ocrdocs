@@ -35,7 +35,6 @@ Paths default to the ocr_pipeline layout and can be overridden per run:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import io
 import json
 import os

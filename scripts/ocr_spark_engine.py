@@ -470,7 +470,7 @@ def init_worker():
     # failure would instead force a full re-init attempt (and re-fail) on
     # EVERY subsequent job for the life of the worker process.
     try:
-        gpu_available = torch.cuda.is_available()
+        _gpu_available = torch.cuda.is_available()
         if ocr_hybrid is not None and HANDWRITING_ENGINE_ENABLED:
             # Lazy: the model itself loads on the first weak/handwritten line, and a failed load degrades to
             # Tesseract-only instead of breaking the worker.
@@ -661,7 +661,7 @@ def run_pass_ocr(image: Image.Image, pass_num: int) -> Tuple[str, List[str], Dic
     enhanced_img = enhance_image_for_pass(image, pass_num, quality=quality)
     collected: Dict[str, float] = {}
     engines_used: List[str] = []
-    cv_img = cv2.cvtColor(np.array(enhanced_img), cv2.COLOR_RGB2BGR)
+    _cv_img = cv2.cvtColor(np.array(enhanced_img), cv2.COLOR_RGB2BGR)
 
     def _merge(text: str, conf: float):
         text = " ".join(text.strip().split())
@@ -873,8 +873,8 @@ def extract_australian_banking_fields(text: str, line_confidences: Optional[Dict
         m for m in re.finditer(r"(?<!\d)(\d{3}[- ]\d{3})(?!\d)", text)
         if not _overlaps(m.span(), claimed_spans) and not _overlaps(m.span(), card_spans)
     ]
-    bsbs = [m.group(1) for m in bsb_matches]
-    postcodes = re.findall(r"\b(0[2-9]\d{2}|[1-9]\d{3})\b", text)
+    _bsbs = [m.group(1) for m in bsb_matches]
+    _postcodes = re.findall(r"\b(0[2-9]\d{2}|[1-9]\d{3})\b", text)
     currencies = re.findall(r"\$\s?([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?|\b[0-9]{4,7}\b)", text)
 
     # NLP PERSON and ORG detection
@@ -1444,7 +1444,7 @@ def init_duckdb():
 def execute_pass_and_verify(pass_num: int, files: List[str]) -> Dict[str, Any]:
     """Executes a single pass, applies regression verification, and updates DuckDB."""
     logging.info(f"[*] --- EXECUTING PASS {pass_num} ON {len(files)} DOCUMENTS ---")
-    
+
     # Load previous state for monotonic regression verification
     with duckdb.connect(str(DB_PATH)) as con:
         con.execute("PRAGMA busy_timeout=10000;")
@@ -1526,7 +1526,7 @@ def execute_pass_and_verify(pass_num: int, files: List[str]) -> Dict[str, Any]:
         total_docs = len(df_all)
         valid_abns = int(df_all["abn_valid"].sum()) if "abn_valid" in df_all else 0
         valid_bsbs = int(df_all["bsb_valid"].sum()) if "bsb_valid" in df_all else 0
-        
+
         # Count non-empty fields across all 60 columns
         field_cols = list(BANK_FIELD_PATTERNS.keys())
         total_filled_fields = int(df_all[field_cols].apply(lambda s: s.str.len() > 0).sum().sum())
@@ -1611,7 +1611,7 @@ def main():
         # 2. Or early_stop flag triggered
         if (consecutive_zero_delta >= 2 and current_pass >= 3) or (res["early_stop"] and current_pass >= 4):
             logging.info(f"[+] CONVERGENCE ACHIEVED at Pass {current_pass}. Zero regressions detected.")
-            logging.info(f"[+] Early stop triggered. Halting pipeline early to conserve GPU cycles.")
+            logging.info("[+] Early stop triggered. Halting pipeline early to conserve GPU cycles.")
             break
 
         logging.info("[*] VRAM cooling for 3s before next optimization pass...")

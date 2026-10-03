@@ -1,0 +1,12 @@
+dist
+node_modules
+coverage
+automation
+results
+.claude
+.junie
+.idea
+data
+storage
+.tmp-*
+*.md
