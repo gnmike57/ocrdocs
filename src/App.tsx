@@ -3,17 +3,30 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { Navbar, NavTab } from './components/Navbar';
 import { IdentitiesView } from './components/IdentitiesView';
-import { MedicareView } from './components/MedicareView';
-import { GeminiChatbot } from './components/GeminiChatbot';
 import { MatrixRain } from './components/MatrixRain';
+
+// Medicare and the copilot are separate tabs: load them on first open instead
+// of shipping their code (and the Gemini SDK) to every visitor. IdentitiesView
+// stays eager because it is the landing tab.
+const MedicareView = lazy(() =>
+  import('./components/MedicareView').then((m) => ({ default: m.MedicareView })),
+);
+const GeminiChatbot = lazy(() =>
+  import('./components/GeminiChatbot').then((m) => ({ default: m.GeminiChatbot })),
+);
 import { ErrorBoundary } from './components/ErrorBoundary';
 import type { DocumentCountResponse, JobCountResponse, ServiceAvailabilityResponse } from './types';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('identities');
+  // Tabs mount on first open, then stay mounted (see the JSX comment below).
+  const [openedTabs, setOpenedTabs] = useState<ReadonlySet<NavTab>>(() => new Set<NavTab>(['identities']));
+  useEffect(() => {
+    setOpenedTabs((prev) => (prev.has(activeTab) ? prev : new Set(prev).add(activeTab)));
+  }, [activeTab]);
 
   const [statusBar, setStatusBar] = useState({
     dgxWorkerAvailable: false,
@@ -59,16 +72,27 @@ export default function App() {
       console.error('Failed to fetch application status:', error);
       if (!cancelled) setStatusError(error instanceof Error ? error.message : 'Status unavailable');
     });
-    const interval = window.setInterval(() => {
+    const refresh = () => {
       fetchStatusBarData().catch((error) => {
         console.error('Failed to refresh application status:', error);
         if (!cancelled) setStatusError(error instanceof Error ? error.message : 'Status unavailable');
       });
+    };
+    // Skip the poll while the tab is hidden -- nobody can see a stale status
+    // bar in a background tab, and the refetch on return covers freshness.
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      refresh();
     }, 60_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       cancelled = true;
       window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
 
@@ -111,9 +135,31 @@ export default function App() {
 
         <main className="flex-1 max-w-screen-2xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
           <ErrorBoundary resetKey={activeTab}>
-            {activeTab === 'identities' && <IdentitiesView />}
-            {activeTab === 'medicare' && <MedicareView />}
-            {activeTab === 'copilot' && <GeminiChatbot />}
+            <Suspense
+              fallback={
+                <div className="p-10 text-center text-xs font-mono text-slate-500">Loading module...</div>
+              }
+            >
+              {/* One-time render per tab the first time it is opened, then the
+                  tab stays mounted (CSS-hidden) when inactive -- the Copilot's
+                  message history and the Identities view's selected detail used
+                  to be destroyed by every tab switch. display:contents keeps the
+                  layout identical to the previous conditional rendering, and the
+                  lazy() imports still fire only on first open. */}
+              <div className={activeTab === 'identities' ? 'contents' : 'hidden'}>
+                <IdentitiesView />
+              </div>
+              {openedTabs.has('medicare') && (
+                <div className={activeTab === 'medicare' ? 'contents' : 'hidden'}>
+                  <MedicareView />
+                </div>
+              )}
+              {openedTabs.has('copilot') && (
+                <div className={activeTab === 'copilot' ? 'contents' : 'hidden'}>
+                  <GeminiChatbot />
+                </div>
+              )}
+            </Suspense>
           </ErrorBoundary>
         </main>
       </div>
