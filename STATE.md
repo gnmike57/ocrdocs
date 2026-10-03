@@ -910,6 +910,81 @@ ones (the evidence queue). Measured start: 330 evidence items (182 unassigned he
    serves live `placeRearLicences` rows): 73 rear rows — 41 assigned (39 `document`,
    2 `licence_and_name`), 32 unassigned. The remaining 32 rear pages carry licence
    numbers that appear nowhere else in the corpus — no corroborating OCR exists, so
+
+### 2026-10-03 evening: face matcher, broker purge, image rotation, skills port
+
+1. **Face matcher integrated — DeepFace (serengil/deepface, MIT) with the ArcFace
+   backend** (512-d embeddings, retinaface detector, TF present on the GX10 venv;
+   tf-keras added for TF 2.21). Chosen over insightface's own package because the
+   DeepFace model weights are MIT (insightface's model-zoo weights are
+   non-commercial-research only) and it exposes the same ArcFace-class accuracy.
+   `scripts/build_face_index.py` embedded all 249 headshot crops (0 errors, 0
+   no-face) into `data/headshots/face_index.jsonl`;
+   `scripts/face_match_proposals.py` ranks each UNASSIGNED crop against every
+   profile's best single reference embedding and emits
+   `data/headshots/face_proposals.jsonl` with three tiers: **strong** (sim>=0.60
+   + gap>=0.05 over the best OTHER profile), **suggested** (sim>=0.45, gap>=0.03)
+   and **ambiguous** (sim>=0.45 but gap<0.03 — the crop shares a reference page
+   with another profile, e.g. marriage certificates; both names are shown).
+   Measured: 9 strong, 16 suggested, 144 ambiguous across 175 unassigned crops —
+   the reference base is 19 profiles, so most crops stay human-pick; the policy
+   holds: PROPOSALS ONLY, the app never auto-assigns. The evidence queue shows
+   "↳ Name NN%" chips under headshot tiles (`faceSuggestion` joined by relPath).
+2. **Broker purge (male Wang only).** The broker (Zhongjie / Zhongjie George,
+   last name consistently WANG) appears on nearly every application and the
+   extractor repeatedly read HIS details into the APPLICANT's fields — measured
+   1,009 rows: his gmail (176 docs/11 profiles), his home address
+   (`2 Aylesbury Way, Warrandyte VIC 3113`, 96 docs/8 profiles — the Roxburgh
+   Park "2 Aylesbury Way" is a different, real address and was excluded), his
+   mobile 0425918838 (29 docs), his DOB 23/12/1989 (32 docs), his given name
+   ZHONGJIE (311 docs/12 profiles) and the broking entities' ABNs
+   (12 004 044 937 / 33 007 457 141 / 48 123 123 124). The later sweep added the
+   firm's business email domain (australianpremierfinancegroup.com.au).
+   `scripts/purge_broker_details.py` (dry-run default, --apply with mandatory
+   backup, per-row audit table `broker_purge_audit`) clears each such row with
+   the app's reviewer semantics (corrected_value='', validated=0,
+   validation_status='invalid'); the broker's OWN pages (given contains
+   zhongjie AND family contains wang AND DOB = 23 Dec 1989) keep their values.
+   Applied live: **884 + 21 = 905 rows purged**, 186 broker-own rows kept,
+   backups under `data/backups/broker-purge*.db`.
+3. **Digit-less identifier garbage cleared live:** 1,111 licence/passport rows
+   whose canonical form has NO digit (form labels like "Name Australian Credit
+   License Number" — the table header row the owner flagged on
+   pdf_b01e68641422.pdf — plus "licence no", "VICtoRIa", "Pasport/") cleared via
+   `repair_identifier_garbage.py --apply` (audit table
+   `identifier_garbage_audit`; digit-bearing borderline cases stay visible for
+   review by design). The TS guard (no digit => not a reading) prevents
+   regression. Qingyun Chen's page now shows Passport EJ4651571
+   **triple_checked (3 sources)** and Licence 011912675 **triple_checked
+   (4 sources)** with zero visible broker rows.
+4. **Consolidation after the purge: 117 -> 108 identities** (exact buckets
+   154 -> 144, identifier attachments 19 -> 10, conflicts 9 -> 8): the
+   Wang-alias junk profiles (built from broker name mentions on other people's
+   documents) dissolved and their documents rejoined their real people.
+   Badge count 15; rear placements improved to **55 assigned (36 document,
+   12 dob_only, 3 stored_identity, 2 licence_number, 2 name_only) / 18
+   unassigned**; the unplaced rears lead the queue and sort by the rear card's
+   own birth month/year (rearDob).
+5. **All images upright:** measured 450 of 6,025 source images under
+   /home/nick/ocr/parsed carrying EXIF orientation 2-8 (210 x 90°CW, 188 x
+   90°CCW, 17 x 180°; browsers honor the tag but OCR/crops read raw pixels).
+   `scripts/orient_images_upright.py` baked the rotation into the pixels and
+   cleared the tags — post-sweep: 0 sideways images (415 rotated, 35 malformed
+   orientation-0 tags reported and left alone, 820 pre-existing corrupt PNGs
+   untouched). Manifest: `/home/nick/ocr/parsed/orient_images_manifest.jsonl`.
+   The served crop stores (headshots, rear cards) were already upright: 381
+   files scanned, no EXIF rotation, no portrait card crops.
+6. **pdfsitch agent skills ported:** 18 skill packs (autoresearch, axolotl,
+   brainstorming, diagnosing-superpowers, dispatching-parallel-agents,
+   distributed-llm-pretraining-torchtitan, executing-plans,
+   huggingface-tokenizers, implementing-llms-litgpt, llama-factory,
+   mamba-architecture, nanogpt, nutrient-document-processing, peft-fine-tuning,
+   rwkv-architecture, sentencepiece, swiftui-expert-skill, unsloth) copied into
+   `.claude/skills/` (167 files). Tests: python purge tests 3/3, garbage-repair
+   rule pinned in test_identifiers.py; `npm test` 290/290; `npm run lint` +
+   `npm run build` clean. Deploys verified from the raw IP through builds
+   c91fc33 -> 5a78586 -> 13b038a -> 42861a7 -> 54787c0.
+
    they stay queued for human review (honest ceiling; placement by
    visual-similarity-only is refused by policy).
 6. Badge count is 9 profiles (Simran Arora, Scott Browne, Qingyun Chen,
