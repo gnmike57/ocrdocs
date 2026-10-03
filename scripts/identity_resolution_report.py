@@ -174,6 +174,7 @@ def main() -> int:
 
     # Phase 5: broker residual rows
     db = sqlite3.connect(DB, timeout=120)
+    db.row_factory = sqlite3.Row
     broker_count = 0
     rows = db.execute(
         "SELECT COALESCE(f.corrected_value, f.field_value, '') AS v"
