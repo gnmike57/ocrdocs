@@ -12,6 +12,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 from purge_broker_details import (  # noqa: E402
     is_broker_own_page,
     is_broker_row,
+    is_fragment_row,
     parse_dob,
 )
 
