@@ -142,3 +142,19 @@ one path that matters during a server outage is verified without a server.
 * `needs_review` is a parking state, not a failure: the original file is intact
   and the document can be reprocessed once a worker is healthy again.
 
+
+## Requeueing failed documents
+
+`scripts/requeue_failed_docs.py` walks `/api/documents`, picks every document
+in a chosen status (default `failed`), and POSTs the existing
+`/api/documents/:id/reprocess` endpoint for each one at a paced rate. It has
+a `--dry-run` mode, a `--limit` for canary batches, and reports
+queued/conflict/missing/error counts. Use it after the engines change, not
+blindly: measure the re-yield on a small stratified batch first (25 per MIME
+type is enough), because documents whose originals are photos or
+non-document images fail again identically — the ladder cannot rescue what
+the engines cannot read. The 2026-10-03 stratified validation of the 5,081
+failed corpus measured ~8% re-yield (rtf 3/3, docx 0/15, pdf 1/25, images
+2-3/25), so no bulk requeue was run; the tool stays ready for the next
+engine upgrade.
+

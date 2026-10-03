@@ -1105,3 +1105,43 @@ buckets, 15 badges, rears 55 assigned / 18 unplaced, 10 face-assigned crops,
 0 field-hygiene issues, 8 contested identifiers reported. Tests: python
 purge/garbage suites passing; `npm test` 290/290; lint + build clean.
 
+
+- 2026-10-03 (session) Repo hygiene, dashboard truth, deploy channel and the
+  lightbox, deployed to ocr.local as build 137ceb2.
+
+  Git: HEAD had 29 session-scratch paths tracked (test SQLite DBs with WAL
+  binaries under .tmp-bulktest/, one-off probe scripts, .ui-verify.mjs,
+  probe.sh). Removed them from the tree and added ignore rules (.tmp-*,
+  probe.sh, .ui-verify.mjs) in b623ed1. data/ and storage/ were never
+  tracked - no PII in history.
+
+  Dashboard: the identities overview folded every non-failed unassigned
+  document into an Awaiting OCR card that read 9,306 while the live DB had 0
+  needs_ocr/queued/processing documents. 926ee48 makes the card count only
+  needs_ocr/queued/processing, adds an Unassigned card for
+  extracted-but-ungrouped documents, and renders the unassignedByStatus
+  composition in the queue header.
+
+  Corpus diagnosis (live GX10 app.db, 14,683 documents): 9,621 extracted +
+  5,062 failed, 0 queued/processing, worker healthy, resilience ladder
+  idle. Failed jobs by cause: 4,740 no-extractable-text-or-image on pass 1,
+  ~470 corrupt/truncated images, 118 photos, 11 timeouts, 6+4 PDFium
+  errors (2 password-protected). Originals all present and normal-sized
+  (medians 47-170 KB) - intact files the engines cannot read. Stratified
+  reprocess canary (168 jobs via scripts/requeue_failed_docs.py, 125a1b5):
+  rtf 3/3, docx 0/15, pdf 1/25, images 2-3/25 - about 8% re-yield, so no
+  bulk requeue; the paced tool waits for the next engine upgrade. Identity
+  assignment bottleneck measured: of 9,612 extracted documents only 1,553
+  carry any non-empty given/family/DOB value (513 with DOB), which is why
+  9,325 sit unassigned against 296 grouped into 108 identities.
+
+  Deploy: the updater pulls from the on-host bare repo
+  /home/nick/ocrdocs-push.git (repo.conf drop-in pins it while GitHub push
+  is denied: HTTPS credential is gnmike57 (403) and the local ssh key is
+  unregistered with GitHub). `git push gx10:/home/nick/ocrdocs-push.git
+  main` then the 15-minute timer builds, health-gates and promotes.
+  Live release 137ceb2 adds the ZoomableImage lightbox: document previews,
+  FlipStack slots, evidence tiles, head-photo and rear-licence grids render
+  as tiny thumbnails and enlarge on click (Esc/backdrop closes). Lint and
+  build clean; updater health gate green.
+

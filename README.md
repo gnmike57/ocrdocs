@@ -68,6 +68,22 @@ Bulk-ingest a local folder:
 node scripts/ingest_local_folder.mjs /path/to/folder http://localhost:3000
 ```
 
+## Failed documents
+
+Re-run a single document from the UI (the "Re-run OCR" button on its card) or
+bulk-requeue every `failed` document through the paced script:
+
+```bash
+python scripts/requeue_failed_docs.py --dry-run     # report counts, no POSTs
+python scripts/requeue_failed_docs.py --limit 25    # validate on a small batch first
+python scripts/requeue_failed_docs.py               # paced requeue of all failed docs
+```
+
+It POSTs `/api/documents/:id/reprocess` (a new job per document; prior
+extractions and any approvals are kept) and reports queued/conflict/missing/
+error counts. Measure the re-yield on a small batch before committing to a
+large requeue: documents whose originals are photos or non-document images
+will simply fail again (see docs/OCR_LOCAL_RESILIENCE.md).
 ## Run the DGX worker (pull model)
 
 On the **DGX / gx10** machine (GPU tier), install deps and start the pull worker:

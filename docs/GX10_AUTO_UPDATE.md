@@ -190,3 +190,28 @@ a new commit/release instead.
   Anyone who can write that branch can cause the next scheduled deployment.
 - Rotate the GX10 password and any tokens that have been pasted into chat or
   logs. The supplied password is not stored by this repository or installer.
+
+## Temporary deploy channel: the on-host push repo (2026-10-03)
+
+GitHub push from the owner's Windows machine is currently denied. The stored
+HTTPS credential belongs to account `gnmike57`, which has no write access to
+`ttfwap-lang/ocrdocs` (HTTP 403 on push), and the local `~/.ssh/id_ed25519`
+key is not registered with any GitHub account (`git@github.com: Permission
+denied (publickey)`). Until GitHub access is restored, deployments go through
+a bare repository on the GX10 itself:
+
+- `/etc/systemd/system/ocrdocs-update.service.d/repo.conf` pins
+  `OCRDOCS_UPDATE_REPO=/home/nick/ocrdocs-push.git`. The drop-in is
+  documented on the host as temporary; remove it after GitHub access works
+  (the updater then falls back to the public GitHub URL from the installer).
+- Push a checkout with: `git push gx10:/home/nick/ocrdocs-push.git main`
+  (the `gx10` ssh alias in `~/.ssh/config` provides user/key; mDNS or the
+  LAN IP both work).
+- The 15-minute `ocrdocs-update.timer` fetches, builds in the isolated
+  builder account, health-gates and promotes atomically; a cycle takes
+  roughly 2-4 minutes after the tick.
+- Watch progress with `sudo tail -f /var/log/ocrdocs-auto-update.log` and
+  confirm `build_commit` in `/api/health` matches the pushed HEAD.
+
+Everything else about the updater (builder isolation, SQLite backup,
+health gate, rollback, worker drain) is unchanged and continues to apply.
