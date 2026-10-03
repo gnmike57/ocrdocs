@@ -694,6 +694,10 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
         // names) bleeding a number that a real person's 12+ documents carry.
         // A single stray page must not make a genuinely-read licence ambiguous.
         if (snapshot.groups.get(root)!.documents.length < 2) continue;
+        // A profile with no given names on its head document is an OCR
+        // fragment pile (surname-only), not a person: it cannot own a card
+        // number. Real profiles carry a given name.
+        if (!nameTokens(snapshot.groups.get(root)!.givenNames).length) continue;
         const norm = normLicence(key);
         const owned = owners.get(norm) ?? new Set<string>();
         owned.add(root);
