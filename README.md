@@ -38,10 +38,17 @@ DGX_WORKER_TOKEN="replace-with-a-shared-secret" HOST=0.0.0.0 npm run dev
 Useful checks:
 
 ```bash
-npx tsc --noEmit        # type check (lint)
-npx vitest run          # or: node --test --test-timeout=30000 tests/*.test.mjs
-node --test --test-timeout=30000 tests/python  # from scripts/ : python -m pytest tests/python -q
+npm run lint            # tsc --noEmit (types)
+npm run lint:eslint     # ESLint: hook deps, unused code, JSX hygiene
+npm run py:lint         # ruff over scripts/ and tests/python
+npm test                # node --test suite
+python -m pytest tests/python -q   # Python suites (engine tests want the GPU stack)
+npm run build           # vite bundle + esbuild server bundle
 ```
+
+CI (`.github/workflows/ci.yml`) runs lint, ESLint, build and the test suite on
+every push and pull request. Prettier is configured (`npm run format:check`)
+for gradual adoption.
 
 ## Document intake
 
@@ -66,6 +73,21 @@ Bulk-ingest a local folder:
 
 ```bash
 node scripts/ingest_local_folder.mjs /path/to/folder http://localhost:3000
+```
+
+## Document previews
+
+The OCR worker builds a small thumbnail (240 px, WebP when Pillow supports it)
+from the same decoded pixels it already holds and posts it with each result.
+The server stores it as `data/thumbs/<documentId>.webp` and serves it at
+`/api/documents/:id/thumb`; every preview tile loads that thumbnail and falls
+back to the original file when a document has none, so galleries stay fast
+without adding an image library to Node. Backfill documents that predate this
+on the host that owns the data:
+
+```bash
+sudo python3 scripts/generate_thumbnails.py             # all missing thumbnails
+sudo python3 scripts/generate_thumbnails.py --limit 200 # canary batch
 ```
 
 ## Failed documents
@@ -136,6 +158,7 @@ full local-vs-gx10 matrix.
 - `POST /api/documents` — upload (multipart `file`).
 - `GET /api/documents` — list registered documents.
 - `GET /api/documents/:id` — details, fields, jobs.
+- `GET /api/documents/:id/thumb` — small worker-generated preview; 404 means the UI falls back to `/file`.
 - `POST /api/documents/:id/reprocess` — deliberately re-run a document.
 - `GET /api/extractions/:id/fields` — resolved field values for an extraction.
 - `PATCH /api/fields/:id` / `POST /api/fields/:id/approve` — human review of extractions.
