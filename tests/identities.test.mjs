@@ -168,7 +168,6 @@ test('Identities — grouping, breakdown, file serving, and zip export', async (
   let johnDocB;
   let unassignedDocId;
   let johnIdentityId;
-  let smithDocId;
 
   await t.test('two documents with the same name+DOB (different DOB punctuation) group into one identity', async () => {
     johnDocA = await uploadAndExtract(
@@ -204,7 +203,7 @@ test('Identities — grouping, breakdown, file serving, and zip export', async (
     // (family=Smith) must sort after "John Doe". A full-name sort would also
     // put Adams first but "Alice Smith" before "John Doe" -- the family-first
     // contract is what pins Smith after Doe.
-    smithDocId = await uploadAndExtract(
+    await uploadAndExtract(
       baseUrl,
       'alice-smith.png',
       'd',
@@ -229,19 +228,27 @@ test('Identities — grouping, breakdown, file serving, and zip export', async (
     );
   });
 
-  await t.test('a document missing family_name/date_of_birth is reported as unassigned, not guessed into a group', async () => {
-    unassignedDocId = await uploadAndExtract(baseUrl, 'loose-statement.png', 'c', 'BSB: 083-004\nABN: 51 824 753 556');
+  await t.test(
+    'a document missing family_name/date_of_birth is reported as unassigned, not guessed into a group',
+    async () => {
+      unassignedDocId = await uploadAndExtract(
+        baseUrl,
+        'loose-statement.png',
+        'c',
+        'BSB: 083-004\nABN: 51 824 753 556',
+      );
 
-    const res = await fetch(`${baseUrl}/api/identities`);
-    const body = await res.json();
+      const res = await fetch(`${baseUrl}/api/identities`);
+      const body = await res.json();
 
-    const unassigned = body.unassigned.find((d) => d.id === unassignedDocId);
-    assert.ok(unassigned, 'the nameless document should appear in the unassigned list');
-    assert.equal(unassigned.filename, 'loose-statement.png');
+      const unassigned = body.unassigned.find((d) => d.id === unassignedDocId);
+      assert.ok(unassigned, 'the nameless document should appear in the unassigned list');
+      assert.equal(unassigned.filename, 'loose-statement.png');
 
-    const leaked = body.identities.some((i) => i.previewDocuments.some((d) => d.id === unassignedDocId));
-    assert.equal(leaked, false, 'the unassigned document must not appear inside any identity group');
-  });
+      const leaked = body.identities.some((i) => i.previewDocuments.some((d) => d.id === unassignedDocId));
+      assert.equal(leaked, false, 'the unassigned document must not appear inside any identity group');
+    },
+  );
 
   await t.test('identity and document status reads are bounded and paginated', async () => {
     const pageRes = await fetch(`${baseUrl}/api/identities?unassigned_limit=1&unassigned_offset=0`);
@@ -264,98 +271,127 @@ test('Identities — grouping, breakdown, file serving, and zip export', async (
     assert.equal(countRes.status, 200);
     const counts = await countRes.json();
     assert.ok(Number.isInteger(counts.count));
-    assert.equal(Object.values(counts.byStatus).reduce((sum, n) => sum + n, 0), counts.count);
+    assert.equal(
+      Object.values(counts.byStatus).reduce((sum, n) => sum + n, 0),
+      counts.count,
+    );
 
     const jobsRes = await fetch(`${baseUrl}/api/jobs/count`);
     assert.equal(jobsRes.status, 200);
     const jobs = await jobsRes.json();
     assert.ok(Number.isInteger(jobs.count));
-    assert.equal(Object.values(jobs.byStatus).reduce((sum, n) => sum + n, 0), jobs.count);
+    assert.equal(
+      Object.values(jobs.byStatus).reduce((sum, n) => sum + n, 0),
+      jobs.count,
+    );
     assert.equal(jobs.queued, jobs.byStatus.queued ?? 0);
     assert.equal(jobs.processing, jobs.byStatus.processing ?? 0);
   });
 
-  await t.test('GET /api/identities/:id returns full detail with a merged, cross-document field breakdown', async () => {
-    const res = await fetch(`${baseUrl}/api/identities/${johnIdentityId}`);
-    assert.equal(res.status, 200);
-    const detail = await res.json();
+  await t.test(
+    'GET /api/identities/:id returns full detail with a merged, cross-document field breakdown',
+    async () => {
+      const res = await fetch(`${baseUrl}/api/identities/${johnIdentityId}`);
+      assert.equal(res.status, 200);
+      const detail = await res.json();
 
-    assert.equal(detail.fullName, 'John Doe');
-    assert.equal(detail.documents.length, 2);
+      assert.equal(detail.fullName, 'John Doe');
+      assert.equal(detail.documents.length, 2);
 
-    const bsb = detail.fieldBreakdown.find((f) => f.name === 'Bank State Branch (BSB)');
-    assert.ok(bsb, 'BSB from document A should be in the merged breakdown');
-    assert.equal(bsb.value, '062-000');
-    assert.equal(bsb.documentId, johnDocA);
+      const bsb = detail.fieldBreakdown.find((f) => f.name === 'Bank State Branch (BSB)');
+      assert.ok(bsb, 'BSB from document A should be in the merged breakdown');
+      assert.equal(bsb.value, '062-000');
+      assert.equal(bsb.documentId, johnDocA);
 
-    const abn = detail.fieldBreakdown.find((f) => f.name.includes('ABN') || f.name.toLowerCase().includes('business number'));
-    assert.ok(abn, `ABN field from document B should be in the merged breakdown: ${JSON.stringify(detail.fieldBreakdown.map((f) => f.name))}`);
-    assert.equal(abn.documentId, johnDocB);
+      const abn = detail.fieldBreakdown.find(
+        (f) => f.name.includes('ABN') || f.name.toLowerCase().includes('business number'),
+      );
+      assert.ok(
+        abn,
+        `ABN field from document B should be in the merged breakdown: ${JSON.stringify(detail.fieldBreakdown.map((f) => f.name))}`,
+      );
+      assert.equal(abn.documentId, johnDocB);
 
-    // The breakdown must follow the field catalogue's logical order, not
-    // alphabetical: given names < family name < DOB < ABN. Alphabetical order
-    // would put "Australian Business Number" before "Given Names".
-    const breakdownNames = detail.fieldBreakdown.map((f) => f.name);
-    const givenIdx = breakdownNames.indexOf('Given Names / First Name');
-    const familyIdx = breakdownNames.indexOf('Family Name / Surname');
-    const dobIdx = breakdownNames.indexOf('Date of Birth (DOB)');
-    const abnIdx = breakdownNames.findIndex((n) => n.includes('ABN') || n.toLowerCase().includes('business number'));
-    for (const [name, idx] of [['Given Names / First Name', givenIdx], ['Family Name / Surname', familyIdx], ['Date of Birth (DOB)', dobIdx], ['ABN/Business Number', abnIdx]]) {
-      assert.ok(idx >= 0, `${name} should be present in the breakdown: ${JSON.stringify(breakdownNames)}`);
-    }
-    assert.ok(
-      givenIdx < familyIdx && familyIdx < dobIdx && dobIdx < abnIdx,
-      `field breakdown must be in catalogue order (given=${givenIdx}, family=${familyIdx}, dob=${dobIdx}, abn=${abnIdx}): ${JSON.stringify(breakdownNames)}`,
-    );
-  });
+      // The breakdown must follow the field catalogue's logical order, not
+      // alphabetical: given names < family name < DOB < ABN. Alphabetical order
+      // would put "Australian Business Number" before "Given Names".
+      const breakdownNames = detail.fieldBreakdown.map((f) => f.name);
+      const givenIdx = breakdownNames.indexOf('Given Names / First Name');
+      const familyIdx = breakdownNames.indexOf('Family Name / Surname');
+      const dobIdx = breakdownNames.indexOf('Date of Birth (DOB)');
+      const abnIdx = breakdownNames.findIndex((n) => n.includes('ABN') || n.toLowerCase().includes('business number'));
+      for (const [name, idx] of [
+        ['Given Names / First Name', givenIdx],
+        ['Family Name / Surname', familyIdx],
+        ['Date of Birth (DOB)', dobIdx],
+        ['ABN/Business Number', abnIdx],
+      ]) {
+        assert.ok(idx >= 0, `${name} should be present in the breakdown: ${JSON.stringify(breakdownNames)}`);
+      }
+      assert.ok(
+        givenIdx < familyIdx && familyIdx < dobIdx && dobIdx < abnIdx,
+        `field breakdown must be in catalogue order (given=${givenIdx}, family=${familyIdx}, dob=${dobIdx}, abn=${abnIdx}): ${JSON.stringify(breakdownNames)}`,
+      );
+    },
+  );
 
   await t.test('unknown identityId returns 404', async () => {
     const res = await fetch(`${baseUrl}/api/identities/0000000000000000`);
     assert.equal(res.status, 404);
   });
 
-  await t.test('GET /api/documents/:id/file serves the original bytes, inline by default and as attachment on request', async () => {
-    const inlineRes = await fetch(`${baseUrl}/api/documents/${johnDocA}/file`);
-    assert.equal(inlineRes.status, 200);
-    assert.match(inlineRes.headers.get('content-disposition') || '', /^inline/);
-    const inlineBody = await inlineRes.text();
-    assert.match(inlineBody, /not-a-real-png-a/);
+  await t.test(
+    'GET /api/documents/:id/file serves the original bytes, inline by default and as attachment on request',
+    async () => {
+      const inlineRes = await fetch(`${baseUrl}/api/documents/${johnDocA}/file`);
+      assert.equal(inlineRes.status, 200);
+      assert.match(inlineRes.headers.get('content-disposition') || '', /^inline/);
+      const inlineBody = await inlineRes.text();
+      assert.match(inlineBody, /not-a-real-png-a/);
 
-    const downloadRes = await fetch(`${baseUrl}/api/documents/${johnDocA}/file?download=1`);
-    assert.match(downloadRes.headers.get('content-disposition') || '', /^attachment/);
+      const downloadRes = await fetch(`${baseUrl}/api/documents/${johnDocA}/file?download=1`);
+      assert.match(downloadRes.headers.get('content-disposition') || '', /^attachment/);
 
-    const missingRes = await fetch(`${baseUrl}/api/documents/00000000-0000-0000-0000-000000000000/file`);
-    assert.equal(missingRes.status, 404);
-  });
+      const missingRes = await fetch(`${baseUrl}/api/documents/00000000-0000-0000-0000-000000000000/file`);
+      assert.equal(missingRes.status, 404);
+    },
+  );
 
-  await t.test('GET /api/identities/:id/export.zip produces a real zip with parseddata.txt and both originals', async () => {
-    const res = await fetch(`${baseUrl}/api/identities/${johnIdentityId}/export.zip`);
-    assert.equal(res.status, 200);
-    assert.equal(res.headers.get('content-type'), 'application/zip');
-    assert.match(res.headers.get('content-disposition') || '', /JohnDoe_export\.zip/);
+  await t.test(
+    'GET /api/identities/:id/export.zip produces a real zip with parseddata.txt and both originals',
+    async () => {
+      const res = await fetch(`${baseUrl}/api/identities/${johnIdentityId}/export.zip`);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('content-type'), 'application/zip');
+      assert.match(res.headers.get('content-disposition') || '', /JohnDoe_export\.zip/);
 
-    const buf = Buffer.from(await res.arrayBuffer());
-    const entries = readZipEntries(buf);
-    const names = entries.map((e) => e.name).sort();
+      const buf = Buffer.from(await res.arrayBuffer());
+      const entries = readZipEntries(buf);
+      const names = entries.map((e) => e.name).sort();
 
-    assert.ok(names.includes('JohnDoeparseddata.txt'), `expected JohnDoeparseddata.txt, got: ${names.join(', ')}`);
-    const originals = names.filter((n) => n.startsWith('originals/'));
-    assert.equal(originals.length, 2, 'both source documents should be in the zip');
-    assert.ok(originals.some((n) => n.endsWith('john-statement.png')));
-    assert.ok(originals.some((n) => n.endsWith('john-id-card.png')));
+      assert.ok(names.includes('JohnDoeparseddata.txt'), `expected JohnDoeparseddata.txt, got: ${names.join(', ')}`);
+      const originals = names.filter((n) => n.startsWith('originals/'));
+      assert.equal(originals.length, 2, 'both source documents should be in the zip');
+      assert.ok(originals.some((n) => n.endsWith('john-statement.png')));
+      assert.ok(originals.some((n) => n.endsWith('john-id-card.png')));
 
-    const parsedEntry = entries.find((e) => e.name === 'JohnDoeparseddata.txt');
-    const parsedText = extractZipEntry(buf, parsedEntry).toString('utf8');
-    assert.match(parsedText, /John Doe/);
-    assert.match(parsedText, /Date of Birth: 14\/08\/1988/);
-    assert.match(parsedText, /Bank State Branch \(BSB\): 062-000/);
-    assert.match(parsedText, /john-statement\.png/);
-    assert.match(parsedText, /john-id-card\.png/);
+      const parsedEntry = entries.find((e) => e.name === 'JohnDoeparseddata.txt');
+      const parsedText = extractZipEntry(buf, parsedEntry).toString('utf8');
+      assert.match(parsedText, /John Doe/);
+      assert.match(parsedText, /Date of Birth: 14\/08\/1988/);
+      assert.match(parsedText, /Bank State Branch \(BSB\): 062-000/);
+      assert.match(parsedText, /john-statement\.png/);
+      assert.match(parsedText, /john-id-card\.png/);
 
-    const originalEntry = entries.find((e) => e.name.endsWith('john-statement.png'));
-    const originalBytes = extractZipEntry(buf, originalEntry).toString('utf8');
-    assert.match(originalBytes, /not-a-real-png-a/, 'the zipped original must be the real uploaded bytes, not a placeholder');
-  });
+      const originalEntry = entries.find((e) => e.name.endsWith('john-statement.png'));
+      const originalBytes = extractZipEntry(buf, originalEntry).toString('utf8');
+      assert.match(
+        originalBytes,
+        /not-a-real-png-a/,
+        'the zipped original must be the real uploaded bytes, not a placeholder',
+      );
+    },
+  );
 
   await t.test('export.zip for an unknown identity returns 404', async () => {
     const res = await fetch(`${baseUrl}/api/identities/0000000000000000/export.zip`);

@@ -6,7 +6,13 @@ import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const built = await esbuild.build({ entryPoints: [path.join(project, 'src/utils/valueSanity.ts')], bundle: true, write: false, format: 'esm', platform: 'node' });
+const built = await esbuild.build({
+  entryPoints: [path.join(project, 'src/utils/valueSanity.ts')],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node',
+});
 const m = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 
 const label = (id, v) => m.rejectReason(id, m.cleanNameValue(id, v), []);
@@ -31,11 +37,19 @@ test('form label and instruction text is rejected (real values from the audit)',
 
 test('real values pass, including short and single-token ones', () => {
   const good = [
-    ['given_names', 'John'], ['given_names', 'Roshel Shalani'], ['family_name', 'De Silva'],
-    ['title_salutation', 'Mr'], ['marital_status', 'Married'], ['employment_status', 'Full-time'],
-    ['email_address', 'john.smith@email.com'], ['date_of_birth', '14/08/1988'], ['date_of_birth', '25December 1989'],
-    ['date_of_birth', '16 July 2019'], ['occupation_industry', 'Software Engineer'],
-    ['residential_address', "42 O'Connor Street, Canberra ACT 2601"], ['employer_details', 'TechCorp Pty Ltd'],
+    ['given_names', 'John'],
+    ['given_names', 'Roshel Shalani'],
+    ['family_name', 'De Silva'],
+    ['title_salutation', 'Mr'],
+    ['marital_status', 'Married'],
+    ['employment_status', 'Full-time'],
+    ['email_address', 'john.smith@email.com'],
+    ['date_of_birth', '14/08/1988'],
+    ['date_of_birth', '25December 1989'],
+    ['date_of_birth', '16 July 2019'],
+    ['occupation_industry', 'Software Engineer'],
+    ['residential_address', "42 O'Connor Street, Canberra ACT 2601"],
+    ['employer_details', 'TechCorp Pty Ltd'],
   ];
   for (const [id, v] of good) assert.equal(label(id, v), null, `${id}: ${v}`);
 });

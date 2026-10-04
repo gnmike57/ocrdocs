@@ -11,11 +11,7 @@ import type { Database as DatabaseType } from 'better-sqlite3';
 import type { JobRow, JobStatus } from '../contracts';
 
 export function createJobRepo(db: DatabaseType) {
-  const stmtEnqueue = db.prepare<
-    [string, string]
-  >(
-    `INSERT INTO jobs (id, document_id) VALUES (?, ?)`,
-  );
+  const stmtEnqueue = db.prepare<[string, string]>(`INSERT INTO jobs (id, document_id) VALUES (?, ?)`);
 
   const stmtDequeue = db.prepare(
     `UPDATE jobs
@@ -56,17 +52,11 @@ export function createJobRepo(db: DatabaseType) {
      RETURNING *`,
   );
 
-  const stmtGetById = db.prepare<string>(
-    `SELECT * FROM jobs WHERE id = ?`,
-  );
+  const stmtGetById = db.prepare<string>(`SELECT * FROM jobs WHERE id = ?`);
 
-  const stmtGetByDocument = db.prepare<string>(
-    `SELECT * FROM jobs WHERE document_id = ? ORDER BY rowid DESC`,
-  );
+  const stmtGetByDocument = db.prepare<string>(`SELECT * FROM jobs WHERE document_id = ? ORDER BY rowid DESC`);
 
-  const stmtGetByStatus = db.prepare<string>(
-    `SELECT * FROM jobs WHERE status = ? ORDER BY rowid`,
-  );
+  const stmtGetByStatus = db.prepare<string>(`SELECT * FROM jobs WHERE status = ? ORDER BY rowid`);
 
   // The resilience ladder needs the AGE of each queued job (how long a document
   // has been waiting), which the jobs table does not store. Age is computed in
@@ -82,9 +72,7 @@ export function createJobRepo(db: DatabaseType) {
      ORDER BY age_seconds DESC`,
   );
 
-  const stmtUpdateStatus = db.prepare<
-    [string, string | null, string | null, string]
-  >(
+  const stmtUpdateStatus = db.prepare<[string, string | null, string | null, string]>(
     `UPDATE jobs
      SET status = ?, completed_at = ?, error = ?
      WHERE id = ?`,
@@ -127,30 +115,15 @@ export function createJobRepo(db: DatabaseType) {
     },
 
     markCompleted(jobId: string): void {
-      stmtUpdateStatus.run(
-        'completed',
-        new Date().toISOString(),
-        null,
-        jobId,
-      );
+      stmtUpdateStatus.run('completed', new Date().toISOString(), null, jobId);
     },
 
     markFailed(jobId: string, error: string): void {
-      stmtUpdateStatus.run(
-        'failed',
-        new Date().toISOString(),
-        error,
-        jobId,
-      );
+      stmtUpdateStatus.run('failed', new Date().toISOString(), error, jobId);
     },
 
     markProcessing(jobId: string): void {
-      stmtUpdateStatus.run(
-        'processing',
-        null,
-        null,
-        jobId,
-      );
+      stmtUpdateStatus.run('processing', null, null, jobId);
     },
 
     /**
@@ -159,16 +132,15 @@ export function createJobRepo(db: DatabaseType) {
      * 'queued'; jobs that have burned their retry budget are failed outright
      * rather than cycling between queued and processing indefinitely.
      */
-    reclaimStale(leaseSeconds: number, maxAttempts: number): {
+    reclaimStale(
+      leaseSeconds: number,
+      maxAttempts: number,
+    ): {
       requeued: JobRow[];
       failed: JobRow[];
     } {
       const cutoff = `-${Math.max(1, Math.floor(leaseSeconds))} seconds`;
-      const failed = stmtFailExhausted.all(
-        new Date().toISOString(),
-        cutoff,
-        maxAttempts,
-      ) as JobRow[];
+      const failed = stmtFailExhausted.all(new Date().toISOString(), cutoff, maxAttempts) as JobRow[];
       const requeued = stmtReclaimStale.all(cutoff, maxAttempts) as JobRow[];
       return { requeued, failed };
     },

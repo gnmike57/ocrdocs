@@ -18,7 +18,11 @@ const SHARED = ['abn', 'bsb', 'mobile_number'];
 
 const built = await esbuild.build({
   entryPoints: [path.join(project, 'src/utils/ocrMatcherEngine.ts')],
-  bundle: true, write: false, format: 'esm', platform: 'node', packages: 'external',
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node',
+  packages: 'external',
 });
 const engine = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 
@@ -34,7 +38,10 @@ let lastError = '';
 for (const exe of ['python', 'python3']) {
   const r = spawnSync(exe, [path.join(project, 'scripts', 'parity_dump.py'), corpusPath], { encoding: 'utf8' });
   if (r.error && r.error.code === 'ENOENT') continue; // interpreter not installed: the only legitimate skip
-  if (r.status === 0) { py = JSON.parse(r.stdout.trim().split('\n').pop()); break; }
+  if (r.status === 0) {
+    py = JSON.parse(r.stdout.trim().split('\n').pop());
+    break;
+  }
   lastError = `${exe} exited ${r.status}: ${(r.stderr || '').split('\n').slice(-6).join('\n')}`;
 }
 // Python exists but the engine failed to run => a real failure, never a silent skip.

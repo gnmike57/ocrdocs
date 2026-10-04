@@ -125,12 +125,12 @@ test('validateAustralianPostcode: valid NSW postcode returns valid with state al
 
 test('validateAustralianPostcode: valid postcodes for all states/territories', () => {
   const samples = {
-    '2601': 'ACT',
-    '3000': 'VIC',
-    '4000': 'QLD',
-    '5000': 'SA',
-    '6000': 'WA',
-    '7000': 'TAS',
+    2601: 'ACT',
+    3000: 'VIC',
+    4000: 'QLD',
+    5000: 'SA',
+    6000: 'WA',
+    7000: 'TAS',
     '0800': 'NT',
   };
   for (const [pc, state] of Object.entries(samples)) {

@@ -107,13 +107,15 @@ export function runMigrations(db: DatabaseType): void {
   // making the content-hash dedupe check atomic. Do not fail startup on a
   // legacy database that still contains duplicates; report it for review and
   // let the next reconciliation resolve those rows first.
-  const duplicateHashes = db.prepare(
-    `SELECT COUNT(*) AS count FROM (
+  const duplicateHashes = db
+    .prepare(
+      `SELECT COUNT(*) AS count FROM (
        SELECT content_hash FROM documents
        WHERE content_hash IS NOT NULL AND trim(content_hash) <> ''
        GROUP BY content_hash HAVING COUNT(*) > 1
      )`,
-  ).get() as { count: number };
+    )
+    .get() as { count: number };
   if (duplicateHashes.count === 0) {
     db.exec(
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_content_hash_unique
@@ -149,12 +151,7 @@ export function runMigrations(db: DatabaseType): void {
  * SQLite has no `ADD COLUMN IF NOT EXISTS`, and this migration runs on every
  * boot, so re-adding a column would throw on an existing database.
  */
-function addColumnIfMissing(
-  db: DatabaseType,
-  table: string,
-  column: string,
-  definition: string,
-): void {
+function addColumnIfMissing(db: DatabaseType, table: string, column: string, definition: string): void {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
   if (columns.some((c) => c.name === column)) {
     return;

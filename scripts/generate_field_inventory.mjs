@@ -22,9 +22,7 @@ const result = await esbuild.build({
   write: false,
   format: 'esm',
 });
-const mod = await import(
-  'data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64')
-);
+const mod = await import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64'));
 
 const bank = mod.BANK_FIELD_DEFINITIONS;
 const core = mod.CORE_IDENTIFIER_DEFINITIONS;

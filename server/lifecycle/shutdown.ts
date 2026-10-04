@@ -41,11 +41,7 @@ export type ExitFn = (code: number) => void;
 /**
  * Format structured listen/bind failures for operators. Never includes secrets.
  */
-export function formatListenError(
-  err: NodeJS.ErrnoException,
-  port: number,
-  host: string,
-): string {
+export function formatListenError(err: NodeJS.ErrnoException, port: number, host: string): string {
   if (err.code === 'EADDRINUSE') {
     return (
       `[OCRD] FATAL EADDRINUSE: port ${port} on ${host} is already in use. ` +
@@ -66,20 +62,13 @@ export function formatListenError(
     );
   }
   const code = err.code || 'LISTEN_ERROR';
-  return (
-    `[OCRD] FATAL ${code}: failed to bind ${host}:${port} — ${err.message}. ` +
-    `Exiting with code 1.`
-  );
+  return `[OCRD] FATAL ${code}: failed to bind ${host}:${port} — ${err.message}. ` + `Exiting with code 1.`;
 }
 
 /**
  * Bind an HTTP server and reject with a structured error on collision/permission failures.
  */
-export function listenAsync(
-  server: HttpServer,
-  port: number,
-  host: string,
-): Promise<void> {
+export function listenAsync(server: HttpServer, port: number, host: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const onError = (err: NodeJS.ErrnoException) => {
       server.off('listening', onListening);
@@ -138,8 +127,7 @@ export function createShutdownManager(
   };
 
   const onUnhandledRejection = (reason: unknown) => {
-    const message =
-      reason instanceof Error ? reason.stack || reason.message : String(reason);
+    const message = reason instanceof Error ? reason.stack || reason.message : String(reason);
     log(`[OCRD] unhandledRejection: ${message}`);
     void shutdown('unhandledRejection').then(() => exitFn(1));
   };
@@ -163,9 +151,7 @@ export function createShutdownManager(
       } catch (err) {
         clean = false;
         exitCode = 1;
-        log(
-          `[OCRD] onShutdown hook failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        log(`[OCRD] onShutdown hook failed: ${err instanceof Error ? err.message : String(err)}`);
       }
 
       const closePromise = new Promise<void>((resolve) => {
@@ -197,9 +183,7 @@ export function createShutdownManager(
         clean = false;
         exitCode = 1;
         drainedConnections = sockets.size;
-        log(
-          `[OCRD] Shutdown timeout after ${timeoutMs}ms — forcing ${sockets.size} socket destroy(s)`,
-        );
+        log(`[OCRD] Shutdown timeout after ${timeoutMs}ms — forcing ${sockets.size} socket destroy(s)`);
         if (config.drainSockets) {
           destroySockets();
         }
@@ -223,9 +207,7 @@ export function createShutdownManager(
         durationMs: Date.now() - started,
       };
 
-      log(
-        `[OCRD] Shutdown complete clean=${clean} exitCode=${exitCode} durationMs=${result.durationMs}`,
-      );
+      log(`[OCRD] Shutdown complete clean=${clean} exitCode=${exitCode} durationMs=${result.durationMs}`);
       return result;
     })();
 

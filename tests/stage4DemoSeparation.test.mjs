@@ -90,32 +90,17 @@ test('Stage 4 (superseded) — Google Drive & cloud-OCR removal guard', async (t
   });
 
   await t.test('src/components/GoogleDriveHub.tsx and src/data/gdriveDocuments.ts no longer exist', () => {
-    assert.strictEqual(
-      fs.existsSync(path.join(project, 'src', 'components', 'GoogleDriveHub.tsx')),
-      false,
-    );
-    assert.strictEqual(
-      fs.existsSync(path.join(project, 'src', 'data', 'gdriveDocuments.ts')),
-      false,
-    );
+    assert.strictEqual(fs.existsSync(path.join(project, 'src', 'components', 'GoogleDriveHub.tsx')), false);
+    assert.strictEqual(fs.existsSync(path.join(project, 'src', 'data', 'gdriveDocuments.ts')), false);
   });
 
   await t.test('src/components/MultiPassRegressionView.tsx (fabricated demo) no longer exists', () => {
-    assert.strictEqual(
-      fs.existsSync(path.join(project, 'src', 'components', 'MultiPassRegressionView.tsx')),
-      false,
-    );
+    assert.strictEqual(fs.existsSync(path.join(project, 'src', 'components', 'MultiPassRegressionView.tsx')), false);
   });
 
   await t.test('fabricated SuperStack research UI and data stay deleted', () => {
-    assert.strictEqual(
-      fs.existsSync(path.join(project, 'src', 'components', 'SuperStackResearchView.tsx')),
-      false,
-    );
-    assert.strictEqual(
-      fs.existsSync(path.join(project, 'src', 'data', 'researchPasses.ts')),
-      false,
-    );
+    assert.strictEqual(fs.existsSync(path.join(project, 'src', 'components', 'SuperStackResearchView.tsx')), false);
+    assert.strictEqual(fs.existsSync(path.join(project, 'src', 'data', 'researchPasses.ts')), false);
   });
 
   await t.test('abandoned patch and WebSocket scripts stay deleted', () => {

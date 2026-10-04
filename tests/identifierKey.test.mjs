@@ -6,7 +6,13 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canonicaliseIdentifier, isValidIdentifier, stripCountry, tierExplanation, verificationTier } from '../server/services/identifierKey.ts';
+import {
+  canonicaliseIdentifier,
+  isValidIdentifier,
+  stripCountry,
+  tierExplanation,
+  verificationTier,
+} from '../server/services/identifierKey.ts';
 
 test('canonicaliseIdentifier strips country prefixes and separators', () => {
   assert.equal(canonicaliseIdentifier('CHN EH9692611'), 'EH9692611');

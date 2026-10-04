@@ -84,7 +84,9 @@ test('resilience ladder: escalation decisions', async (t) => {
 
     const oldEnough = createOcrFallbackDirector(CONFIG);
     assert.deepEqual(
-      kinds(oldEnough.decide(snapshot({ workerPollAgeSeconds: 999, queuedJobs: [job('a', 700)], cloudConfigured: true }))),
+      kinds(
+        oldEnough.decide(snapshot({ workerPollAgeSeconds: 999, queuedJobs: [job('a', 700)], cloudConfigured: true })),
+      ),
       ['ensure-worker', 'cloud-rescue'],
     );
 
@@ -131,7 +133,11 @@ test('resilience ladder: escalation decisions', async (t) => {
     for (let i = 0; i < CONFIG.breakerThreshold; i += 1) {
       director.recordOutcome('cloud-rescue', false);
     }
-    assert.deepEqual(kinds(director.decide(failing)), ['ensure-worker'], 'cloud rung is skipped while its breaker is open');
+    assert.deepEqual(
+      kinds(director.decide(failing)),
+      ['ensure-worker'],
+      'cloud rung is skipped while its breaker is open',
+    );
 
     clockMs += (CONFIG.breakerCooldownSeconds + 1) * 1000;
     assert.deepEqual(

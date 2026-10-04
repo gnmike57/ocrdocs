@@ -88,10 +88,7 @@ export const ZoomableImage: React.FC<ZoomableImageProps> = ({
             >
               <X className="w-5 h-5" />
             </button>
-            <figure
-              className="flex flex-col items-center gap-2 max-w-[94vw]"
-              onClick={(e) => e.stopPropagation()}
-            >
+            <figure className="flex flex-col items-center gap-2 max-w-[94vw]" onClick={(e) => e.stopPropagation()}>
               <img
                 src={current}
                 alt={alt}

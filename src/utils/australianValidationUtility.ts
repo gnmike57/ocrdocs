@@ -80,13 +80,20 @@ const BSB_STATE_DIGIT_MAP: Record<string, string> = {
 };
 
 const MONTH_NAMES = [
-  'january', 'february', 'march', 'april', 'may', 'june',
-  'july', 'august', 'september', 'october', 'november', 'december'
+  'january',
+  'february',
+  'march',
+  'april',
+  'may',
+  'june',
+  'july',
+  'august',
+  'september',
+  'october',
+  'november',
+  'december',
 ];
-const MONTH_ABBR = [
-  'jan', 'feb', 'mar', 'apr', 'may', 'jun',
-  'jul', 'aug', 'sep', 'oct', 'nov', 'dec'
-];
+const MONTH_ABBR = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 /**
  * Validates Australian Date of Birth (DOB).
@@ -104,8 +111,14 @@ function minApplicantAge(): number {
 function australianToday(): Date {
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Australia/Sydney', year: 'numeric', month: '2-digit', day: '2-digit',
-    }).format(new Date()).split('-').map(Number);
+      timeZone: 'Australia/Sydney',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
+      .format(new Date())
+      .split('-')
+      .map(Number);
     return new Date(parts[0], parts[1] - 1, parts[2]);
   } catch {
     return new Date();
@@ -113,7 +126,15 @@ function australianToday(): Date {
 }
 
 const OCR_DIGIT_FIXES: Record<string, string> = {
-  O: '0', o: '0', Q: '0', I: '1', l: '1', '|': '1', i: '1', S: '5', B: '8',
+  O: '0',
+  o: '0',
+  Q: '0',
+  I: '1',
+  l: '1',
+  '|': '1',
+  i: '1',
+  S: '5',
+  B: '8',
 };
 
 /**
@@ -161,9 +182,10 @@ export function validateAustralianDob(rawDob: string): DobValidationOutput {
     if (wordMatch) {
       day = parseInt(wordMatch[1], 10);
       const monthStr = wordMatch[2].toLowerCase();
-      const monthIdx = MONTH_NAMES.indexOf(monthStr) !== -1
-        ? MONTH_NAMES.indexOf(monthStr) + 1
-        : MONTH_ABBR.indexOf(monthStr.substring(0, 3)) + 1;
+      const monthIdx =
+        MONTH_NAMES.indexOf(monthStr) !== -1
+          ? MONTH_NAMES.indexOf(monthStr) + 1
+          : MONTH_ABBR.indexOf(monthStr.substring(0, 3)) + 1;
 
       if (monthIdx > 0) {
         month = monthIdx;
@@ -274,10 +296,7 @@ export function validateAustralianDob(rawDob: string): DobValidationOutput {
  * Validates Australian Postcodes.
  * Enforces strictly 4 numeric digits, geocoded state allocation, and 0200-9999 boundaries.
  */
-export function validateAustralianPostcode(
-  rawPostcode: string,
-  stateContext?: string
-): PostcodeValidationOutput {
+export function validateAustralianPostcode(rawPostcode: string, stateContext?: string): PostcodeValidationOutput {
   if (!rawPostcode || !rawPostcode.trim()) {
     return {
       isValid: false,
@@ -386,7 +405,8 @@ export function validateAustralianAcn(raw: string): ChecksumIdOutput {
 /** Medicare: 10 digits, first 2-6, weights 1,3,7,9,1,3,7,9 over the first 8 must equal digit 9 (mod 10); digit 10 is the issue number. */
 export function validateAustralianMedicare(raw: string): ChecksumIdOutput {
   const digits = (raw || '').replace(/[^\d]/g, '');
-  if (!/^[2-6]\d{9,10}$/.test(digits)) return { isValid: false, message: 'Medicare must be 10 digits starting 2-6 (optional IRN).' };
+  if (!/^[2-6]\d{9,10}$/.test(digits))
+    return { isValid: false, message: 'Medicare must be 10 digits starting 2-6 (optional IRN).' };
   const d = digits.split('').map(Number);
   if (weightedSum(d.slice(0, 8), [1, 3, 7, 9, 1, 3, 7, 9]) % 10 !== d[8]) {
     return { isValid: false, message: 'Medicare checksum failed.' };
@@ -403,7 +423,10 @@ export function validateCardLuhn(raw: string): ChecksumIdOutput {
   let sum = 0;
   for (let i = 0; i < digits.length; i++) {
     let n = Number(digits[digits.length - 1 - i]);
-    if (i % 2 === 1) { n *= 2; if (n > 9) n -= 9; }
+    if (i % 2 === 1) {
+      n *= 2;
+      if (n > 9) n -= 9;
+    }
     sum += n;
   }
   return sum % 10 === 0
@@ -550,7 +573,10 @@ export function validateAustralianMobilePhone(rawPhone: string): PhoneValidation
     };
   }
 
-  if (digits.length === 10 && (digits.startsWith('02') || digits.startsWith('03') || digits.startsWith('07') || digits.startsWith('08'))) {
+  if (
+    digits.length === 10 &&
+    (digits.startsWith('02') || digits.startsWith('03') || digits.startsWith('07') || digits.startsWith('08'))
+  ) {
     const canonicalPhone = `(${digits.substring(0, 2)}) ${digits.substring(2, 6)} ${digits.substring(6, 10)}`;
     return {
       isValid: true,
@@ -572,7 +598,7 @@ export function validateAustralianMobilePhone(rawPhone: string): PhoneValidation
 export function validateAustralianField(
   fieldId: string,
   value: string,
-  stateContext?: string
+  stateContext?: string,
 ): {
   isValid: boolean;
   validationMessage: string;
@@ -683,7 +709,13 @@ export function validateAustralianField(
         isValid: res.isValid,
         validationMessage: res.message,
         canonicalValue: res.canonical,
-        validationDetails: { ruleCode: 'AU_TFN_MOD11', ruleName: 'ATO TFN Modulo-11 Checksum', isValid: res.isValid, message: res.message, canonicalValue: res.canonical },
+        validationDetails: {
+          ruleCode: 'AU_TFN_MOD11',
+          ruleName: 'ATO TFN Modulo-11 Checksum',
+          isValid: res.isValid,
+          message: res.message,
+          canonicalValue: res.canonical,
+        },
       };
     }
 
@@ -693,7 +725,13 @@ export function validateAustralianField(
         isValid: res.isValid,
         validationMessage: res.message,
         canonicalValue: res.canonical,
-        validationDetails: { ruleCode: 'AU_ACN_MOD10', ruleName: 'ASIC ACN Modulo-10 Checksum', isValid: res.isValid, message: res.message, canonicalValue: res.canonical },
+        validationDetails: {
+          ruleCode: 'AU_ACN_MOD10',
+          ruleName: 'ASIC ACN Modulo-10 Checksum',
+          isValid: res.isValid,
+          message: res.message,
+          canonicalValue: res.canonical,
+        },
       };
     }
 
@@ -703,7 +741,13 @@ export function validateAustralianField(
         isValid: res.isValid,
         validationMessage: res.message,
         canonicalValue: res.canonical,
-        validationDetails: { ruleCode: 'AU_MEDICARE_MOD10', ruleName: 'Medicare Card Checksum', isValid: res.isValid, message: res.message, canonicalValue: res.canonical },
+        validationDetails: {
+          ruleCode: 'AU_MEDICARE_MOD10',
+          ruleName: 'Medicare Card Checksum',
+          isValid: res.isValid,
+          message: res.message,
+          canonicalValue: res.canonical,
+        },
       };
     }
 
@@ -713,7 +757,13 @@ export function validateAustralianField(
         isValid: res.isValid,
         validationMessage: res.message,
         canonicalValue: res.canonical,
-        validationDetails: { ruleCode: 'AU_CARD_LUHN', ruleName: 'Card Number Luhn Check', isValid: res.isValid, message: res.message, canonicalValue: res.canonical },
+        validationDetails: {
+          ruleCode: 'AU_CARD_LUHN',
+          ruleName: 'Card Number Luhn Check',
+          isValid: res.isValid,
+          message: res.message,
+          canonicalValue: res.canonical,
+        },
       };
     }
 
@@ -734,7 +784,7 @@ export function enforceAustralianFormattingRules(results: ExtractionResult[]): E
   // 1. Detect address state context from residential address or previous address
   let detectedState: string | undefined;
   const addressResult = results.find(
-    (r) => (r.fieldId === 'residential_address' || r.fieldId === 'previous_address') && r.status === 'matched'
+    (r) => (r.fieldId === 'residential_address' || r.fieldId === 'previous_address') && r.status === 'matched',
   );
 
   if (addressResult?.parsedStructure?.state && addressResult.parsedStructure.state !== 'UNKNOWN') {

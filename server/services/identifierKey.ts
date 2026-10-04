@@ -75,11 +75,7 @@ export function isValidIdentifier(kind: IdentifierKind, canonical: string): bool
  * and is surfaced as `triple_checked`. A format failure is reported, never hidden, so a
  * reviewer can see and correct a borderline case.
  */
-export function verificationTier(
-  kind: IdentifierKind,
-  canonical: string,
-  sourceCount: number,
-): VerificationTier {
+export function verificationTier(kind: IdentifierKind, canonical: string, sourceCount: number): VerificationTier {
   if (!canonical || !isValidIdentifier(kind, canonical)) return 'format_fail';
   return sourceCount >= 2 ? 'triple_checked' : 'single_source';
 }

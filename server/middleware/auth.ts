@@ -40,11 +40,7 @@ export function createToken(userId: string, jwtSecret: string): string {
  * Sends 401 for missing/invalid tokens.
  */
 export function createAuthMiddleware(jwtSecret: string) {
-  return function authMiddleware(
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): void {
+  return function authMiddleware(req: Request, res: Response, next: NextFunction): void {
     const authHeader = req.headers.authorization;
 
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -76,11 +72,7 @@ export function createAuthMiddleware(jwtSecret: string) {
  * differently for authenticated vs. anonymous users.
  */
 export function createOptionalAuthMiddleware(jwtSecret: string) {
-  return function optionalAuth(
-    req: Request,
-    _res: Response,
-    next: NextFunction,
-  ): void {
+  return function optionalAuth(req: Request, _res: Response, next: NextFunction): void {
     const authHeader = req.headers.authorization;
 
     if (!authHeader || !authHeader.startsWith('Bearer ')) {

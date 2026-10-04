@@ -28,12 +28,7 @@ const project = path.resolve(__dirname, '../..');
 
 // Unique per run: a leftover directory from an interrupted run can stay locked
 // by Windows, and reusing a fixed path would fail setup before the test starts.
-const tempDir = path.join(
-  project,
-  'node_modules',
-  '.cache',
-  `browser-review-${process.pid}-${Date.now()}`,
-);
+const tempDir = path.join(project, 'node_modules', '.cache', `browser-review-${process.pid}-${Date.now()}`);
 
 /** Playwright and a real Chrome are optional; skip cleanly when missing. */
 async function loadPlaywright() {
@@ -46,9 +41,7 @@ async function loadPlaywright() {
 }
 
 function buildTextPdf(lines) {
-  const contentStream = lines
-    .map((line, i) => `1 0 0 1 50 ${750 - i * 20} Tm (${line}) Tj`)
-    .join('\n');
+  const contentStream = lines.map((line, i) => `1 0 0 1 50 ${750 - i * 20} Tm (${line}) Tj`).join('\n');
   const content = `BT /F1 12 Tf\n${contentStream}\nET`;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -168,29 +161,38 @@ test('browser: reviewer can correct and approve a field, and it persists', async
       'the extracted BSB should be rendered in the document detail page',
     );
 
-    await page.locator('button', { hasText: /Review & Approve/i }).first().click();
+    await page
+      .locator('button', { hasText: /Review & Approve/i })
+      .first()
+      .click();
     await page.waitForTimeout(1000);
 
-    const bsbRow = page.locator('div').filter({ hasText: /^Bank State Branch \(BSB\)/ }).last();
+    const bsbRow = page
+      .locator('div')
+      .filter({ hasText: /^Bank State Branch \(BSB\)/ })
+      .last();
     await bsbRow.locator('button', { hasText: 'Edit' }).first().click();
     const input = page.locator('input[placeholder*="Corrected value"]').first();
     await input.fill('083-004');
     await input.press('Enter');
     await page.waitForTimeout(1000);
 
-    assert.ok(
-      await page.locator('text=083-004').first().isVisible(),
-      'the correction should be rendered',
-    );
+    assert.ok(await page.locator('text=083-004').first().isVisible(), 'the correction should be rendered');
     assert.ok(
       await page.locator('text=/was: 062-000/').first().isVisible(),
       'the superseded extracted value should remain visible, not be destroyed',
     );
 
-    await bsbRow.locator('button', { hasText: /^Approve$/ }).first().click();
+    await bsbRow
+      .locator('button', { hasText: /^Approve$/ })
+      .first()
+      .click();
     await page.waitForTimeout(1000);
     assert.ok(
-      await bsbRow.locator('button', { hasText: /^Approved$/ }).first().isVisible(),
+      await bsbRow
+        .locator('button', { hasText: /^Approved$/ })
+        .first()
+        .isVisible(),
       'the row should show as approved',
     );
 
@@ -210,12 +212,12 @@ test('browser: reviewer can correct and approve a field, and it persists', async
     await page.waitForTimeout(1200);
     await page.locator('text=review-flow.pdf').last().click();
     await page.waitForTimeout(1200);
-    await page.locator('button', { hasText: /Review & Approve/i }).first().click();
+    await page
+      .locator('button', { hasText: /Review & Approve/i })
+      .first()
+      .click();
     await page.waitForTimeout(1000);
-    assert.ok(
-      await page.locator('text=083-004').first().isVisible(),
-      'the correction must survive a full page reload',
-    );
+    assert.ok(await page.locator('text=083-004').first().isVisible(), 'the correction must survive a full page reload');
 
     assert.deepEqual(pageErrors, [], 'the page should load with no errors or failed requests');
   } finally {

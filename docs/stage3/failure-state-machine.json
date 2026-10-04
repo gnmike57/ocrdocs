@@ -3,14 +3,7 @@
   "version": "1.0.0",
   "stage": 3,
   "title": "Architecture Failure Model and State Machine",
-  "states": [
-    "pending",
-    "claimed",
-    "processing",
-    "completed",
-    "failed",
-    "cancelled"
-  ],
+  "states": ["pending", "claimed", "processing", "completed", "failed", "cancelled"],
   "failureTriggers": [
     "upload_interrupted",
     "worker_timeout",
@@ -20,13 +13,7 @@
     "storage_failure",
     "partial_commits"
   ],
-  "cleanupActions": [
-    "unlink_partial",
-    "requeue_job",
-    "mark_poison",
-    "rollback_tx",
-    "reclaim_expired_lease"
-  ],
+  "cleanupActions": ["unlink_partial", "requeue_job", "mark_poison", "rollback_tx", "reclaim_expired_lease"],
   "invariants": {
     "ephemeralMemoryForbidsQueue": true,
     "authoritativeStore": "sqlite_wal",

@@ -98,8 +98,10 @@ test('every result has the required ExtractionResult structure', () => {
     assert.ok(r.category, `Missing category for ${r.fieldId}`);
     assert.equal(typeof r.confidence, 'number');
     assert.ok(r.confidence >= 0 && r.confidence <= 99, `Confidence ${r.confidence} out of [0,99] for ${r.fieldId}`);
-    assert.ok(r.status === 'matched' || r.status === 'missing' || r.status === 'ambiguous',
-      `Invalid status "${r.status}" for ${r.fieldId}`);
+    assert.ok(
+      r.status === 'matched' || r.status === 'missing' || r.status === 'ambiguous',
+      `Invalid status "${r.status}" for ${r.fieldId}`,
+    );
     assert.equal(typeof r.matchIndex, 'number');
     assert.ok(r.regexPattern, `Missing regexPattern for ${r.fieldId}`);
   }
@@ -107,17 +109,19 @@ test('every result has the required ExtractionResult structure', () => {
 
 test('matched fields have extractedValue and matchedAnchor set', () => {
   const results = engine.extractBankFieldsFromText(SAMPLE_TEXT);
-  const matched = results.filter(r => r.status === 'matched');
+  const matched = results.filter((r) => r.status === 'matched');
   assert.ok(matched.length > 0, 'At least some fields should be matched');
   for (const r of matched) {
-    assert.ok(r.extractedValue !== null && r.extractedValue !== undefined,
-      `Matched field ${r.fieldId} should have extractedValue`);
+    assert.ok(
+      r.extractedValue !== null && r.extractedValue !== undefined,
+      `Matched field ${r.fieldId} should have extractedValue`,
+    );
   }
 });
 
 test('missing fields have null extractedValue and zero confidence', () => {
   const results = engine.extractBankFieldsFromText('This is a document with no banking fields at all.');
-  const missing = results.filter(r => r.status === 'missing');
+  const missing = results.filter((r) => r.status === 'missing');
   assert.ok(missing.length > 0, 'Should have missing fields');
   for (const r of missing) {
     assert.equal(r.extractedValue, null);
@@ -129,13 +133,15 @@ test('missing fields have null extractedValue and zero confidence', () => {
 /* ── Specialized extraction: ABN ────────────────────────────── */
 test('extractBankFieldsFromText: valid ABN is matched and passes ATO Modulo-89 validation', () => {
   const results = engine.extractBankFieldsFromText(SAMPLE_TEXT);
-  const abn = results.find(r => r.fieldId === 'abn');
+  const abn = results.find((r) => r.fieldId === 'abn');
   assert.ok(abn, 'ABN field result should be in results');
   assert.equal(abn.status, 'matched');
   assert.ok(abn.extractedValue, 'ABN should have a value');
   assert.equal(abn.isValid, true, 'Valid ABN should pass Mod-89 checksum');
-  assert.ok(abn.validationMessage?.includes('ATO Modulo-89') || abn.validationMessage?.includes('Checksum'),
-    `Validation message should mention checksum: ${abn.validationMessage}`);
+  assert.ok(
+    abn.validationMessage?.includes('ATO Modulo-89') || abn.validationMessage?.includes('Checksum'),
+    `Validation message should mention checksum: ${abn.validationMessage}`,
+  );
   assert.equal(abn.confidence, 99, 'Valid ABN: 98 base + 3 enforce boost = 99');
 });
 
@@ -143,7 +149,7 @@ test('extractBankFieldsFromText: invalid ABN (bad checksum) is flagged as invali
   // 51824753557 — same as valid ABN but last digit changed, breaks checksum
   const textWithBadAbn = 'Employer ABN: 51824753557';
   const results = engine.extractBankFieldsFromText(textWithBadAbn);
-  const abn = results.find(r => r.fieldId === 'abn');
+  const abn = results.find((r) => r.fieldId === 'abn');
   assert.ok(abn);
   assert.equal(abn.status, 'ambiguous', 'a checksum-failed ABN must never be a confident match');
   assert.equal(abn.isValid, false, 'Invalid ABN checksum should fail validation');
@@ -153,7 +159,7 @@ test('extractBankFieldsFromText: invalid ABN (bad checksum) is flagged as invali
 /* ── Specialized extraction: BSB ──────────────────────────────── */
 test('extractBankFieldsFromText: BSB is matched and resolved to APRA institution', () => {
   const results = engine.extractBankFieldsFromText(SAMPLE_TEXT);
-  const bsb = results.find(r => r.fieldId === 'bsb');
+  const bsb = results.find((r) => r.fieldId === 'bsb');
   assert.ok(bsb, 'BSB field result should be in results');
   assert.equal(bsb.status, 'matched');
   assert.ok(bsb.extractedValue, 'BSB should have a value');
@@ -166,7 +172,7 @@ test('extractBankFieldsFromText: BSB without nearby anchor still matched from fi
   // BSB number without "BSB" or "branch" keyword nearby — engine falls back to first match
   const text = 'Account and Routing Info 062-299 and 063-345';
   const results = engine.extractBankFieldsFromText(text);
-  const bsb = results.find(r => r.fieldId === 'bsb');
+  const bsb = results.find((r) => r.fieldId === 'bsb');
   assert.ok(bsb);
   assert.equal(bsb.status, 'ambiguous', 'unanchored BSB-shaped digits need review');
   assert.ok(bsb.extractedValue);
@@ -176,18 +182,18 @@ test('extractBankFieldsFromText: BSB without nearby anchor still matched from fi
 /* ── Specialized extraction: Postcode ─────────────────────────── */
 test('extractBankFieldsFromText: postcode is matched with state context', () => {
   const results = engine.extractBankFieldsFromText(SAMPLE_TEXT);
-  const pc = results.find(r => r.fieldId === 'postcode');
+  const pc = results.find((r) => r.fieldId === 'postcode');
   assert.ok(pc, 'Postcode field result should be in results');
   assert.equal(pc.status, 'matched');
   assert.ok(pc.extractedValue, 'Postcode should have a value');
   assert.match(pc.matchedAnchor, /AU Postcode Pattern/i);
-  assert.equal(pc.extractedValue, "2601", "postcode after the ACT token, not the later NSW 2000");
+  assert.equal(pc.extractedValue, '2601', 'postcode after the ACT token, not the later NSW 2000');
 });
 
 /* ── Specialized extraction: DOB ──────────────────────────────── */
 test('extractBankFieldsFromText: DOB matched and validated', () => {
   const results = engine.extractBankFieldsFromText(SAMPLE_TEXT);
-  const dob = results.find(r => r.fieldId === 'date_of_birth');
+  const dob = results.find((r) => r.fieldId === 'date_of_birth');
   assert.ok(dob, 'DOB field result should be in results');
   assert.equal(dob.status, 'matched');
   assert.ok(dob.extractedValue, 'DOB should have a value');
@@ -197,7 +203,7 @@ test('extractBankFieldsFromText: DOB matched and validated', () => {
 /* ── Specialized extraction: Mobile ──────────────────────────── */
 test('extractBankFieldsFromText: mobile number matched and canonicalized', () => {
   const results = engine.extractBankFieldsFromText(SAMPLE_TEXT);
-  const mobile = results.find(r => r.fieldId === 'mobile_number');
+  const mobile = results.find((r) => r.fieldId === 'mobile_number');
   assert.ok(mobile, 'Mobile field result should be in results');
   assert.equal(mobile.status, 'matched');
   assert.ok(mobile.extractedValue, 'Mobile should have a value');
@@ -207,30 +213,37 @@ test('extractBankFieldsFromText: mobile number matched and canonicalized', () =>
 /* ── Field disambiguation ──────────────────────────────────────── */
 test('residential_address vs previous_address: disambiguation does not cross-match', () => {
   const results = engine.extractBankFieldsFromText(SAMPLE_TEXT);
-  const resAddr = results.find(r => r.fieldId === 'residential_address');
-  const prevAddr = results.find(r => r.fieldId === 'previous_address');
+  const resAddr = results.find((r) => r.fieldId === 'residential_address');
+  const prevAddr = results.find((r) => r.fieldId === 'previous_address');
 
   assert.ok(resAddr, 'residential_address result should exist');
   assert.ok(prevAddr, 'previous_address result should exist');
 
   if (resAddr.status === 'matched' && prevAddr.status === 'matched') {
-    assert.notEqual(resAddr.extractedValue, prevAddr.extractedValue,
-      'Residential and previous addresses must be different values');
+    assert.notEqual(
+      resAddr.extractedValue,
+      prevAddr.extractedValue,
+      'Residential and previous addresses must be different values',
+    );
   }
 });
 
 test('given_names vs employer: corporate entity filtered from personal name', () => {
   const results = engine.extractBankFieldsFromText(SAMPLE_TEXT);
-  const givenNames = results.find(r => r.fieldId === 'given_names');
-  const familyName = results.find(r => r.fieldId === 'family_name');
+  const givenNames = results.find((r) => r.fieldId === 'given_names');
+  const familyName = results.find((r) => r.fieldId === 'family_name');
 
   if (givenNames?.status === 'matched') {
-    assert.ok(!givenNames.extractedValue?.toLowerCase().includes('techcorp'),
-      'Given names should not be the employer name TechCorp');
+    assert.ok(
+      !givenNames.extractedValue?.toLowerCase().includes('techcorp'),
+      'Given names should not be the employer name TechCorp',
+    );
   }
   if (familyName?.status === 'matched') {
-    assert.ok(!familyName.extractedValue?.toLowerCase().includes('techcorp'),
-      'Family name should not be the employer name TechCorp');
+    assert.ok(
+      !familyName.extractedValue?.toLowerCase().includes('techcorp'),
+      'Family name should not be the employer name TechCorp',
+    );
   }
 });
 
@@ -276,7 +289,7 @@ test('extractBankFieldsFromText: empty string does not throw and returns 100 mis
 test('extractBankFieldsFromText: whitespace-only text does not throw', () => {
   const results = engine.extractBankFieldsFromText('   \n\n\t  ');
   assert.equal(results.length, 100);
-  assert.ok(results.every(r => r.status === 'missing' || r.status === 'matched'));
+  assert.ok(results.every((r) => r.status === 'missing' || r.status === 'matched'));
 });
 
 test('extractBankFieldsFromText: very long text does not throw', () => {
@@ -299,7 +312,7 @@ test('extractBankFieldsFromText: results are deterministic (same input → same 
 
 test('extractBankFieldsFromText: fieldIds are unique across all 100 results', () => {
   const results = engine.extractBankFieldsFromText(SAMPLE_TEXT);
-  const ids = results.map(r => r.fieldId);
+  const ids = results.map((r) => r.fieldId);
   const uniqueIds = new Set(ids);
   assert.equal(uniqueIds.size, ids.length, 'All fieldIds should be unique');
 });
@@ -308,13 +321,13 @@ test('extractBankFieldsFromText: fieldIds are unique across all 100 results', ()
 test('matched validated fields carry canonicalValue after enforcement', () => {
   const results = engine.extractBankFieldsFromText(SAMPLE_TEXT);
 
-  const abn = results.find(r => r.fieldId === 'abn');
+  const abn = results.find((r) => r.fieldId === 'abn');
   if (abn?.status === 'matched') {
     assert.ok(abn.canonicalValue, 'Validated ABN should have canonicalValue');
     assert.match(abn.canonicalValue, /^\d{2} \d{3} \d{3} \d{3}$/);
   }
 
-  const dob = results.find(r => r.fieldId === 'date_of_birth');
+  const dob = results.find((r) => r.fieldId === 'date_of_birth');
   if (dob?.status === 'matched') {
     assert.ok(dob.canonicalValue, 'Validated DOB should have canonicalValue');
     assert.match(dob.canonicalValue, /^\d{2}\/\d{2}\/\d{4}$/);
@@ -324,7 +337,7 @@ test('matched validated fields carry canonicalValue after enforcement', () => {
 /* ── Summary statistics ───────────────────────────────────────── */
 test('extractBankFieldsFromText: at least 25% of fields are matched on rich sample', () => {
   const results = engine.extractBankFieldsFromText(SAMPLE_TEXT);
-  const matched = results.filter(r => r.status === 'matched');
+  const matched = results.filter((r) => r.status === 'matched');
   const pct = (matched.length / results.length) * 100;
   assert.ok(pct >= 25, `Expected >=25% match rate, got ${pct.toFixed(1)}% (${matched.length}/${results.length})`);
 });

@@ -93,9 +93,7 @@ test('Stage 6 — Build and startup corrections test suite', async (t) => {
           PORT: '3000',
         }),
       (err) =>
-        err instanceof envMod.EnvValidationError &&
-        err.exitCode === 1 &&
-        err.issues.some((i) => /JWT_SECRET/i.test(i)),
+        err instanceof envMod.EnvValidationError && err.exitCode === 1 && err.issues.some((i) => /JWT_SECRET/i.test(i)),
     );
   });
 
@@ -146,9 +144,7 @@ test('Stage 6 — Build and startup corrections test suite', async (t) => {
     }
 
     // Explicit redaction path if a secret sneaks into an issue string
-    const leaked = new envMod.EnvValidationError([
-      `JWT_SECRET=${secret} is invalid`,
-    ]);
+    const leaked = new envMod.EnvValidationError([`JWT_SECRET=${secret} is invalid`]);
     assert.equal(leaked.message.includes(secret), false);
     assert.match(leaked.message, /REDACTED|JWT_SECRET/);
   });
@@ -172,11 +168,7 @@ test('Stage 6 — Build and startup corrections test suite', async (t) => {
       assert.ok(listenError, 'listen must fail when port is bound');
       assert.equal(listenError.code, 'EADDRINUSE');
 
-      const message = shutdownMod.formatListenError(
-        listenError,
-        occupied.port,
-        '127.0.0.1',
-      );
+      const message = shutdownMod.formatListenError(listenError, occupied.port, '127.0.0.1');
       assert.match(message, /EADDRINUSE/);
       assert.match(message, new RegExp(String(occupied.port)));
       assert.match(message, /Exiting with code 1/);
@@ -316,9 +308,7 @@ test('Stage 6 — Build and startup corrections test suite', async (t) => {
   await t.test('Negative mutation: invalid NODE_ENV rejected', () => {
     assert.throws(
       () => envMod.loadAndValidateEnv({ NODE_ENV: 'staging' }),
-      (err) =>
-        err instanceof envMod.EnvValidationError &&
-        err.issues.some((i) => /NODE_ENV/i.test(i)),
+      (err) => err instanceof envMod.EnvValidationError && err.issues.some((i) => /NODE_ENV/i.test(i)),
     );
   });
 });

@@ -32,11 +32,7 @@ export class EnvValidationError extends Error {
   }
 }
 
-const SECRET_ENV_NAMES = new Set([
-  'JWT_SECRET',
-  'GEMINI_API_KEY',
-  'DGX_WORKER_TOKEN',
-]);
+const SECRET_ENV_NAMES = new Set(['JWT_SECRET', 'GEMINI_API_KEY', 'DGX_WORKER_TOKEN']);
 
 const DEFAULT_PORT = 3000;
 const DEFAULT_HOST = '0.0.0.0';
@@ -60,9 +56,7 @@ function parseNodeEnv(raw: string | undefined): NodeEnvironment {
   if (value === 'development' || value === 'production' || value === 'test') {
     return value;
   }
-  throw new EnvValidationError([
-    `NODE_ENV must be one of development|production|test (received non-enum value)`,
-  ]);
+  throw new EnvValidationError([`NODE_ENV must be one of development|production|test (received non-enum value)`]);
 }
 
 function parsePort(raw: string | undefined): number {
@@ -71,24 +65,16 @@ function parsePort(raw: string | undefined): number {
   }
   const trimmed = String(raw).trim();
   if (!/^\d+$/.test(trimmed)) {
-    throw new EnvValidationError([
-      `PORT must be an integer between 1 and 65535 (received non-numeric value)`,
-    ]);
+    throw new EnvValidationError([`PORT must be an integer between 1 and 65535 (received non-numeric value)`]);
   }
   const port = Number.parseInt(trimmed, 10);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new EnvValidationError([
-      `PORT must be an integer between 1 and 65535 (received out-of-range value)`,
-    ]);
+    throw new EnvValidationError([`PORT must be an integer between 1 and 65535 (received out-of-range value)`]);
   }
   return port;
 }
 
-function parsePositiveInt(
-  raw: string | undefined,
-  field: string,
-  fallback: number,
-): number {
+function parsePositiveInt(raw: string | undefined, field: string, fallback: number): number {
   if (raw === undefined || raw === '') {
     return fallback;
   }
@@ -103,12 +89,7 @@ function parsePositiveInt(
   return value;
 }
 
-function parseRequiredPath(
-  raw: string | undefined,
-  field: string,
-  fallback: string,
-  nodeEnv: NodeEnvironment,
-): string {
+function parseRequiredPath(raw: string | undefined, field: string, fallback: string, nodeEnv: NodeEnvironment): string {
   if (raw === undefined || raw.trim() === '') {
     if (nodeEnv === 'production' && !fallback) {
       throw new EnvValidationError([`${field} is required in production`]);
@@ -122,23 +103,16 @@ function parseRequiredPath(
   return value;
 }
 
-function parseJwtSecret(
-  raw: string | undefined,
-  nodeEnv: NodeEnvironment,
-): string | undefined {
+function parseJwtSecret(raw: string | undefined, nodeEnv: NodeEnvironment): string | undefined {
   if (raw === undefined || raw.trim() === '') {
     if (nodeEnv === 'production') {
-      throw new EnvValidationError([
-        'JWT_SECRET is required in production (minimum 16 characters)',
-      ]);
+      throw new EnvValidationError(['JWT_SECRET is required in production (minimum 16 characters)']);
     }
     return undefined;
   }
   const value = raw.trim();
   if (value.length < MIN_JWT_SECRET_LENGTH) {
-    throw new EnvValidationError([
-      `JWT_SECRET must be at least ${MIN_JWT_SECRET_LENGTH} characters`,
-    ]);
+    throw new EnvValidationError([`JWT_SECRET must be at least ${MIN_JWT_SECRET_LENGTH} characters`]);
   }
   return value;
 }
@@ -147,9 +121,7 @@ function parseJwtSecret(
  * Load and validate process environment. Throws EnvValidationError (exitCode 1)
  * on invalid or missing required settings. Never includes secret values in messages.
  */
-export function loadAndValidateEnv(
-  source: NodeJS.ProcessEnv = process.env,
-): LoadedEnvConfig {
+export function loadAndValidateEnv(source: NodeJS.ProcessEnv = process.env): LoadedEnvConfig {
   const issues: string[] = [];
   let nodeEnv: NodeEnvironment = 'development';
   let port = DEFAULT_PORT;
@@ -185,12 +157,7 @@ export function loadAndValidateEnv(
   }
 
   try {
-    databasePath = parseRequiredPath(
-      source.DATABASE_PATH,
-      'DATABASE_PATH',
-      DEFAULT_DATABASE_PATH,
-      nodeEnv,
-    );
+    databasePath = parseRequiredPath(source.DATABASE_PATH, 'DATABASE_PATH', DEFAULT_DATABASE_PATH, nodeEnv);
   } catch (err) {
     if (err instanceof EnvValidationError) {
       issues.push(...err.issues);
@@ -200,12 +167,7 @@ export function loadAndValidateEnv(
   }
 
   try {
-    storageRoot = parseRequiredPath(
-      source.STORAGE_ROOT,
-      'STORAGE_ROOT',
-      DEFAULT_STORAGE_ROOT,
-      nodeEnv,
-    );
+    storageRoot = parseRequiredPath(source.STORAGE_ROOT, 'STORAGE_ROOT', DEFAULT_STORAGE_ROOT, nodeEnv);
   } catch (err) {
     if (err instanceof EnvValidationError) {
       issues.push(...err.issues);

@@ -8,20 +8,49 @@ import * as esbuild from 'esbuild';
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const built = await esbuild.build({
   entryPoints: [path.join(project, 'server/services/vlmFieldMerge.ts')],
-  bundle: true, write: false, format: 'esm', platform: 'node',
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node',
 });
 const m = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 
 // Minimal regex-result fixtures; toField mirrors server.ts toExtractedField.
 const res = (fieldId, value, extra = {}) => ({
-  fieldId, fieldName: fieldId, category: 'identity', matchedAnchor: null, extractedValue: value,
-  confidence: value ? 0.8 : 0, matchIndex: 0, regexPattern: '', status: value ? 'matched' : 'missing', ...extra,
+  fieldId,
+  fieldName: fieldId,
+  category: 'identity',
+  matchedAnchor: null,
+  extractedValue: value,
+  confidence: value ? 0.8 : 0,
+  matchIndex: 0,
+  regexPattern: '',
+  status: value ? 'matched' : 'missing',
+  ...extra,
 });
 const toField = (r) => ({
-  name: r.fieldName, value: r.extractedValue, confidence: r.confidence, sourceSection: null,
-  validated: false, validationStatus: 'pending', correctedValue: null, approved: false, category: r.category,
+  name: r.fieldName,
+  value: r.extractedValue,
+  confidence: r.confidence,
+  sourceSection: null,
+  validated: false,
+  validationStatus: 'pending',
+  correctedValue: null,
+  approved: false,
+  category: r.category,
 });
-const vf = (name, value, o = {}) => ({ name, value, source: 'handwriting', confidence: 0.85, digitsVerified: true, evidence: '', subject: 'applicant', section: '', entry: 1, ...o });
+const vf = (name, value, o = {}) => ({
+  name,
+  value,
+  source: 'handwriting',
+  confidence: 0.85,
+  digitsVerified: true,
+  evidence: '',
+  subject: 'applicant',
+  section: '',
+  entry: 1,
+  ...o,
+});
 const byName = (fields, name) => fields.find((f) => f.name === name);
 
 test('a field the regex missed takes the Qwen value and stays pending for review', () => {
@@ -33,7 +62,11 @@ test('a field the regex missed takes the Qwen value and stays pending for review
 });
 
 test('agreeing readers raise confidence and change nothing else', () => {
-  const out = m.mergeVlmFields([res('family_name', 'NGUYEN')], [vf('family_name', 'Nguyen', { confidence: 0.95 })], toField);
+  const out = m.mergeVlmFields(
+    [res('family_name', 'NGUYEN')],
+    [vf('family_name', 'Nguyen', { confidence: 0.95 })],
+    toField,
+  );
   const f = byName(out, 'family_name');
   assert.equal(f.value, 'NGUYEN');
   assert.equal(f.confidence, 0.95);
@@ -64,22 +97,34 @@ test('form label text and wrong-shape values are rejected', () => {
 });
 
 test('the drivers_licence_number alias maps to drivers_licence', () => {
-  const out = m.mergeVlmFields([res('drivers_licence', null)], [vf('drivers_licence_number', '12345678', { source: 'print' })], toField);
+  const out = m.mergeVlmFields(
+    [res('drivers_licence', null)],
+    [vf('drivers_licence_number', '12345678', { source: 'print' })],
+    toField,
+  );
   assert.equal(byName(out, 'drivers_licence').value, '12345678');
 });
 
 test('account number fills its catalogue field; the tax file number, which the catalogue lacks, is appended as an unvalidated extra', () => {
-  const out = m.mergeVlmFields([res('bsb', null), res('account_number', null)], [vf('account_number', '12345678'), vf('tax_file_number', '123456782', { digitsVerified: false })], toField);
+  const out = m.mergeVlmFields(
+    [res('bsb', null), res('account_number', null)],
+    [vf('account_number', '12345678'), vf('tax_file_number', '123456782', { digitsVerified: false })],
+    toField,
+  );
   const acct = byName(out, 'account_number');
   const tfn = byName(out, 'Tax File Number');
   assert.equal(acct.value, '12345678');
-  assert.equal(out.filter(f => /account/i.test(f.name)).length, 1, 'no duplicate Account Number field');
+  assert.equal(out.filter((f) => /account/i.test(f.name)).length, 1, 'no duplicate Account Number field');
   assert.equal(tfn.value, '123456782');
   assert.equal(tfn.validationStatus, 'warning');
 });
 
 test('the highest-confidence reading of a field wins over a weaker duplicate', () => {
-  const out = m.mergeVlmFields([res('family_name', null)], [vf('family_name', 'Low', { confidence: 0.4 }), vf('family_name', 'High', { confidence: 0.9 })], toField);
+  const out = m.mergeVlmFields(
+    [res('family_name', null)],
+    [vf('family_name', 'Low', { confidence: 0.4 }), vf('family_name', 'High', { confidence: 0.9 })],
+    toField,
+  );
   assert.equal(byName(out, 'family_name').value, 'High');
 });
 
@@ -110,38 +155,56 @@ test('parseVlmFields keeps only well-formed entries, clamps confidence and caps 
 // ---- whose detail is it -------------------------------------------------------------------------------------------
 test('parents details never fill the applicant slot; entries pair each parent with their job', () => {
   const regex = [res('given_names', 'John'), res('occupation_industry', null)];
-  const out = m.mergeVlmFields(regex, [
-    vf('given_names', 'John', { subject: 'applicant', section: 'Your details' }),
-    vf('given_names', 'John', { subject: 'parent', section: 'Parents details', entry: 1, confidence: 0.8 }),
-    vf('given_names', 'Mary', { subject: 'parent', section: 'Parents details', entry: 2, confidence: 0.8 }),
-    vf('occupation', 'boilermaker', { subject: 'parent', section: 'Parents details', entry: 1, confidence: 0.8 }),
-    vf('occupation', 'nurse', { subject: 'parent', section: 'Parents details', entry: 2, confidence: 0.8 }),
-  ], toField);
+  const out = m.mergeVlmFields(
+    regex,
+    [
+      vf('given_names', 'John', { subject: 'applicant', section: 'Your details' }),
+      vf('given_names', 'John', { subject: 'parent', section: 'Parents details', entry: 1, confidence: 0.8 }),
+      vf('given_names', 'Mary', { subject: 'parent', section: 'Parents details', entry: 2, confidence: 0.8 }),
+      vf('occupation', 'boilermaker', { subject: 'parent', section: 'Parents details', entry: 1, confidence: 0.8 }),
+      vf('occupation', 'nurse', { subject: 'parent', section: 'Parents details', entry: 2, confidence: 0.8 }),
+    ],
+    toField,
+  );
   assert.equal(byName(out, 'given_names').value, 'John');
-  assert.equal(byName(out, 'given_names').validationStatus, 'pending', 'applicant reading agrees with regex: no warning');
+  assert.equal(
+    byName(out, 'given_names').validationStatus,
+    'pending',
+    'applicant reading agrees with regex: no warning',
+  );
   assert.equal(byName(out, 'Parent 1: Given Names').value, 'John');
   assert.equal(byName(out, 'Parent 2: Given Names').value, 'Mary');
   assert.equal(byName(out, 'Parent 1: Occupation').value, 'boilermaker');
   assert.equal(byName(out, 'Parent 2: Occupation').value, 'nurse');
-  assert.equal(byName(out, 'occupation_industry').value, null, "a parent's job must not become the applicant's occupation");
+  assert.equal(
+    byName(out, 'occupation_industry').value,
+    null,
+    "a parent's job must not become the applicant's occupation",
+  );
   assert.match(byName(out, 'Parent 2: Given Names').sourceSection, /Parents details/);
 });
 
 test("a regex hit that is really the parent's value is downgraded, and the applicant's own reading replaces it", () => {
   const regex = [res('given_names', 'Mary')];
-  const out = m.mergeVlmFields(regex, [
-    vf('given_names', 'John', { subject: 'applicant', section: 'Your details' }),
-    vf('given_names', 'Mary', { subject: 'parent', section: 'Parents details', entry: 2 }),
-  ], toField);
+  const out = m.mergeVlmFields(
+    regex,
+    [
+      vf('given_names', 'John', { subject: 'applicant', section: 'Your details' }),
+      vf('given_names', 'Mary', { subject: 'parent', section: 'Parents details', entry: 2 }),
+    ],
+    toField,
+  );
   const f = byName(out, 'given_names');
   assert.equal(f.value, 'John');
   assert.equal(f.validationStatus, 'warning');
 });
 
 test("with no applicant reading, a regex value that matches only a parent's is flagged", () => {
-  const out = m.mergeVlmFields([res('given_names', 'Mary')], [
-    vf('given_names', 'Mary', { subject: 'parent', section: 'Parents details', entry: 2 }),
-  ], toField);
+  const out = m.mergeVlmFields(
+    [res('given_names', 'Mary')],
+    [vf('given_names', 'Mary', { subject: 'parent', section: 'Parents details', entry: 2 })],
+    toField,
+  );
   const f = byName(out, 'given_names');
   assert.equal(f.value, 'Mary');
   assert.equal(f.validationStatus, 'warning');
@@ -150,7 +213,11 @@ test("with no applicant reading, a regex value that matches only a parent's is f
 });
 
 test('an unstated owner fills the slot but is always flagged for review', () => {
-  const out = m.mergeVlmFields([res('family_name', null)], [vf('family_name', 'Nguyen', { subject: 'unknown' })], toField);
+  const out = m.mergeVlmFields(
+    [res('family_name', null)],
+    [vf('family_name', 'Nguyen', { subject: 'unknown' })],
+    toField,
+  );
   const f = byName(out, 'family_name');
   assert.equal(f.value, 'Nguyen');
   assert.equal(f.validationStatus, 'warning');
@@ -158,7 +225,11 @@ test('an unstated owner fills the slot but is always flagged for review', () => 
 });
 
 test("other people's label text is rejected too", () => {
-  const out = m.mergeVlmFields([res('given_names', null)], [vf('given_names', 'Given names (in full)', { subject: 'parent', entry: 1 })], toField);
+  const out = m.mergeVlmFields(
+    [res('given_names', null)],
+    [vf('given_names', 'Given names (in full)', { subject: 'parent', entry: 1 })],
+    toField,
+  );
   assert.equal(out.length, 1);
 });
 
@@ -179,7 +250,11 @@ test('parseDocumentType accepts only the known taxonomy', () => {
 
 // ---- agent verdicts and review info --------------------------------------------------------------------------------
 test('an unresolved agent verdict is always a warning with lowered confidence, whatever else agreed', () => {
-  const out = m.mergeVlmFields([res('family_name', 'Lee')], [vf('family_name', 'Lee', { agent: 'unresolved', agentReasoning: 'smudged' })], toField);
+  const out = m.mergeVlmFields(
+    [res('family_name', 'Lee')],
+    [vf('family_name', 'Lee', { agent: 'unresolved', agentReasoning: 'smudged' })],
+    toField,
+  );
   const f = byName(out, 'family_name');
   assert.equal(f.validationStatus, 'warning');
   assert.ok(f.confidence <= 0.5);
@@ -187,17 +262,29 @@ test('an unresolved agent verdict is always a warning with lowered confidence, w
 });
 
 test('a corrected verdict is noted with the original value and confirmed is noted too', () => {
-  const corrected = m.mergeVlmFields([res('bsb', null)], [vf('bsb', '062-000', { agent: 'corrected', originalValue: '062-999', agentReasoning: 'chandra read it' })], toField);
+  const corrected = m.mergeVlmFields(
+    [res('bsb', null)],
+    [vf('bsb', '062-000', { agent: 'corrected', originalValue: '062-999', agentReasoning: 'chandra read it' })],
+    toField,
+  );
   assert.match(byName(corrected, 'bsb').sourceSection, /Agent corrected "062-999" to "062-000": chandra read it/);
-  const confirmed = m.mergeVlmFields([res('family_name', 'Lee')], [vf('family_name', 'Lee', { agent: 'confirmed' })], toField);
+  const confirmed = m.mergeVlmFields(
+    [res('family_name', 'Lee')],
+    [vf('family_name', 'Lee', { agent: 'confirmed' })],
+    toField,
+  );
   assert.match(byName(confirmed, 'family_name').sourceSection, /Agent confirmed/);
 });
 
 test("agent verdicts on other people's fields and extras are annotated as well", () => {
-  const out = m.mergeVlmFields([res('given_names', null), res('account_number', null)], [
-    vf('given_names', 'Mary', { subject: 'parent', entry: 2, agent: 'unresolved' }),
-    vf('tax_file_number', '123456782', { agent: 'unresolved' }),
-  ], toField);
+  const out = m.mergeVlmFields(
+    [res('given_names', null), res('account_number', null)],
+    [
+      vf('given_names', 'Mary', { subject: 'parent', entry: 2, agent: 'unresolved' }),
+      vf('tax_file_number', '123456782', { agent: 'unresolved' }),
+    ],
+    toField,
+  );
   assert.equal(byName(out, 'Parent 2: Given Names').validationStatus, 'warning');
   assert.equal(byName(out, 'Tax File Number').validationStatus, 'warning');
 });
@@ -216,7 +303,10 @@ test('parseReview rebuilds flags, verdicts and the S2 decision from untrusted in
   assert.equal(m.parseReview({ flags: [], verdicts: [] }), undefined);
   const r = m.parseReview({
     flags: [{ code: 'DIGITS_NOT_READ', detail: 'x', page: 1, field: 'bsb' }, { detail: 'no code' }, 7],
-    verdicts: [{ page: 1, field: 'bsb', verdict: 'unresolved', value: 'v', reasoning: 'r', downgraded: true }, { field: 'x', verdict: 'maybe' }],
+    verdicts: [
+      { page: 1, field: 'bsb', verdict: 'unresolved', value: 'v', reasoning: 'r', downgraded: true },
+      { field: 'x', verdict: 'maybe' },
+    ],
     s2: { cleared: true, reason: 'plain', auditSampled: false, extra: 'ignored' },
   });
   assert.equal(r.flags.length, 1);
@@ -230,7 +320,18 @@ test('parseReview rebuilds flags, verdicts and the S2 decision from untrusted in
 
 // ---- two sources: origin and the value the other source read --------------------------------------------------------
 test('notes say which source read the value and what the other source read instead', () => {
-  const out = m.mergeVlmFields([res('bsb', null)], [vf('bsb', '062-000', { origin: 'llamaparse', alternateValue: '062-999', alternateSource: 'qwen', evidence: '062-000' })], toField);
+  const out = m.mergeVlmFields(
+    [res('bsb', null)],
+    [
+      vf('bsb', '062-000', {
+        origin: 'llamaparse',
+        alternateValue: '062-999',
+        alternateSource: 'qwen',
+        evidence: '062-000',
+      }),
+    ],
+    toField,
+  );
   const f = byName(out, 'bsb');
   assert.match(f.sourceSection, /^LlamaParse \(handwriting\)/);
   assert.match(f.sourceSection, /The qwen read "062-999" instead/);

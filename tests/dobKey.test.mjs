@@ -33,9 +33,16 @@ test('canonicalDob - same date written differently collapses to one key', () => 
 test('canonicalDob - different dates never share a key', () => {
   const seen = new Map();
   const values = [
-    '24/11/1963', '24 NOV 1963', '11/12/1963', '11 DEC 1963',
-    '03/12/1995', '3 Dec 1995', '29/03/1988', '29 MAR 1988',
-    '28/02/1968', '28 FEB 1968',
+    '24/11/1963',
+    '24 NOV 1963',
+    '11/12/1963',
+    '11 DEC 1963',
+    '03/12/1995',
+    '3 Dec 1995',
+    '29/03/1988',
+    '29 MAR 1988',
+    '28/02/1968',
+    '28 FEB 1968',
   ];
   for (const value of values) {
     const key = canonicalDob(value);
@@ -82,13 +89,25 @@ test('canonicalDob - unparseable and empty values never throw and stay distinct'
 
 test('isReliableDob rejects prose, multiple dates, and impossible dates', () => {
   for (const value of [
-    'not a date', 'Unknown.Unknown.Unknown', 'name unavailable',
-    '14/06/1988; 14/06/1983', '99/99/9999', '02/31/1990', '',
-  ]) assert.equal(isReliableDob(value), false, value);
+    'not a date',
+    'Unknown.Unknown.Unknown',
+    'name unavailable',
+    '14/06/1988; 14/06/1983',
+    '99/99/9999',
+    '02/31/1990',
+    '',
+  ])
+    assert.equal(isReliableDob(value), false, value);
   for (const value of [
-    '14/06/1988', '24/11/1963', '09/02/1991', '1988-06-14',
-    '24 NOV 1963', 'November 24, 1963', '14/06/88',
-  ]) assert.equal(isReliableDob(value), true, value);
+    '14/06/1988',
+    '24/11/1963',
+    '09/02/1991',
+    '1988-06-14',
+    '24 NOV 1963',
+    'November 24, 1963',
+    '14/06/88',
+  ])
+    assert.equal(isReliableDob(value), true, value);
 });
 
 test('canonicalDob - two-digit year forms canonicalize when the day is provable', () => {
@@ -111,4 +130,3 @@ test('isPlausibleIdentityDob gates junk birth dates that would manufacture ident
   assert.equal(isPlausibleIdentityDob(`01/01/${youngest + 1}`), false);
   assert.equal(isPlausibleIdentityDob('01/01/1899'), false);
 });
-

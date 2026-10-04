@@ -20,9 +20,7 @@ import { resolve, extname, join } from 'path';
 import type { Request } from 'express';
 import type { RequestHandler } from 'express';
 
-const STORAGE_ROOT = resolve(
-  process.env.STORAGE_ROOT || 'storage/private',
-);
+const STORAGE_ROOT = resolve(process.env.STORAGE_ROOT || 'storage/private');
 
 /** MIME types accepted by the OCR engine's file-type dispatch. */
 const ALLOWED_MIME_TYPES = new Set([
@@ -48,8 +46,19 @@ const ALLOWED_MIME_TYPES = new Set([
  * (`.final` is an internal raw-text interchange format, not a user upload).
  */
 const SUPPORTED_EXTENSIONS = new Set([
-  'pdf', 'jpg', 'jpeg', 'png', 'bmp', 'tiff', 'tif', 'webp',
-  'docx', 'rtf', 'xml', 'txt', 'json',
+  'pdf',
+  'jpg',
+  'jpeg',
+  'png',
+  'bmp',
+  'tiff',
+  'tif',
+  'webp',
+  'docx',
+  'rtf',
+  'xml',
+  'txt',
+  'json',
 ]);
 
 const DEFAULT_FILE_SIZE_LIMIT = 50 * 1024 * 1024; // 50 MB
@@ -74,11 +83,7 @@ function generateFilename(
 }
 
 const storage = multer.diskStorage({
-  destination: (
-    _req: Request,
-    _file: Express.Multer.File,
-    cb: (error: Error | null, destination: string) => void,
-  ) => {
+  destination: (_req: Request, _file: Express.Multer.File, cb: (error: Error | null, destination: string) => void) => {
     ensureStorageDir();
     cb(null, STORAGE_ROOT);
   },
@@ -89,11 +94,7 @@ const storage = multer.diskStorage({
  * File filter — accept when MIME OR extension is supported; reject everything
  * else (notably legacy Office binaries) with an actionable message.
  */
-function fileFilter(
-  _req: Request,
-  file: Express.Multer.File,
-  cb: multer.FileFilterCallback,
-): void {
+function fileFilter(_req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback): void {
   const ext = extname(file.originalname).toLowerCase().replace(/^\./, '') || '';
   const byMime = ALLOWED_MIME_TYPES.has(file.mimetype);
   const byExt = ext ? SUPPORTED_EXTENSIONS.has(ext) : false;
@@ -153,9 +154,7 @@ export const upload = multer({
  * route, and the rest of the batch is unaffected because multer skips
  * (rather than aborts on) a `cb(null, false)` file.
  */
-export const LEGACY_OFFICE_EXTENSIONS = new Set([
-  'doc', 'xls', 'xlsx', 'ppt', 'pptx',
-]);
+export const LEGACY_OFFICE_EXTENSIONS = new Set(['doc', 'xls', 'xlsx', 'ppt', 'pptx']);
 
 export function isLegacyOfficeBinary(originalname: string): boolean {
   const ext = extname(originalname).toLowerCase().replace(/^\./, '') || '';
@@ -167,11 +166,7 @@ export function skippedUploads(req: Request): string[] {
   return (req as Request & { skippedUploads?: string[] }).skippedUploads ?? [];
 }
 
-function bulkFileFilter(
-  req: Request,
-  file: Express.Multer.File,
-  cb: multer.FileFilterCallback,
-): void {
+function bulkFileFilter(req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback): void {
   if (isLegacyOfficeBinary(file.originalname)) {
     const r = req as Request & { skippedUploads?: string[] };
     (r.skippedUploads ??= []).push(file.originalname);

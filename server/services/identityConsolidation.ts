@@ -38,12 +38,19 @@ function levenshteinAtMostOne(a: string, b: string): boolean {
   let j = 0;
   let edits = 0;
   while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) { i += 1; j += 1; continue; }
+    if (a[i] === b[j]) {
+      i += 1;
+      j += 1;
+      continue;
+    }
     edits += 1;
     if (edits > 1) return false;
     if (a.length > b.length) i += 1;
     else if (b.length > a.length) j += 1;
-    else { i += 1; j += 1; }
+    else {
+      i += 1;
+      j += 1;
+    }
   }
   return edits + (a.length - i) + (b.length - j) <= 1;
 }
@@ -107,7 +114,10 @@ export interface NameParts {
 function resplitSlashName(parts: NameParts): NameParts {
   const full = `${parts.givenNames} ${parts.familyName}`;
   if (!full.includes('/')) return parts;
-  const segments = full.split('/').map((s) => s.trim()).filter(Boolean);
+  const segments = full
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean);
   if (segments.length < 2) return parts;
   return { familyName: segments[segments.length - 1], givenNames: segments.slice(0, -1).join(' ') };
 }
@@ -176,7 +186,7 @@ export function consolidateBuckets(buckets: Bucket[]): Map<string, string> {
   const better = (x: string, y: string) => {
     const bx = byId.get(x)!;
     const by = byId.get(y)!;
-    return bx.size !== by.size ? (bx.size > by.size ? x : y) : (x < y ? x : y);
+    return bx.size !== by.size ? (bx.size > by.size ? x : y) : x < y ? x : y;
   };
   for (const b of buckets) parent.set(b.id, b.id);
 
@@ -220,7 +230,11 @@ export function consolidateBuckets(buckets: Bucket[]): Map<string, string> {
         const b = named[j];
         if (!a.identifiers || !b.identifiers) continue;
         let shared = false;
-        for (const id of a.identifiers) if (b.identifiers.has(id)) { shared = true; break; }
+        for (const id of a.identifiers)
+          if (b.identifiers.has(id)) {
+            shared = true;
+            break;
+          }
         if (shared && sharesNameToken(a, b)) union(a.id, b.id);
       }
     }
@@ -262,7 +276,10 @@ export function consolidateBuckets(buckets: Bucket[]): Map<string, string> {
 
 /** Licence numbers compared as upper-case alphanumerics, ignoring a state suffix. */
 export function licenceKey(value: string): string {
-  const cleaned = (value || '').toUpperCase().replace(/\b(NSW|VIC|QLD|WA|SA|TAS|ACT|NT)\b/g, '').replace(/[^A-Z0-9]/g, '');
+  const cleaned = (value || '')
+    .toUpperCase()
+    .replace(/\b(NSW|VIC|QLD|WA|SA|TAS|ACT|NT)\b/g, '')
+    .replace(/[^A-Z0-9]/g, '');
   return cleaned.length >= 6 && /\d/.test(cleaned) ? cleaned : '';
 }
 
@@ -290,6 +307,11 @@ export function addressKey(value: string): string {
   const street = lower.match(/(\d+)\s*([a-z]{3,})(?:\s+([a-z]{3,}))?/);
   if (street) return `${street[1]}${street[2]}${street[3] ?? ''}`;
   const number = lower.match(/\d+/)?.[0] ?? '';
-  const words = lower.replace(/[^a-z ]/g, ' ').split(/\s+/).filter((w) => w.length > 2).slice(0, 2).join('');
+  const words = lower
+    .replace(/[^a-z ]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 2)
+    .slice(0, 2)
+    .join('');
   return number && words.length >= 4 ? `${number}${words}` : '';
 }

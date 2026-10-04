@@ -31,13 +31,7 @@ async function loadStage3Files() {
 
 function validateStateMachine(stateMachine) {
   const REQUIRED_STATES = ['pending', 'claimed', 'processing', 'completed', 'failed', 'cancelled'];
-  const REQUIRED_TRIGGERS = [
-    'upload_interrupted',
-    'worker_timeout',
-    'worker_crash',
-    'server_restart',
-    'db_busy',
-  ];
+  const REQUIRED_TRIGGERS = ['upload_interrupted', 'worker_timeout', 'worker_crash', 'server_restart', 'db_busy'];
 
   assert.ok(Array.isArray(stateMachine.states), 'states must be an array');
   for (const st of REQUIRED_STATES) {
@@ -50,7 +44,11 @@ function validateStateMachine(stateMachine) {
   }
 
   assert.ok(stateMachine.invariants, 'invariants must exist');
-  assert.strictEqual(stateMachine.invariants.ephemeralMemoryForbidsQueue, true, 'ephemeral memory must not be durable queue');
+  assert.strictEqual(
+    stateMachine.invariants.ephemeralMemoryForbidsQueue,
+    true,
+    'ephemeral memory must not be durable queue',
+  );
   assert.strictEqual(stateMachine.invariants.maxWorkerRetries, 3, 'maxWorkerRetries must be 3');
   assert.ok(stateMachine.invariants.defaultLeaseTimeoutSec >= 60, 'defaultLeaseTimeoutSec must be >= 60s');
 
@@ -69,7 +67,10 @@ function validateStateMachine(stateMachine) {
   for (const wt of stateMachine.walkthroughs) {
     assert.ok(wt.id && typeof wt.id === 'string', 'walkthrough must have an id');
     assert.ok(wt.name && typeof wt.name === 'string', 'walkthrough must have a name');
-    assert.ok(wt.trigger && stateMachine.failureTriggers.includes(wt.trigger), `walkthrough trigger ${wt.trigger} invalid`);
+    assert.ok(
+      wt.trigger && stateMachine.failureTriggers.includes(wt.trigger),
+      `walkthrough trigger ${wt.trigger} invalid`,
+    );
     assert.ok(Array.isArray(wt.steps) && wt.steps.length >= 3, `walkthrough ${wt.id} must have >= 3 steps`);
   }
 }
@@ -87,7 +88,10 @@ test('Stage 3: Component topology formalizes process boundaries and forbids in-m
   assert.ok(topologyText.includes('SQLite 3 Engine'), 'must document SQLite engine');
   assert.ok(topologyText.includes('OCR Spark Engine Worker'), 'must document OCR worker');
   assert.ok(topologyText.includes('WAL Journal Mode'), 'must specify SQLite WAL journal mode');
-  assert.ok(topologyText.includes('EventEmitter') && topologyText.includes('NEVER serve as a durable queue'), 'must explicitly forbid EventEmitter as durable queue');
+  assert.ok(
+    topologyText.includes('EventEmitter') && topologyText.includes('NEVER serve as a durable queue'),
+    'must explicitly forbid EventEmitter as durable queue',
+  );
   assert.ok(topologyText.includes('storage/private/'), 'must specify private encrypted storage root');
 });
 
@@ -98,7 +102,10 @@ test('Stage 3: Authoritative contracts freeze TypeScript types and SQLite schema
   assert.ok(contractsText.includes('export interface JobLeaseContract'), 'must export JobLeaseContract interface');
   assert.ok(contractsText.includes('CREATE TABLE IF NOT EXISTS documents'), 'must define documents table schema');
   assert.ok(contractsText.includes('CREATE TABLE IF NOT EXISTS ocr_jobs'), 'must define ocr_jobs table schema');
-  assert.ok(contractsText.includes('CREATE TABLE IF NOT EXISTS extracted_fields'), 'must define extracted_fields table schema');
+  assert.ok(
+    contractsText.includes('CREATE TABLE IF NOT EXISTS extracted_fields'),
+    'must define extracted_fields table schema',
+  );
   assert.ok(contractsText.includes('CREATE TABLE IF NOT EXISTS audit_log'), 'must define audit_log table schema');
 });
 
@@ -109,7 +116,7 @@ test('Stage 3: Failure state machine conforms to schema and covers all 5 failure
 
 test('Stage 3: Failure walkthroughs cover interrupted upload, worker timeout/crash, server restart, and db busy', async () => {
   const { stateMachine } = await loadStage3Files();
-  const walkthroughIds = stateMachine.walkthroughs.map(w => w.id);
+  const walkthroughIds = stateMachine.walkthroughs.map((w) => w.id);
   assert.ok(walkthroughIds.includes('scenario_upload_interrupted'), 'must cover upload_interrupted');
   assert.ok(walkthroughIds.includes('scenario_worker_timeout'), 'must cover worker_timeout');
   assert.ok(walkthroughIds.includes('scenario_worker_crash'), 'must cover worker_crash');
@@ -119,7 +126,7 @@ test('Stage 3: Failure walkthroughs cover interrupted upload, worker timeout/cra
 
 test('Stage 3: State transition simulator validates retry bounds and poison pill quarantine', async () => {
   const { stateMachine } = await loadStage3Files();
-  
+
   // Simulate worker timeout retry loop
   let attempt = 0;
   let state = 'processing';
@@ -128,7 +135,7 @@ test('Stage 3: State transition simulator validates retry bounds and poison pill
   while (attempt < maxRetries) {
     attempt++;
     const retryTrans = stateMachine.transitions.find(
-      t => t.from === 'processing' && t.trigger === 'worker_timeout' && t.condition?.includes('< maxWorkerRetries')
+      (t) => t.from === 'processing' && t.trigger === 'worker_timeout' && t.condition?.includes('< maxWorkerRetries'),
     );
     assert.ok(retryTrans, `Must have transition for worker_timeout under retry limit`);
     state = retryTrans.to;
@@ -138,7 +145,7 @@ test('Stage 3: State transition simulator validates retry bounds and poison pill
 
   // Attempt 3 exhausted -> must transition to failed (poison pill)
   const poisonTrans = stateMachine.transitions.find(
-    t => t.from === 'processing' && t.trigger === 'worker_timeout' && t.condition?.includes('>= maxWorkerRetries')
+    (t) => t.from === 'processing' && t.trigger === 'worker_timeout' && t.condition?.includes('>= maxWorkerRetries'),
   );
   assert.ok(poisonTrans, 'Must have transition for worker_timeout at retry limit to poison pill');
   assert.strictEqual(poisonTrans.to, 'failed');
@@ -150,19 +157,13 @@ test('Stage 3: Negative self-tests confirm state machine validator rejects defec
 
   // Test 1: missing required state
   const missingState = JSON.parse(JSON.stringify(stateMachine));
-  missingState.states = missingState.states.filter(s => s !== 'completed');
-  assert.throws(
-    () => validateStateMachine(missingState),
-    /states missing required state: completed/
-  );
+  missingState.states = missingState.states.filter((s) => s !== 'completed');
+  assert.throws(() => validateStateMachine(missingState), /states missing required state: completed/);
 
   // Test 2: missing required failure trigger
   const missingTrigger = JSON.parse(JSON.stringify(stateMachine));
-  missingTrigger.failureTriggers = missingTrigger.failureTriggers.filter(t => t !== 'server_restart');
-  assert.throws(
-    () => validateStateMachine(missingTrigger),
-    /failureTriggers missing required trigger: server_restart/
-  );
+  missingTrigger.failureTriggers = missingTrigger.failureTriggers.filter((t) => t !== 'server_restart');
+  assert.throws(() => validateStateMachine(missingTrigger), /failureTriggers missing required trigger: server_restart/);
 
   // Test 3: illegal transition out of completed state
   const illegalTransition = JSON.parse(JSON.stringify(stateMachine));
@@ -171,16 +172,10 @@ test('Stage 3: Negative self-tests confirm state machine validator rejects defec
     to: 'claimed',
     trigger: 'illegal_restart',
   });
-  assert.throws(
-    () => validateStateMachine(illegalTransition),
-    /Illegal transition out of terminal completed state/
-  );
+  assert.throws(() => validateStateMachine(illegalTransition), /Illegal transition out of terminal completed state/);
 
   // Test 4: ephemeral memory queue invariant false
   const violatedInvariant = JSON.parse(JSON.stringify(stateMachine));
   violatedInvariant.invariants.ephemeralMemoryForbidsQueue = false;
-  assert.throws(
-    () => validateStateMachine(violatedInvariant),
-    /ephemeral memory must not be durable queue/
-  );
+  assert.throws(() => validateStateMachine(violatedInvariant), /ephemeral memory must not be durable queue/);
 });

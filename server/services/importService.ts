@@ -22,9 +22,9 @@
  * module scope the way createDocumentRepo/identityService are.
  */
 
-import { createHash } from "node:crypto";
-import { closeSync, createReadStream, openSync, readSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { createHash } from 'node:crypto';
+import { closeSync, createReadStream, openSync, readSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import {
   copyFileSync,
   existsSync,
@@ -33,16 +33,15 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
-  rmSync,
   statSync,
   writeFileSync,
-} from "node:fs";
-import { basename, extname, join, relative as relativePath } from "node:path";
-import type { DocumentRepo } from "../db/repositories/documentRepo";
-import type { JobRepo } from "../db/repositories/jobRepo";
-import { DEFAULT_FILE_SIZE_LIMIT, SUPPORTED_EXTENSIONS } from "../middleware/upload";
+} from 'node:fs';
+import { basename, extname, join, relative as relativePath } from 'node:path';
+import type { DocumentRepo } from '../db/repositories/documentRepo';
+import type { JobRepo } from '../db/repositories/jobRepo';
+import { DEFAULT_FILE_SIZE_LIMIT, SUPPORTED_EXTENSIONS } from '../middleware/upload';
 
-export type PreparseShell = "node" | "bash" | "wsl";
+export type PreparseShell = 'node' | 'bash' | 'wsl';
 
 export interface ImportConfig {
   /** Repositories (the module-scope instances from server.ts). */
@@ -85,7 +84,7 @@ export interface ImportManifest {
    */
   sourceFiles: Array<{ relativePath: string; name: string; size: number; outcome: string }>;
   limitExceeded?: boolean;
-  status: "staged";
+  status: 'staged';
 }
 
 export interface ImportRecord {
@@ -95,7 +94,7 @@ export interface ImportRecord {
   sourceDir: string;
   quarantineDir: string;
   manifestDir: string;
-  status: "staged" | "parsed" | "failed";
+  status: 'staged' | 'parsed' | 'failed';
   parsedDir?: string;
   jobIds?: string[];
   stdout?: string;
@@ -119,29 +118,29 @@ export interface FinalizeResult {
 
 /** Single source of MIME truth for staging (mirrors upload.ts allow-list). */
 const EXT_TO_MIME: Record<string, string> = {
-  pdf: "application/pdf",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  png: "image/png",
-  tif: "image/tiff",
-  tiff: "image/tiff",
-  bmp: "image/bmp",
-  webp: "image/webp",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  rtf: "application/rtf",
-  xml: "application/xml",
-  txt: "text/plain",
-  json: "application/json",
+  pdf: 'application/pdf',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+  bmp: 'image/bmp',
+  webp: 'image/webp',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  rtf: 'application/rtf',
+  xml: 'application/xml',
+  txt: 'text/plain',
+  json: 'application/json',
 };
 
 function mimeFor(name: string): string {
-  const ext = extname(name).toLowerCase().replace(/^\./, "");
-  return EXT_TO_MIME[ext] || "application/octet-stream";
+  const ext = extname(name).toLowerCase().replace(/^\./, '');
+  return EXT_TO_MIME[ext] || 'application/octet-stream';
 }
 
 /** Reuses the single accept/reject decision from upload.ts:uploadFilter. */
 export function isAccepted(originalname: string, size: number): boolean {
-  const ext = extname(originalname).toLowerCase().replace(/^\./, "");
+  const ext = extname(originalname).toLowerCase().replace(/^\./, '');
   if (!ext || !SUPPORTED_EXTENSIONS.has(ext)) {
     return false;
   }
@@ -163,7 +162,7 @@ const IMPORT_SIDE_DIR_RE = /^[a-z0-9]+-[a-z0-9]{6}\.(source|quarantine|manifests
 export function verifyContent(path: string, ext: string): boolean {
   let head: Buffer;
   try {
-    const fd = openSync(path, "r");
+    const fd = openSync(path, 'r');
     try {
       head = Buffer.alloc(4096);
       const n = readSync(fd, head, 0, 4096, 0);
@@ -176,17 +175,17 @@ export function verifyContent(path: string, ext: string): boolean {
   }
   if (head.length === 0) return false;
   const startsWith = (sig: number[]) => sig.every((b, i) => head[i] === b);
-  const ascii = (from: number, s: string) => head.subarray(from, from + s.length).toString("latin1") === s;
+  const ascii = (from: number, s: string) => head.subarray(from, from + s.length).toString('latin1') === s;
   // UTF-16 with a BOM (Windows tools write XML/text this way) legitimately contains NUL bytes: decode it first.
   const utf16LE = head.length >= 2 && head[0] === 0xff && head[1] === 0xfe;
   const utf16BE = head.length >= 2 && head[0] === 0xfe && head[1] === 0xff;
   const decoded = (): string => {
-    if (utf16LE) return head.subarray(2, head.length - (head.length % 2)).toString("utf16le");
+    if (utf16LE) return head.subarray(2, head.length - (head.length % 2)).toString('utf16le');
     if (utf16BE) {
       const be = Buffer.from(head.subarray(2, head.length - (head.length % 2)));
-      return be.swap16().toString("utf16le");
+      return be.swap16().toString('utf16le');
     }
-    return head.toString("utf8");
+    return head.toString('utf8');
   };
   const text = () => {
     if (!utf16LE && !utf16BE && head.includes(0)) return false;
@@ -203,20 +202,34 @@ export function verifyContent(path: string, ext: string): boolean {
     if ((utf16LE || utf16BE) && latin / str.length < 0.9) return false;
     return printable / str.length >= 0.95;
   };
-  const stripped = () => decoded().replace(/^﻿/, "").trimStart();
-  switch (ext.toLowerCase().replace(/^\./, "")) {
-    case "png": return startsWith([0x89, 0x50, 0x4e, 0x47]);
-    case "jpg": case "jpeg": return startsWith([0xff, 0xd8, 0xff]);
-    case "bmp": return ascii(0, "BM");
-    case "tif": case "tiff": return startsWith([0x49, 0x49, 0x2a, 0x00]) || startsWith([0x4d, 0x4d, 0x00, 0x2a]);
-    case "webp": return ascii(0, "RIFF") && ascii(8, "WEBP");
-    case "pdf": return head.subarray(0, 1024).includes(Buffer.from("%PDF"));
-    case "docx": return startsWith([0x50, 0x4b]);
-    case "rtf": return stripped().startsWith("{\\rtf");
-    case "json": return text() && /^[\[{"\d\-tfn]/.test(stripped());
-    case "xml": return text() && stripped().startsWith("<");
-    case "txt": return text();
-    default: return false;
+  const stripped = () => decoded().replace(/^﻿/, '').trimStart();
+  switch (ext.toLowerCase().replace(/^\./, '')) {
+    case 'png':
+      return startsWith([0x89, 0x50, 0x4e, 0x47]);
+    case 'jpg':
+    case 'jpeg':
+      return startsWith([0xff, 0xd8, 0xff]);
+    case 'bmp':
+      return ascii(0, 'BM');
+    case 'tif':
+    case 'tiff':
+      return startsWith([0x49, 0x49, 0x2a, 0x00]) || startsWith([0x4d, 0x4d, 0x00, 0x2a]);
+    case 'webp':
+      return ascii(0, 'RIFF') && ascii(8, 'WEBP');
+    case 'pdf':
+      return head.subarray(0, 1024).includes(Buffer.from('%PDF'));
+    case 'docx':
+      return startsWith([0x50, 0x4b]);
+    case 'rtf':
+      return stripped().startsWith('{\\rtf');
+    case 'json':
+      return text() && /^[\[{"\d\-tfn]/.test(stripped());
+    case 'xml':
+      return text() && stripped().startsWith('<');
+    case 'txt':
+      return text();
+    default:
+      return false;
   }
 }
 
@@ -225,7 +238,7 @@ function newImportId(): string {
 }
 
 export function createImportService(cfg: ImportConfig) {
-  const registryDir = join(cfg.queuedDir, ".imports");
+  const registryDir = join(cfg.queuedDir, '.imports');
 
   function ensureDirs(): void {
     mkdirSync(cfg.queuedDir, { recursive: true });
@@ -235,30 +248,30 @@ export function createImportService(cfg: ImportConfig) {
 
   function recordPath(importId: string): string {
     if (!IMPORT_ID_RE.test(importId)) {
-      throw new Error("invalid import id");
+      throw new Error('invalid import id');
     }
     return join(registryDir, `${importId}.json`);
   }
 
   function writeRecord(rec: ImportRecord): void {
     ensureDirs();
-    writeFileSync(recordPath(rec.importId), JSON.stringify(rec, null, 2), "utf-8");
+    writeFileSync(recordPath(rec.importId), JSON.stringify(rec, null, 2), 'utf-8');
   }
 
   function safeRelativePath(value: string | undefined, fallback: string): string {
-    const raw = String(value || fallback).replace(/\\/g, "/");
-    const parts = raw.split("/").filter((part) => part && part !== "." && part !== "..");
-    return parts.length ? parts.join("/") : fallback.replace(/[^A-Za-z0-9._-]/g, "_");
+    const raw = String(value || fallback).replace(/\\/g, '/');
+    const parts = raw.split('/').filter((part) => part && part !== '.' && part !== '..');
+    return parts.length ? parts.join('/') : fallback.replace(/[^A-Za-z0-9._-]/g, '_');
   }
 
   function uniqueFilePath(dir: string, relative: string): string {
     const direct = join(dir, relative);
     if (!existsSync(direct)) return direct;
-    const parsed = relative.split("/");
-    const name = parsed.pop() || "file";
-    const dot = name.lastIndexOf(".");
+    const parsed = relative.split('/');
+    const name = parsed.pop() || 'file';
+    const dot = name.lastIndexOf('.');
     const stem = dot > 0 ? name.slice(0, dot) : name;
-    const ext = dot > 0 ? name.slice(dot) : "";
+    const ext = dot > 0 ? name.slice(dot) : '';
     let index = 1;
     let candidate = join(dir, ...parsed, `${stem}~${index}${ext}`);
     while (existsSync(candidate)) {
@@ -270,17 +283,14 @@ export function createImportService(cfg: ImportConfig) {
 
   function writeIntake(manifestDir: string, entry: Record<string, unknown>): void {
     mkdirSync(manifestDir, { recursive: true });
-    const file = join(manifestDir, "intake.jsonl");
+    const file = join(manifestDir, 'intake.jsonl');
     // Append synchronously: the intake ledger is the audit record for a batch
     // whose derived work tree may later be moved or quarantined.
-    const existing = existsSync(file) ? readFileSync(file, "utf8") : "";
-    writeFileSync(file, existing + JSON.stringify(entry) + "\n", "utf8");
+    const existing = existsSync(file) ? readFileSync(file, 'utf8') : '';
+    writeFileSync(file, existing + JSON.stringify(entry) + '\n', 'utf8');
   }
 
-  async function stageImport(params: {
-    files?: UploadedFile[];
-    folder?: string;
-  }): Promise<ImportManifest> {
+  async function stageImport(params: { files?: UploadedFile[]; folder?: string }): Promise<ImportManifest> {
     if (!params.files && !params.folder) {
       throw new Error("stageImport requires 'files' or 'folder'");
     }
@@ -309,32 +319,32 @@ export function createImportService(cfg: ImportConfig) {
       const size = statSync(srcPath).size;
       const relative = safeRelativePath(sourcePath, originalname);
       const sourceDest = uniqueFilePath(sourceDir, relative);
-      mkdirSync(join(sourceDest, ".."), { recursive: true });
+      mkdirSync(join(sourceDest, '..'), { recursive: true });
       copyFileSync(srcPath, sourceDest);
-      const sha256 = createHash("sha256").update(readFileSync(srcPath)).digest("hex");
+      const sha256 = createHash('sha256').update(readFileSync(srcPath)).digest('hex');
 
       if (!isAccepted(originalname, size)) {
-        const q = uniqueFilePath(join(quarantineDir, "unsupported"), relative);
-        mkdirSync(join(q, ".."), { recursive: true });
+        const q = uniqueFilePath(join(quarantineDir, 'unsupported'), relative);
+        mkdirSync(join(q, '..'), { recursive: true });
         copyFileSync(srcPath, q);
-        sourceFiles.push({ relativePath: relative, name: originalname, size, outcome: "unsupported" });
-        writeIntake(manifestDir, { importId, relativePath: relative, size, sha256, outcome: "unsupported" });
+        sourceFiles.push({ relativePath: relative, name: originalname, size, outcome: 'unsupported' });
+        writeIntake(manifestDir, { importId, relativePath: relative, size, sha256, outcome: 'unsupported' });
         return;
       }
       if (accepted.length >= cfg.maxFiles || totalBytes + size > cfg.maxTotalMb * 1024 * 1024) {
-        const q = uniqueFilePath(join(quarantineDir, "limit"), relative);
-        mkdirSync(join(q, ".."), { recursive: true });
+        const q = uniqueFilePath(join(quarantineDir, 'limit'), relative);
+        mkdirSync(join(q, '..'), { recursive: true });
         copyFileSync(srcPath, q);
-        sourceFiles.push({ relativePath: relative, name: originalname, size, outcome: "limit" });
-        writeIntake(manifestDir, { importId, relativePath: relative, size, sha256, outcome: "limit" });
+        sourceFiles.push({ relativePath: relative, name: originalname, size, outcome: 'limit' });
+        writeIntake(manifestDir, { importId, relativePath: relative, size, sha256, outcome: 'limit' });
         return;
       }
       const ext = extname(originalname).toLowerCase();
       const workDest = join(stagedDir, `${importId}-${kept}${ext}`);
       copyFileSync(srcPath, workDest);
       accepted.push({ name: originalname, size, relativePath: relative });
-      sourceFiles.push({ relativePath: relative, name: originalname, size, outcome: "accepted" });
-      writeIntake(manifestDir, { importId, relativePath: relative, size, sha256, outcome: "accepted" });
+      sourceFiles.push({ relativePath: relative, name: originalname, size, outcome: 'accepted' });
+      writeIntake(manifestDir, { importId, relativePath: relative, size, sha256, outcome: 'accepted' });
       totalBytes += size;
       kept += 1;
     };
@@ -363,7 +373,7 @@ export function createImportService(cfg: ImportConfig) {
       sourceDir,
       quarantineDir,
       manifestDir,
-      status: "staged",
+      status: 'staged',
       sourceFiles,
     };
     writeRecord(record);
@@ -373,8 +383,8 @@ export function createImportService(cfg: ImportConfig) {
       sourceDir,
       files: accepted,
       sourceFiles,
-      limitExceeded: sourceFiles.some((entry) => entry.outcome === "limit"),
-      status: "staged",
+      limitExceeded: sourceFiles.some((entry) => entry.outcome === 'limit'),
+      status: 'staged',
     };
   }
 
@@ -383,22 +393,22 @@ export function createImportService(cfg: ImportConfig) {
     if (!existsSync(p)) {
       return {
         importId,
-        stagedDir: "",
-        sourceDir: "",
-        quarantineDir: "",
-        manifestDir: "",
-        status: "failed",
+        stagedDir: '',
+        sourceDir: '',
+        quarantineDir: '',
+        manifestDir: '',
+        status: 'failed',
       };
     }
-    const parsed = JSON.parse(readFileSync(p, "utf-8")) as Partial<ImportRecord>;
-    const stagedDir = parsed.stagedDir || "";
+    const parsed = JSON.parse(readFileSync(p, 'utf-8')) as Partial<ImportRecord>;
+    const stagedDir = parsed.stagedDir || '';
     return {
       importId,
       stagedDir,
       sourceDir: parsed.sourceDir || `${stagedDir}.source`,
       quarantineDir: parsed.quarantineDir || `${stagedDir}.quarantine`,
       manifestDir: parsed.manifestDir || `${stagedDir}.manifests`,
-      status: parsed.status || "failed",
+      status: parsed.status || 'failed',
       parsedDir: parsed.parsedDir,
       jobIds: parsed.jobIds,
       stdout: parsed.stdout,
@@ -410,10 +420,10 @@ export function createImportService(cfg: ImportConfig) {
 
   function runPreParse(importId: string): Promise<PreparseResult> {
     const manifest = getRecord(importId);
-    if (manifest.status !== "staged" || !manifest.stagedDir) {
+    if (manifest.status !== 'staged' || !manifest.stagedDir) {
       return Promise.resolve({
         ok: false,
-        stdout: "",
+        stdout: '',
         stderr: `import ${importId} is not staged`,
         code: null,
       });
@@ -422,7 +432,7 @@ export function createImportService(cfg: ImportConfig) {
       if (!existsSync(cfg.preparseScript)) {
         resolve({
           ok: false,
-          stdout: "",
+          stdout: '',
           stderr: `pre-parse script not found: ${cfg.preparseScript}`,
           code: null,
         });
@@ -430,25 +440,25 @@ export function createImportService(cfg: ImportConfig) {
       }
       let cmd: string;
       let args: string[];
-      if (cfg.preparseShell === "node") {
+      if (cfg.preparseShell === 'node') {
         cmd = process.execPath;
         args = [cfg.preparseScript, manifest.stagedDir, manifest.stagedDir];
-      } else if (cfg.preparseShell === "wsl") {
-        cmd = "wsl";
-        args = ["bash", cfg.preparseScript, manifest.stagedDir, manifest.stagedDir];
+      } else if (cfg.preparseShell === 'wsl') {
+        cmd = 'wsl';
+        args = ['bash', cfg.preparseScript, manifest.stagedDir, manifest.stagedDir];
       } else {
-        cmd = "bash";
+        cmd = 'bash';
         args = [cfg.preparseScript, manifest.stagedDir, manifest.stagedDir];
       }
       const proc = spawn(cmd, args, { env: { ...process.env } });
-      let stdout = "";
-      let stderr = "";
-      proc.stdout.on("data", (d) => (stdout += d.toString()));
-      proc.stderr.on("data", (d) => (stderr += d.toString()));
-      proc.on("error", (err) => {
+      let stdout = '';
+      let stderr = '';
+      proc.stdout.on('data', (d) => (stdout += d.toString()));
+      proc.stderr.on('data', (d) => (stderr += d.toString()));
+      proc.on('error', (err) => {
         resolve({ ok: false, stdout, stderr: String((err as Error).message), code: null });
       });
-      proc.on("close", (code) => {
+      proc.on('close', (code) => {
         resolve({ ok: code === 0, stdout, stderr, code });
       });
     });
@@ -457,17 +467,17 @@ export function createImportService(cfg: ImportConfig) {
   /** Streaming sha256: never holds a whole (up to 50 MB) file in memory. */
   function hashFile(path: string): Promise<string> {
     return new Promise((resolve, reject) => {
-      const h = createHash("sha256");
+      const h = createHash('sha256');
       createReadStream(path)
-        .on("data", (d) => h.update(d))
-        .on("error", reject)
-        .on("end", () => resolve(h.digest("hex")));
+        .on('data', (d) => h.update(d))
+        .on('error', reject)
+        .on('end', () => resolve(h.digest('hex')));
     });
   }
 
   async function finalize(importId: string): Promise<FinalizeResult> {
     const manifest = getRecord(importId);
-    const ts = new Date().toISOString().replace(/[:.]/g, "-");
+    const ts = new Date().toISOString().replace(/[:.]/g, '-');
     const parsedDir = join(cfg.parsedDir, ts);
     // The pre-parse script leaves its cleaned output in-place in stagedDir, so
     // "parsed" is just the staged dir relocated under the parsed root. We rename
@@ -482,14 +492,14 @@ export function createImportService(cfg: ImportConfig) {
       sourceDir: manifest.sourceDir,
       quarantineDir: manifest.quarantineDir,
       manifestDir: manifest.manifestDir,
-      status: "parsed",
+      status: 'parsed',
       parsedDir,
       jobIds: [],
       sourceFiles: manifest.sourceFiles,
     });
     // Keep the immutable source snapshot, quarantine evidence, and manifests
     // with the batch they came from, out of the OCR queue root.
-    for (const suffix of [".source", ".quarantine", ".manifests", ".unsupported", ".failed", ".unverified"]) {
+    for (const suffix of ['.source', '.quarantine', '.manifests', '.unsupported', '.failed', '.unverified']) {
       const side = `${manifest.stagedDir}${suffix}`;
       if (existsSync(side)) {
         renameSync(side, `${parsedDir}${suffix}`);
@@ -561,7 +571,7 @@ export function createImportService(cfg: ImportConfig) {
       sourceDir: manifest.sourceDir,
       quarantineDir: manifest.quarantineDir,
       manifestDir: manifest.manifestDir,
-      status: "parsed",
+      status: 'parsed',
       parsedDir,
       jobIds,
       sourceFiles: manifest.sourceFiles,
@@ -579,7 +589,7 @@ export function createImportService(cfg: ImportConfig) {
     let checked = 0;
     let purged = 0;
     const requeued = 0;
-    const root = cfg.parsedDir.replace(/[\\/]+$/, "");
+    const root = cfg.parsedDir.replace(/[\\/]+$/, '');
     for (const doc of cfg.documentRepo.getAll()) {
       if (!doc.original_path.startsWith(root)) continue;
       checked++;
@@ -587,7 +597,7 @@ export function createImportService(cfg: ImportConfig) {
       if (verifyContent(doc.original_path, extname(doc.original_path))) continue;
       // Keep the evidence and the document row. Moving it would break the
       // document file route; deleting it would destroy the only source copy.
-      cfg.documentRepo.updateStatus(doc.id, "failed");
+      cfg.documentRepo.updateStatus(doc.id, 'failed');
       purged++;
     }
     return { checked, purged, requeued };
@@ -598,8 +608,8 @@ export function createImportService(cfg: ImportConfig) {
     writeRecord({
       ...rec,
       importId,
-      stagedDir: rec.stagedDir || "",
-      status: "failed",
+      stagedDir: rec.stagedDir || '',
+      status: 'failed',
       stderr,
       code,
     });
@@ -610,8 +620,8 @@ export function createImportService(cfg: ImportConfig) {
       return [];
     }
     return readdirSync(registryDir, { withFileTypes: true })
-      .filter((e) => e.isFile() && e.name.endsWith(".json"))
-      .map((e) => JSON.parse(readFileSync(join(registryDir, e.name), "utf-8")) as ImportRecord)
+      .filter((e) => e.isFile() && e.name.endsWith('.json'))
+      .map((e) => JSON.parse(readFileSync(join(registryDir, e.name), 'utf-8')) as ImportRecord)
       .sort((a, b) => b.stagedDir.localeCompare(a.stagedDir));
   }
 
@@ -626,7 +636,7 @@ export function createImportService(cfg: ImportConfig) {
         copyTreeSnapshot(join(src, entry.name), join(dest, entry.name));
       }
     } else if (st.isFile()) {
-      mkdirSync(join(dest, ".."), { recursive: true });
+      mkdirSync(join(dest, '..'), { recursive: true });
       copyFileSync(src, dest);
     }
   }
@@ -646,7 +656,7 @@ export function createImportService(cfg: ImportConfig) {
     const pick: string[] = [];
     for (const entry of readdirSync(cfg.queuedDir, { withFileTypes: true })) {
       if (
-        entry.name.startsWith(".") ||
+        entry.name.startsWith('.') ||
         (entry.isDirectory() && (IMPORT_ID_RE.test(entry.name) || IMPORT_SIDE_DIR_RE.test(entry.name)))
       ) {
         continue;
@@ -681,7 +691,7 @@ export function createImportService(cfg: ImportConfig) {
       copyTreeSnapshot(workPath, sourcePath);
       const walkFiles = (dir: string, rel: string) => {
         if (!statSync(dir).isDirectory()) {
-          sourceFiles.push({ relativePath: rel, name: basename(rel), size: statSync(dir).size, outcome: "queued" });
+          sourceFiles.push({ relativePath: rel, name: basename(rel), size: statSync(dir).size, outcome: 'queued' });
           return;
         }
         for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -689,7 +699,7 @@ export function createImportService(cfg: ImportConfig) {
           const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
           if (entry.isDirectory()) walkFiles(full, nextRel);
           else if (entry.isFile()) {
-            sourceFiles.push({ relativePath: nextRel, name: entry.name, size: statSync(full).size, outcome: "queued" });
+            sourceFiles.push({ relativePath: nextRel, name: entry.name, size: statSync(full).size, outcome: 'queued' });
           }
         }
       };
@@ -701,7 +711,7 @@ export function createImportService(cfg: ImportConfig) {
       sourceDir,
       quarantineDir,
       manifestDir,
-      status: "staged",
+      status: 'staged',
       sourceFiles,
     });
     return importId;

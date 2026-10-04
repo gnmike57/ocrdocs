@@ -32,12 +32,27 @@ import {
 } from 'lucide-react';
 import type { IdentitySummary, UnassignedDocument, UnassignedEvidenceItem } from '../types';
 import { matchesIdentitySearch } from '../utils/identitySearch';
+import { errorMessage, isAbortError } from '../utils/errorText';
 import { FlipStack } from './identity/FlipStack';
 import { FaceThumb } from './identity/FaceThumb';
 import { ZoomableImage } from './identity/Lightbox';
 import { IdentityDetailPage, type DetailSelection } from './IdentityDetailPage';
 
-const ALLOWED_EXTENSIONS = ['.pdf', '.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.webp', '.docx', '.rtf', '.xml', '.txt', '.json'];
+const ALLOWED_EXTENSIONS = [
+  '.pdf',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.tif',
+  '.tiff',
+  '.bmp',
+  '.webp',
+  '.docx',
+  '.rtf',
+  '.xml',
+  '.txt',
+  '.json',
+];
 const UPLOAD_CONCURRENCY = 3;
 // Server caps (server/middleware/upload.ts, OCRDOCS_IMPORT_MAX_*): 50 MB per
 // file, 500 files / 500 MB per batch request. A real folder is far bigger than
@@ -60,7 +75,8 @@ const ID_TYPE_FILTERS: Array<{ key: IdTypeFilterKey; label: string; title: strin
   {
     key: 'licence',
     label: 'Licence',
-    title: 'Has BOTH: a licence front scan or a licence number read, AND a licence back scan or a licence card number read',
+    title:
+      'Has BOTH: a licence front scan or a licence number read, AND a licence back scan or a licence card number read',
   },
   {
     key: 'passport_aus',
@@ -80,7 +96,8 @@ const ID_TYPE_FILTERS: Array<{ key: IdTypeFilterKey; label: string; title: strin
   {
     key: 'financials',
     label: 'Financials/Credit',
-    title: 'Has financial or credit documents: statements, payslips, tax, bills, loans, or BSB/bank account/credit score',
+    title:
+      'Has financial or credit documents: statements, payslips, tax, bills, loans, or BSB/bank account/credit score',
   },
 ];
 
@@ -115,16 +132,21 @@ function SelectionTray({
     <div className="relative mt-4 p-3 bg-cyan-950/20 border border-cyan-500/25 rounded-lg flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
       <div className="flex items-center gap-2.5 text-xs font-mono">
         <ShoppingCart className="w-4 h-4 text-cyan-300" />
-        <span className="text-cyan-200 font-bold">
-          {count === 0 ? 'No identities selected' : `${count} selected`}
-        </span>
+        <span className="text-cyan-200 font-bold">{count === 0 ? 'No identities selected' : `${count} selected`}</span>
         {count > 0 && (
-          <button onClick={onClear} className="text-slate-400 hover:text-slate-200 transition-colors" title="Clear selection">
+          <button
+            onClick={onClear}
+            className="text-slate-400 hover:text-slate-200 transition-colors"
+            title="Clear selection"
+          >
             <X className="w-3.5 h-3.5" />
           </button>
         )}
         {count < total && (
-          <button onClick={onSelectAllVisible} className="text-cyan-300 hover:text-cyan-200 transition-colors underline underline-offset-2">
+          <button
+            onClick={onSelectAllVisible}
+            className="text-cyan-300 hover:text-cyan-200 transition-colors underline underline-offset-2"
+          >
             Select all{total < allTotal ? ` ${total} shown` : ''}
           </button>
         )}
@@ -132,7 +154,9 @@ function SelectionTray({
       <a
         href={`/api/export/identities.csv${count > 0 ? `?ids=${encodeURIComponent(ids)}` : ''}`}
         className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-mono font-bold uppercase tracking-wider rounded-lg transition-colors ${
-          count > 0 ? 'text-black bg-cyan-400 hover:bg-cyan-300 shadow-[0_0_18px_-4px_rgba(0,246,255,0.7)]' : 'text-slate-500 bg-black/40 border border-white/10'
+          count > 0
+            ? 'text-black bg-cyan-400 hover:bg-cyan-300 shadow-[0_0_18px_-4px_rgba(0,246,255,0.7)]'
+            : 'text-slate-500 bg-black/40 border border-white/10'
         }`}
         title={
           count > 0
@@ -213,31 +237,27 @@ export const IdentitiesView: React.FC = () => {
     else setLoading(true);
 
     try {
-      const res = await fetch(
-        `/api/identities?unassigned_limit=${UNASSIGNED_PAGE_SIZE}&unassigned_offset=${offset}`,
-        { signal: controller.signal, cache: 'no-store' },
-      );
+      const res = await fetch(`/api/identities?unassigned_limit=${UNASSIGNED_PAGE_SIZE}&unassigned_offset=${offset}`, {
+        signal: controller.signal,
+        cache: 'no-store',
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (requestId !== requestSerial.current) return;
       const next = Array.isArray(data.identities) ? data.identities : [];
       const page = Array.isArray(data.unassigned) ? data.unassigned : [];
       setIdentities(next);
-      setUnassigned((previous) => append ? [...previous, ...page] : page);
+      setUnassigned((previous) => (append ? [...previous, ...page] : page));
       unassignedLengthRef.current = append ? unassignedLengthRef.current + page.length : page.length;
       const total = Number.isFinite(Number(data.unassignedTotal))
         ? Number(data.unassignedTotal)
         : unassignedLengthRef.current;
       setUnassignedTotal(total);
       setUnassignedByStatus(
-        data.unassignedByStatus && typeof data.unassignedByStatus === 'object'
-          ? data.unassignedByStatus
-          : {},
+        data.unassignedByStatus && typeof data.unassignedByStatus === 'object' ? data.unassignedByStatus : {},
       );
       setUnassignedHasMore(
-        typeof data.unassignedHasMore === 'boolean'
-          ? data.unassignedHasMore
-          : unassignedLengthRef.current < total,
+        typeof data.unassignedHasMore === 'boolean' ? data.unassignedHasMore : unassignedLengthRef.current < total,
       );
       setError(null);
       setHasLoaded(true);
@@ -250,9 +270,9 @@ export const IdentitiesView: React.FC = () => {
         const kept = new Set([...prev].filter((id) => live.has(id)));
         return kept.size === prev.size ? prev : kept;
       });
-    } catch (err: any) {
-      if (err?.name === 'AbortError' || requestId !== requestSerial.current) return;
-      setError(err?.message || 'Failed to load identities');
+    } catch (err) {
+      if (isAbortError(err) || requestId !== requestSerial.current) return;
+      setError(errorMessage(err) || 'Failed to load identities');
     } finally {
       if (requestId === requestSerial.current) {
         setLoading(false);
@@ -266,12 +286,16 @@ export const IdentitiesView: React.FC = () => {
       // Ask the review states separately. Fetching state=all with a bounded
       // page could sort verified identity crops ahead of uncertain evidence
       // and silently hide the tail of the review queue.
-      const responses = await Promise.all(['unassigned', 'needs_review'].map(async (state) => {
-        const res = await fetch(`/api/unassigned/evidence?kind=all&state=${state}&limit=500`, { cache: 'no-store' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      }));
-      const items = responses.flatMap((data) => Array.isArray(data.items) ? data.items as UnassignedEvidenceItem[] : []);
+      const responses = await Promise.all(
+        ['unassigned', 'needs_review'].map(async (state) => {
+          const res = await fetch(`/api/unassigned/evidence?kind=all&state=${state}&limit=500`, { cache: 'no-store' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        }),
+      );
+      const items = responses.flatMap((data) =>
+        Array.isArray(data.items) ? (data.items as UnassignedEvidenceItem[]) : [],
+      );
       setEvidence(items);
       setEvidenceTotal(items.length);
     } catch {
@@ -291,7 +315,8 @@ export const IdentitiesView: React.FC = () => {
   const queueCounts = useMemo(
     () => ({
       total: uploadQueue.length,
-      done: uploadQueue.filter((q) => q.status === 'extracted' || q.status === 'queued_ocr' || q.status === 'duplicate').length,
+      done: uploadQueue.filter((q) => q.status === 'extracted' || q.status === 'queued_ocr' || q.status === 'duplicate')
+        .length,
       failed: uploadQueue.filter((q) => q.status === 'error').length,
     }),
     [uploadQueue],
@@ -322,8 +347,8 @@ export const IdentitiesView: React.FC = () => {
       }
       updateQueueItem(item.id, { status: 'error', message: data.error || 'Upload failed' });
       return 'error';
-    } catch (err: any) {
-      updateQueueItem(item.id, { status: 'error', message: err?.message || 'Network error' });
+    } catch (err) {
+      updateQueueItem(item.id, { status: 'error', message: errorMessage(err) || 'Network error' });
       return 'error';
     }
   };
@@ -344,13 +369,21 @@ export const IdentitiesView: React.FC = () => {
   const uploadFolderBatch = async (items: Array<{ item: QueueItem; file: File }>) => {
     const formData = new FormData();
     for (const { file } of items) formData.append('files', file, file.name);
-    formData.append('paths', JSON.stringify(items.map(({ file }) => (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name)));
+    formData.append(
+      'paths',
+      JSON.stringify(
+        items.map(({ file }) => (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name),
+      ),
+    );
     const response = await fetch('/api/documents/batch', { method: 'POST', body: formData });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error || `Folder upload failed (${response.status})`);
     const queued = Number.isFinite(Number(body.queuedJobs)) ? Number(body.queuedJobs) : items.length;
     for (const { item } of items) {
-      updateQueueItem(item.id, { status: 'queued_ocr', message: `Queued for OCR (${queued} job${queued === 1 ? '' : 's'} in this batch)` });
+      updateQueueItem(item.id, {
+        status: 'queued_ocr',
+        message: `Queued for OCR (${queued} job${queued === 1 ? '' : 's'} in this batch)`,
+      });
     }
     return { queued, quarantined: Number(body.quarantinedFiles) || 0 };
   };
@@ -381,9 +414,9 @@ export const IdentitiesView: React.FC = () => {
         const result = await uploadFolderBatch(batch);
         queuedJobs += result.queued;
         quarantined += result.quarantined;
-      } catch (err: any) {
+      } catch (err) {
         // One bad batch must not stop the rest of the folder.
-        lastError = err?.message || 'Folder upload failed';
+        lastError = errorMessage(err) || 'Folder upload failed';
         failedFiles += batch.length;
         for (const { item } of batch) updateQueueItem(item.id, { status: 'error', message: lastError });
       }
@@ -391,7 +424,11 @@ export const IdentitiesView: React.FC = () => {
     return { batches: batches.length, queuedJobs, quarantined, failedFiles, lastError };
   };
 
-  const handleFilesSelected = async (fileList: FileList | null, inputEl: HTMLInputElement | null, folderUpload = false) => {
+  const handleFilesSelected = async (
+    fileList: FileList | null,
+    inputEl: HTMLInputElement | null,
+    folderUpload = false,
+  ) => {
     if (!fileList || fileList.length === 0) return;
     setError(null);
     setNotice(null);
@@ -404,7 +441,9 @@ export const IdentitiesView: React.FC = () => {
     const skippedNote = [
       skipped > 0 ? `skipped ${skipped} unsupported file(s)` : '',
       oversized > 0 ? `skipped ${oversized} file(s) over 50 MB` : '',
-    ].filter(Boolean).join('; ');
+    ]
+      .filter(Boolean)
+      .join('; ');
 
     if (accepted.length === 0) {
       setError(
@@ -416,7 +455,10 @@ export const IdentitiesView: React.FC = () => {
       return;
     }
 
-    const queued = accepted.map((file) => ({ item: { id: makeQueueId(), name: file.name, status: 'pending' as QueueStatus }, file }));
+    const queued = accepted.map((file) => ({
+      item: { id: makeQueueId(), name: file.name, status: 'pending' as QueueStatus },
+      file,
+    }));
     setUploadQueue((prev) => [...prev, ...queued.map((q) => q.item)]);
     if (inputEl) inputEl.value = '';
 
@@ -538,10 +580,11 @@ export const IdentitiesView: React.FC = () => {
     () => ({
       people: identities.length,
       documents: identities.reduce((sum, i) => sum + i.documentCount, 0) + unassignedTotal,
-      pending: identities.reduce((sum, i) => sum + i.pendingCount, 0)
-        + Object.entries(unassignedByStatus)
-            .filter(([status]) => status === 'needs_ocr' || status === 'queued' || status === 'processing')
-            .reduce((sum, [, count]) => sum + (Number(count) || 0), 0),
+      pending:
+        identities.reduce((sum, i) => sum + i.pendingCount, 0) +
+        Object.entries(unassignedByStatus)
+          .filter(([status]) => status === 'needs_ocr' || status === 'queued' || status === 'processing')
+          .reduce((sum, [, count]) => sum + (Number(count) || 0), 0),
       unassignedExtracted: unassignedByStatus.extracted ?? 0,
       failed: identities.reduce((sum, i) => sum + i.failedCount, 0) + (unassignedByStatus.failed ?? 0),
     }),
@@ -562,7 +605,10 @@ export const IdentitiesView: React.FC = () => {
 
   if (!hasLoaded && !error) {
     return (
-      <div data-testid="identities-loading" className="min-h-[50vh] flex items-center justify-center gap-3 text-sm font-mono text-slate-400">
+      <div
+        data-testid="identities-loading"
+        className="min-h-[50vh] flex items-center justify-center gap-3 text-sm font-mono text-slate-400"
+      >
         <Loader2 className="w-5 h-5 animate-spin text-matrix-400" />
         Loading live identity index…
       </div>
@@ -590,14 +636,17 @@ export const IdentitiesView: React.FC = () => {
               Identities
             </h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-2 max-w-3xl font-mono leading-relaxed">
-              Documents are grouped automatically by their extracted name and date of birth. Upload files here — native-text PDFs
-              extract immediately; scanned PDFs and images are queued for the DGX worker.
+              Documents are grouped automatically by their extracted name and date of birth. Upload files here —
+              native-text PDFs extract immediately; scanned PDFs and images are queued for the DGX worker.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <button
-              onClick={() => { void fetchIdentities(); void fetchEvidence(); }}
+              onClick={() => {
+                void fetchIdentities();
+                void fetchEvidence();
+              }}
               disabled={loading}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-mono font-bold uppercase tracking-wider text-matrix-400 bg-black/50 hover:bg-matrix-900/40 border border-matrix-500/30 rounded-lg transition-colors disabled:opacity-50"
             >
@@ -627,13 +676,27 @@ export const IdentitiesView: React.FC = () => {
             <label className="inline-flex items-center gap-2 px-4 py-2 text-xs font-mono font-bold uppercase tracking-wider text-black bg-cyan-400 hover:bg-cyan-300 rounded-lg shadow-[0_0_18px_-4px_rgba(0,246,255,0.7)] transition-colors cursor-pointer">
               <FolderUp className="w-3.5 h-3.5" />
               Upload Folder
-              <input ref={attachFolderInput} type="file" multiple className="hidden" onChange={(e) => handleFilesSelected(e.target.files, folderInputRef.current, true)} />
+              <input
+                ref={attachFolderInput}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => handleFilesSelected(e.target.files, folderInputRef.current, true)}
+              />
             </label>
           </div>
         </div>
 
-        {notice && <div className="relative mt-4 p-3 bg-amber-950/30 border border-amber-500/30 rounded-lg text-xs font-mono text-amber-300">{notice}</div>}
-        {error && <div className="relative mt-4 p-3 bg-rose-950/30 border border-rose-500/30 rounded-lg text-xs font-mono text-rose-300">{error}</div>}
+        {notice && (
+          <div className="relative mt-4 p-3 bg-amber-950/30 border border-amber-500/30 rounded-lg text-xs font-mono text-amber-300">
+            {notice}
+          </div>
+        )}
+        {error && (
+          <div className="relative mt-4 p-3 bg-rose-950/30 border border-rose-500/30 rounded-lg text-xs font-mono text-rose-300">
+            {error}
+          </div>
+        )}
 
         <SelectionTray
           selected={cart}
@@ -652,7 +715,11 @@ export const IdentitiesView: React.FC = () => {
                 {isUploading && <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />}
               </div>
               {!isUploading && (
-                <button onClick={clearFinishedQueueItems} className="text-slate-500 hover:text-slate-300 transition-colors" title="Clear finished items">
+                <button
+                  onClick={clearFinishedQueueItems}
+                  className="text-slate-500 hover:text-slate-300 transition-colors"
+                  title="Clear finished items"
+                >
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
@@ -662,7 +729,9 @@ export const IdentitiesView: React.FC = () => {
                 <div key={q.id} className="px-3 py-2 flex items-center justify-between gap-3 text-xs font-mono">
                   <div className="flex items-center gap-2 min-w-0">
                     {q.status === 'pending' && <Clock className="w-3.5 h-3.5 text-slate-500 shrink-0" />}
-                    {q.status === 'uploading' && <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0" />}
+                    {q.status === 'uploading' && (
+                      <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0" />
+                    )}
                     {(q.status === 'extracted' || q.status === 'queued_ocr' || q.status === 'duplicate') && (
                       <CheckCircle2 className="w-3.5 h-3.5 text-matrix-400 shrink-0" />
                     )}
@@ -674,13 +743,17 @@ export const IdentitiesView: React.FC = () => {
                       q.status === 'error'
                         ? 'text-rose-400'
                         : q.status === 'extracted' || q.status === 'queued_ocr' || q.status === 'duplicate'
-                        ? 'text-matrix-400'
-                        : 'text-slate-500'
+                          ? 'text-matrix-400'
+                          : 'text-slate-500'
                     }`}
                   >
                     {q.status === 'pending' && 'waiting...'}
                     {q.status === 'uploading' && 'uploading...'}
-                    {(q.status === 'extracted' || q.status === 'queued_ocr' || q.status === 'duplicate' || q.status === 'error') && (q.message || q.status)}
+                    {(q.status === 'extracted' ||
+                      q.status === 'queued_ocr' ||
+                      q.status === 'duplicate' ||
+                      q.status === 'error') &&
+                      (q.message || q.status)}
                   </span>
                 </div>
               ))}
@@ -695,7 +768,9 @@ export const IdentitiesView: React.FC = () => {
           </div>
           <div className="p-3 bg-black/40 rounded-lg border border-matrix-500/15">
             <div className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest">Documents</div>
-            <div className="text-2xl font-bold text-matrix-400 text-glow-green mt-0.5 font-mono">{totals.documents}</div>
+            <div className="text-2xl font-bold text-matrix-400 text-glow-green mt-0.5 font-mono">
+              {totals.documents}
+            </div>
           </div>
           <div className="p-3 bg-black/40 rounded-lg border border-amber-500/15">
             <div className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest">Awaiting OCR</div>
@@ -718,7 +793,9 @@ export const IdentitiesView: React.FC = () => {
           <div className="p-3 border-b border-matrix-500/15 bg-black/30">
             <div className="flex items-center gap-2 mb-2">
               <Users className="w-4 h-4 text-matrix-400" />
-              <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-matrix-300">People A–Z // {filteredIdentities.length}</h2>
+              <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-matrix-300">
+                People A–Z // {filteredIdentities.length}
+              </h2>
             </div>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -805,7 +882,8 @@ export const IdentitiesView: React.FC = () => {
                     aria-label={`Select ${id.fullName} for CSV export`}
                   />
                 </label>
-                <button data-testid="identity-open"
+                <button
+                  data-testid="identity-open"
                   onClick={() => setSelection({ type: 'identity', id: id.identityId })}
                   className="flex-1 text-left p-3 flex items-center justify-between gap-2 min-w-0"
                 >
@@ -815,7 +893,10 @@ export const IdentitiesView: React.FC = () => {
                       <div className="flex items-center gap-1">
                         <span className="text-xs font-mono font-semibold text-slate-200 truncate">{id.fullName}</span>
                         {id.licencesRead?.licence && id.licencesRead?.card && (
-                          <span title="Licence number read and licence card number read off the card" className="shrink-0 inline-flex">
+                          <span
+                            title="Licence number read and licence card number read off the card"
+                            className="shrink-0 inline-flex"
+                          >
                             <IdCard className="w-3 h-3 text-emerald-300" />
                           </span>
                         )}
@@ -843,8 +924,12 @@ export const IdentitiesView: React.FC = () => {
             <div data-testid="unassigned-evidence" className="neon-card rounded-xl overflow-hidden border-amber-500/20">
               <div className="p-3 border-b border-amber-500/20 bg-black/30 flex items-center gap-2">
                 <Search className="w-4 h-4 text-amber-400" />
-                <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-amber-300">Uncertain Image Evidence // {evidenceTotal}</h2>
-                <span className="ml-auto text-[10px] font-mono text-slate-500">review only — not assigned to a person</span>
+                <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-amber-300">
+                  Uncertain Image Evidence // {evidenceTotal}
+                </h2>
+                <span className="ml-auto text-[10px] font-mono text-slate-500">
+                  review only — not assigned to a person
+                </span>
               </div>
               <div className="p-3 grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-8 gap-2 max-h-64 overflow-y-auto">
                 {evidence.map((item) => {
@@ -853,9 +938,19 @@ export const IdentitiesView: React.FC = () => {
                   // identities the view already has (the suggestion carries the
                   // exact-bucket id of the nearest assigned crop's profile).
                   const byId = (bucketId: string | undefined) =>
-                    bucketId ? identities.find((identity) => identity.identityId === bucketId || identity.mergedIdentityIds.includes(bucketId)) : undefined;
-                  const suggested = item.faceSuggestion?.meetsThreshold ? byId(item.faceSuggestion.suggestedIdentityId) : undefined;
-                  const runnerUp = item.faceSuggestion?.tier === 'ambiguous' ? byId(item.faceSuggestion.runnerUpIdentityId) : undefined;
+                    bucketId
+                      ? identities.find(
+                          (identity) =>
+                            identity.identityId === bucketId || identity.mergedIdentityIds.includes(bucketId),
+                        )
+                      : undefined;
+                  const suggested = item.faceSuggestion?.meetsThreshold
+                    ? byId(item.faceSuggestion.suggestedIdentityId)
+                    : undefined;
+                  const runnerUp =
+                    item.faceSuggestion?.tier === 'ambiguous'
+                      ? byId(item.faceSuggestion.runnerUpIdentityId)
+                      : undefined;
                   const similarity = Math.round((item.faceSuggestion?.similarity ?? 0) * 100);
                   const suggestionLabel = suggested
                     ? runnerUp
@@ -888,14 +983,20 @@ export const IdentitiesView: React.FC = () => {
                             imgClassName="w-full h-full object-cover"
                           />
                         ) : (
-                          <span className="w-full h-full flex items-center justify-center text-[9px] font-mono text-slate-600">no preview</span>
+                          <span className="w-full h-full flex items-center justify-center text-[9px] font-mono text-slate-600">
+                            no preview
+                          </span>
                         )}
                       </span>
                       <span className="block mt-1 text-[9px] font-mono uppercase text-slate-500 truncate">
-                        {item.kind === 'headshot' ? 'head' : 'rear'} · {item.assignmentState === 'unassigned' ? 'unassigned' : 'review'}
+                        {item.kind === 'headshot' ? 'head' : 'rear'} ·{' '}
+                        {item.assignmentState === 'unassigned' ? 'unassigned' : 'review'}
                       </span>
                       {suggestionLabel && (
-                        <span className="block mt-0.5 text-[9px] font-mono text-cyan-300 truncate" data-testid="face-suggestion">
+                        <span
+                          className="block mt-0.5 text-[9px] font-mono text-cyan-300 truncate"
+                          data-testid="face-suggestion"
+                        >
                           {suggestionLabel}
                         </span>
                       )}
@@ -910,7 +1011,9 @@ export const IdentitiesView: React.FC = () => {
               <div className="p-3 border-b border-amber-500/20 bg-black/30 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <Inbox className="w-4 h-4 text-amber-400" />
-                  <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-amber-300">Unassigned Queue // {unassignedTotal}</h2>
+                  <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-amber-300">
+                    Unassigned Queue // {unassignedTotal}
+                  </h2>
                 </div>
                 {Object.keys(unassignedByStatus).length > 0 && (
                   <div className="flex items-center gap-2 text-[10px] font-mono">
@@ -925,7 +1028,8 @@ export const IdentitiesView: React.FC = () => {
               <div className="divide-y divide-white/5 max-h-56 overflow-y-auto">
                 {unassigned.map((doc) => (
                   <button
-                    data-testid="unassigned-row" key={doc.id}
+                    data-testid="unassigned-row"
+                    key={doc.id}
                     onClick={() => setSelection({ type: 'document', id: doc.id })}
                     className="w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors"
                   >
@@ -935,7 +1039,10 @@ export const IdentitiesView: React.FC = () => {
                     </span>
                     <span className="shrink-0 flex items-center gap-2">
                       {doc.photos && doc.photos.length > 0 && (
-                        <span className="text-[10px] font-mono text-cyan-300" title={`${doc.photos.length} head photo(s) found`}>
+                        <span
+                          className="text-[10px] font-mono text-cyan-300"
+                          title={`${doc.photos.length} head photo(s) found`}
+                        >
                           {doc.photos.length} photo{doc.photos.length === 1 ? '' : 's'}
                         </span>
                       )}
@@ -962,7 +1069,9 @@ export const IdentitiesView: React.FC = () => {
           {filteredIdentities.length === 0 && unassigned.length === 0 && (
             <div className="p-10 neon-card rounded-xl text-center text-xs font-mono text-slate-500 flex flex-col items-center gap-2">
               <Terminal className="w-5 h-5 text-matrix-600" />
-              {identities.length > 0 ? 'No identities match the current ID-type / done filters.' : 'Upload a document above to get started.'}
+              {identities.length > 0
+                ? 'No identities match the current ID-type / done filters.'
+                : 'Upload a document above to get started.'}
             </div>
           )}
 
@@ -987,11 +1096,15 @@ export const IdentitiesView: React.FC = () => {
                 type="button"
                 data-testid="identity-done-toggle"
                 onClick={() => void toggleDone(id.identityId, id.done !== true)}
-                title={id.done ? 'Review of this identity is marked done — click to unmark' : 'Mark this identity as done'}
+                title={
+                  id.done ? 'Review of this identity is marked done — click to unmark' : 'Mark this identity as done'
+                }
                 className="flex items-center pl-1 pr-2 shrink-0 cursor-pointer"
                 aria-label={id.done ? `Unmark ${id.fullName} as done` : `Mark ${id.fullName} as done`}
               >
-                <CheckCircle2 className={`w-4 h-4 transition-colors ${id.done ? 'text-emerald-400' : 'text-slate-600 hover:text-emerald-300'}`} />
+                <CheckCircle2
+                  className={`w-4 h-4 transition-colors ${id.done ? 'text-emerald-400' : 'text-slate-600 hover:text-emerald-300'}`}
+                />
               </button>
               <button
                 onClick={() => setSelection({ type: 'identity', id: id.identityId })}
@@ -1054,7 +1167,10 @@ export const IdentitiesView: React.FC = () => {
                       </span>
                     )}
                     {id.photoCount > 0 && (
-                      <span className="shrink-0 text-[10px] font-mono font-bold text-cyan-300 bg-cyan-950/40 border border-cyan-500/30 rounded-full px-2 py-0.5" title="Extracted head photos">
+                      <span
+                        className="shrink-0 text-[10px] font-mono font-bold text-cyan-300 bg-cyan-950/40 border border-cyan-500/30 rounded-full px-2 py-0.5"
+                        title="Extracted head photos"
+                      >
                         {id.photoCount} photo{id.photoCount === 1 ? '' : 's'}
                       </span>
                     )}

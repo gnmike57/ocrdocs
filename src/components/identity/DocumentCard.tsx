@@ -9,7 +9,6 @@
 import React, { useState } from 'react';
 import {
   FileText,
-  Image as ImageIcon,
   CheckCircle2,
   Clock,
   XCircle,
@@ -23,6 +22,7 @@ import {
 import type { IdentityDocumentDetail, LocalJob } from '../../types';
 import { FieldReviewPanel } from './FieldReviewPanel';
 import { ZoomableImage } from './Lightbox';
+import { errorMessage } from '../../utils/errorText';
 
 const STATUS_META: Record<string, { label: string; dot: string; text: string; border: string }> = {
   uploaded: { label: 'UPLOADED', dot: 'bg-slate-400', text: 'text-slate-300', border: 'border-slate-600/50' },
@@ -37,8 +37,12 @@ const STATUS_META: Record<string, { label: string; dot: string; text: string; bo
 function StatusBadge({ status }: { status: string }) {
   const meta = STATUS_META[status] || STATUS_META.uploaded;
   return (
-    <span className={`inline-flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-widest px-2 py-1 rounded border bg-black/40 ${meta.text} ${meta.border}`}>
-      <span className={`w-1.5 h-1.5 rounded-full ${meta.dot} ${status === 'processing' || status === 'queued' ? 'animate-pulse' : ''}`} />
+    <span
+      className={`inline-flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-widest px-2 py-1 rounded border bg-black/40 ${meta.text} ${meta.border}`}
+    >
+      <span
+        className={`w-1.5 h-1.5 rounded-full ${meta.dot} ${status === 'processing' || status === 'queued' ? 'animate-pulse' : ''}`}
+      />
       {meta.label}
     </span>
   );
@@ -51,7 +55,12 @@ interface DocumentCardProps {
   onReprocessed?: () => void;
 }
 
-export const DocumentCard: React.FC<DocumentCardProps> = ({ detail, jobs = [], defaultExpanded = false, onReprocessed }) => {
+export const DocumentCard: React.FC<DocumentCardProps> = ({
+  detail,
+  jobs = [],
+  defaultExpanded = false,
+  onReprocessed,
+}) => {
   const { document, extraction } = detail;
   const [reviewOpen, setReviewOpen] = useState(defaultExpanded);
   const [error, setError] = useState<string | null>(null);
@@ -66,8 +75,8 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({ detail, jobs = [], d
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || `Reprocess failed (${res.status})`);
       onReprocessed?.();
-    } catch (e: any) {
-      setError(e?.message || 'Reprocess failed');
+    } catch (e) {
+      setError(errorMessage(e) || 'Reprocess failed');
     } finally {
       setReprocessing(false);
     }
@@ -97,7 +106,9 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({ detail, jobs = [], d
             <h4 className="text-xs font-mono font-bold text-slate-100 truncate">{document.filename}</h4>
             <StatusBadge status={document.status} />
           </div>
-          <div className="text-[10px] font-mono text-slate-500 mt-0.5">{new Date(document.uploaded_at).toLocaleString()}</div>
+          <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+            {new Date(document.uploaded_at).toLocaleString()}
+          </div>
           <div className="flex items-center gap-2 mt-2">
             <a
               href={`/api/documents/${document.id}/file`}
@@ -121,13 +132,20 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({ detail, jobs = [], d
 
       {jobs.length > 0 && (
         <div className="mt-3 space-y-1.5">
-          <div className="text-[9px] font-mono uppercase tracking-widest text-slate-600">Job history // {jobs.length}</div>
+          <div className="text-[9px] font-mono uppercase tracking-widest text-slate-600">
+            Job history // {jobs.length}
+          </div>
           {jobs.map((job) => (
-            <div key={job.id} className="flex items-center justify-between gap-2 p-1.5 bg-black/40 rounded border border-white/5 text-[11px] font-mono">
+            <div
+              key={job.id}
+              className="flex items-center justify-between gap-2 p-1.5 bg-black/40 rounded border border-white/5 text-[11px] font-mono"
+            >
               <span className="flex items-center gap-1.5 text-slate-400">
                 {job.status === 'completed' && <CheckCircle2 className="w-3.5 h-3.5 text-matrix-400" />}
                 {job.status === 'failed' && <XCircle className="w-3.5 h-3.5 text-rose-400" />}
-                {(job.status === 'queued' || job.status === 'processing') && <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin" />}
+                {(job.status === 'queued' || job.status === 'processing') && (
+                  <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin" />
+                )}
                 Job {job.id.slice(0, 8)}
               </span>
               <StatusBadge status={job.status} />
@@ -156,7 +174,10 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({ detail, jobs = [], d
           </div>
           <div className="space-y-1.5 text-xs max-h-56 overflow-y-auto">
             {visibleFields.map((f) => (
-              <div key={f.name} className="p-2 bg-black/40 rounded border border-white/5 flex items-center justify-between gap-2">
+              <div
+                key={f.name}
+                className="p-2 bg-black/40 rounded border border-white/5 flex items-center justify-between gap-2"
+              >
                 <span className="text-slate-500 truncate font-mono">{f.name}:</span>
                 <span className="font-mono font-semibold text-matrix-300 truncate">{f.value}</span>
               </div>
@@ -181,7 +202,11 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({ detail, jobs = [], d
             </button>
           </div>
 
-          {error && <div className="mt-2 p-2 bg-rose-950/30 border border-rose-500/30 rounded text-[11px] font-mono text-rose-300">{error}</div>}
+          {error && (
+            <div className="mt-2 p-2 bg-rose-950/30 border border-rose-500/30 rounded text-[11px] font-mono text-rose-300">
+              {error}
+            </div>
+          )}
 
           {reviewOpen && (
             <div className="mt-3">

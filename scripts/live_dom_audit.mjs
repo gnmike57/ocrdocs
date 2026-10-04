@@ -36,13 +36,17 @@ ws.on('message', (raw) => {
     else request.resolve(message.result);
     return;
   }
-  if (message.method && [
-    'Network.responseReceived',
-    'Network.loadingFailed',
-    'Runtime.exceptionThrown',
-    'Runtime.consoleAPICalled',
-    'Log.entryAdded',
-  ].includes(message.method)) events.push(message);
+  if (
+    message.method &&
+    [
+      'Network.responseReceived',
+      'Network.loadingFailed',
+      'Runtime.exceptionThrown',
+      'Runtime.consoleAPICalled',
+      'Log.entryAdded',
+    ].includes(message.method)
+  )
+    events.push(message);
 });
 await new Promise((resolve, reject) => {
   ws.once('open', resolve);
@@ -64,7 +68,9 @@ async function evaluate(expression) {
     returnByValue: true,
   });
   if (result.exceptionDetails) {
-    throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text || 'DOM evaluation failed');
+    throw new Error(
+      result.exceptionDetails.exception?.description || result.exceptionDetails.text || 'DOM evaluation failed',
+    );
   }
   return result.result?.value;
 }
@@ -109,7 +115,9 @@ async function waitForDom(expression, description, timeoutMs = 20_000) {
 }
 
 async function clickNav(index) {
-  const clicked = await evaluate(`(() => { const button = document.querySelectorAll('nav button')[${index}]; if (!button) return false; button.click(); return true; })()`);
+  const clicked = await evaluate(
+    `(() => { const button = document.querySelectorAll('nav button')[${index}]; if (!button) return false; button.click(); return true; })()`,
+  );
   if (!clicked) throw new Error(`navigation button ${index} is not present`);
   await sleep(1_500);
 }
@@ -135,16 +143,19 @@ for (let cycle = 1; cycle <= cycles; cycle++) {
     'identity data after tab switch',
   );
   const identities = await domState();
-  const detailOpened = await evaluate(`(() => { const button = document.querySelector('[data-testid="identity-open"]'); if (!button) return false; button.click(); return true; })()`);
+  const detailOpened = await evaluate(
+    `(() => { const button = document.querySelector('[data-testid="identity-open"]'); if (!button) return false; button.click(); return true; })()`,
+  );
   if (detailOpened) {
-    await waitForDom(
-      `/consolidated breakdown|source documents/i.test(document.body.innerText)`,
-      'identity detail',
-    );
+    await waitForDom(`/consolidated breakdown|source documents/i.test(document.body.innerText)`, 'identity detail');
   }
-  const detail = await evaluate(`({ loaded: /consolidated breakdown|source documents/i.test(document.body.innerText), hasBack: [...document.querySelectorAll('button')].some((b) => b.innerText.trim().toUpperCase() === 'BACK') })`);
+  const detail = await evaluate(
+    `({ loaded: /consolidated breakdown|source documents/i.test(document.body.innerText), hasBack: [...document.querySelectorAll('button')].some((b) => b.innerText.trim().toUpperCase() === 'BACK') })`,
+  );
   if (detail.hasBack) {
-    await evaluate(`([...document.querySelectorAll('button')].find((b) => b.innerText.trim().toUpperCase() === 'BACK')).click()`);
+    await evaluate(
+      `([...document.querySelectorAll('button')].find((b) => b.innerText.trim().toUpperCase() === 'BACK')).click()`,
+    );
     await waitForDom(
       `document.querySelector('[data-testid="identities-loading"]') === null && document.querySelector('[data-testid="identity-open"]') !== null`,
       'return to identities',
@@ -176,21 +187,37 @@ report.network = {
       path: new URL(event.params.response.url).pathname.replace(/^\/api\/identities\/[^/]+$/, '/api/identities/:id'),
       status: event.params.response.status,
     })),
-  errors: events.filter((event) =>
-    event.method === 'Runtime.exceptionThrown' ||
-    (event.method === 'Runtime.consoleAPICalled' && ['error', 'assert'].includes(event.params.type)) ||
-    (event.method === 'Log.entryAdded' && event.params.entry.level === 'error'),
+  errors: events.filter(
+    (event) =>
+      event.method === 'Runtime.exceptionThrown' ||
+      (event.method === 'Runtime.consoleAPICalled' && ['error', 'assert'].includes(event.params.type)) ||
+      (event.method === 'Log.entryAdded' && event.params.entry.level === 'error'),
   ).length,
 };
 
-const invalid = report.cycles.some(({ initial, medicare, identities, detail }) =>
-  !initial.people || !initial.documents || !initial.unassigned ||
-  initial.jobsQueued !== 0 || initial.jobsProcessing !== 0 ||
-  initial.unassignedRendered > 200 || !initial.loadMore || initial.uncertainEvidenceRendered < 1 ||
-  !medicare.medicare || medicare.querying || medicare.warning ||
-  !identities.people || identities.unassignedRendered > 200 || identities.warning || identities.uncertainEvidenceRendered < 1 ||
-  !detail?.loaded || !detail?.hasBack,
-) || report.network.failures > 0 || report.network.errors > 0 ||
+const invalid =
+  report.cycles.some(
+    ({ initial, medicare, identities, detail }) =>
+      !initial.people ||
+      !initial.documents ||
+      !initial.unassigned ||
+      initial.jobsQueued !== 0 ||
+      initial.jobsProcessing !== 0 ||
+      initial.unassignedRendered > 200 ||
+      !initial.loadMore ||
+      initial.uncertainEvidenceRendered < 1 ||
+      !medicare.medicare ||
+      medicare.querying ||
+      medicare.warning ||
+      !identities.people ||
+      identities.unassignedRendered > 200 ||
+      identities.warning ||
+      identities.uncertainEvidenceRendered < 1 ||
+      !detail?.loaded ||
+      !detail?.hasBack,
+  ) ||
+  report.network.failures > 0 ||
+  report.network.errors > 0 ||
   report.api['/api/unassigned/evidence?kind=all&state=all&limit=200']?.status !== 200;
 report.ok = !invalid;
 console.log(JSON.stringify(report, null, 2));

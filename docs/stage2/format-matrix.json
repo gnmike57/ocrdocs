@@ -3,23 +3,11 @@
   "limits": {
     "maxSizeBytes": 26214400,
     "maxPages": 50,
-    "languages": [
-      "en"
-    ],
+    "languages": ["en"],
     "rotationSupported": true
   },
-  "supportedFormats": [
-    "pdf_digital",
-    "pdf_scanned",
-    "pdf_mixed",
-    "image_png",
-    "image_jpeg"
-  ],
-  "applicantsSupported": [
-    "single",
-    "joint",
-    "guarantor"
-  ],
+  "supportedFormats": ["pdf_digital", "pdf_scanned", "pdf_mixed", "image_png", "image_jpeg"],
+  "applicantsSupported": ["single", "joint", "guarantor"],
   "entries": [
     {
       "format": "pdf_digital",

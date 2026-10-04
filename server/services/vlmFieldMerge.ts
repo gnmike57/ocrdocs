@@ -43,8 +43,20 @@ export interface VlmField {
 
 export interface ReviewInfo {
   flags: Array<{ code: string; detail: string; page: number | null; field: string | null }>;
-  verdicts: Array<{ page: number; field: string; verdict: string; value: string; reasoning: string; downgraded: boolean }>;
+  verdicts: Array<{
+    page: number;
+    field: string;
+    verdict: string;
+    value: string;
+    reasoning: string;
+    downgraded: boolean;
+  }>;
   s2?: { cleared: boolean; reason: string; auditSampled: boolean };
+}
+
+/** Read an untrusted value as a plain object, or undefined when it is not one. */
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
 }
 
 /** Flags, agent verdicts and the S2 decision from the worker: untrusted, so rebuilt field by field and capped. */
@@ -52,16 +64,37 @@ export function parseReview(input: unknown): ReviewInfo | undefined {
   if (!input || typeof input !== 'object') return undefined;
   const r = input as Record<string, unknown>;
   const str = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : '');
-  const flags = (Array.isArray(r.flags) ? r.flags : []).slice(0, 100).flatMap((f: any) =>
-    f && typeof f.code === 'string'
-      ? [{ code: f.code.slice(0, 40), detail: str(f.detail, 300), page: Number.isInteger(f.page) ? f.page : null, field: typeof f.field === 'string' ? f.field.slice(0, 64) : null }]
-      : []);
-  const verdicts = (Array.isArray(r.verdicts) ? r.verdicts : []).slice(0, 100).flatMap((v: any) =>
-    v && typeof v.field === 'string' && ['confirmed', 'corrected', 'unresolved'].includes(v.verdict)
-      ? [{ page: Number.isInteger(v.page) ? v.page : 0, field: v.field.slice(0, 64), verdict: v.verdict, value: str(v.value, 500), reasoning: str(v.reasoning, 600), downgraded: v.downgraded === true }]
-      : []);
-  const s2 = r.s2 && typeof r.s2 === 'object'
-    ? { cleared: (r.s2 as any).cleared === true, reason: str((r.s2 as any).reason, 300), auditSampled: (r.s2 as any).auditSampled === true }
+  const flags = (Array.isArray(r.flags) ? r.flags : []).slice(0, 100).flatMap((raw) => {
+    const f = asRecord(raw);
+    if (!f || typeof f.code !== 'string') return [];
+    return [
+      {
+        code: f.code.slice(0, 40),
+        detail: str(f.detail, 300),
+        page: typeof f.page === 'number' && Number.isInteger(f.page) ? f.page : null,
+        field: typeof f.field === 'string' ? f.field.slice(0, 64) : null,
+      },
+    ];
+  });
+  const verdicts = (Array.isArray(r.verdicts) ? r.verdicts : []).slice(0, 100).flatMap((raw) => {
+    const v = asRecord(raw);
+    if (!v || typeof v.field !== 'string') return [];
+    const verdict = v.verdict;
+    if (verdict !== 'confirmed' && verdict !== 'corrected' && verdict !== 'unresolved') return [];
+    return [
+      {
+        page: typeof v.page === 'number' && Number.isInteger(v.page) ? v.page : 0,
+        field: v.field.slice(0, 64),
+        verdict,
+        value: str(v.value, 500),
+        reasoning: str(v.reasoning, 600),
+        downgraded: v.downgraded === true,
+      },
+    ];
+  });
+  const s2raw = asRecord(r.s2);
+  const s2 = s2raw
+    ? { cleared: s2raw.cleared === true, reason: str(s2raw.reason, 300), auditSampled: s2raw.auditSampled === true }
     : undefined;
   if (!flags.length && !verdicts.length && !s2) return undefined;
   return { flags, verdicts, ...(s2 ? { s2 } : {}) };
@@ -72,17 +105,36 @@ function annotate(f: ExtractedField, v: VlmField): ExtractedField {
   if (!v.agent) return f;
   const why = v.agentReasoning ? `: ${v.agentReasoning}` : '';
   if (v.agent === 'unresolved') {
-    return { ...f, validated: false, validationStatus: 'warning', confidence: Math.min(f.confidence, 0.5), sourceSection: `${f.sourceSection ?? ''} Agent could not settle this${why}`.trim() };
+    return {
+      ...f,
+      validated: false,
+      validationStatus: 'warning',
+      confidence: Math.min(f.confidence, 0.5),
+      sourceSection: `${f.sourceSection ?? ''} Agent could not settle this${why}`.trim(),
+    };
   }
   if (v.agent === 'corrected') {
-    return { ...f, sourceSection: `${f.sourceSection ?? ''} Agent corrected "${v.originalValue ?? ''}" to "${f.value ?? ''}"${why}`.trim() };
+    return {
+      ...f,
+      sourceSection:
+        `${f.sourceSection ?? ''} Agent corrected "${v.originalValue ?? ''}" to "${f.value ?? ''}"${why}`.trim(),
+    };
   }
   return { ...f, sourceSection: `${f.sourceSection ?? ''} Agent confirmed${why}`.trim() };
 }
 
 export const DOCUMENT_TYPES = [
-  'loan_application', 'bank_statement', 'payslip', 'drivers_licence', 'passport', 'medicare_card', 'tax_return',
-  'utility_bill', 'employment_contract', 'id_form_other', 'other',
+  'loan_application',
+  'bank_statement',
+  'payslip',
+  'drivers_licence',
+  'passport',
+  'medicare_card',
+  'tax_return',
+  'utility_bill',
+  'employment_contract',
+  'id_form_other',
+  'other',
 ] as const;
 export function parseDocumentType(input: unknown): string | undefined {
   return typeof input === 'string' && (DOCUMENT_TYPES as readonly string[]).includes(input) ? input : undefined;
@@ -93,10 +145,19 @@ const ALIAS: Record<string, string> = { drivers_licence_number: 'drivers_licence
 
 /** Short labels for other people's fields, e.g. "Parent 1: Given Names". */
 const LABELS: Record<string, string> = {
-  given_names: 'Given Names', family_name: 'Family Name', date_of_birth: 'Date of Birth',
-  residential_address: 'Address', mobile_number: 'Mobile', email_address: 'Email', drivers_licence: 'Licence Number',
-  passport_details: 'Passport', occupation_industry: 'Occupation', tax_file_number: 'Tax File Number',
-  account_number: 'Account Number', bsb: 'BSB', abn: 'ABN',
+  given_names: 'Given Names',
+  family_name: 'Family Name',
+  date_of_birth: 'Date of Birth',
+  residential_address: 'Address',
+  mobile_number: 'Mobile',
+  email_address: 'Email',
+  drivers_licence: 'Licence Number',
+  passport_details: 'Passport',
+  occupation_industry: 'Occupation',
+  tax_file_number: 'Tax File Number',
+  account_number: 'Account Number',
+  bsb: 'BSB',
+  abn: 'ABN',
 };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const UNCLEAR = " Owner not stated: check it is the applicant's.";
@@ -107,7 +168,7 @@ const EXTRA_FIELDS: Record<string, { name: string; category: FieldCategory }> = 
   tax_file_number: { name: 'Tax File Number', category: 'identity' },
 };
 
-const DEFS = new Map([...BANK_FIELD_DEFINITIONS, ...CORE_IDENTIFIER_DEFINITIONS].map(d => [d.id, d]));
+const DEFS = new Map([...BANK_FIELD_DEFINITIONS, ...CORE_IDENTIFIER_DEFINITIONS].map((d) => [d.id, d]));
 const MAX_FIELDS = 400;
 
 /** The worker payload is untrusted input: keep only well-formed entries, capped in count and length. */
@@ -118,7 +179,8 @@ export function parseVlmFields(input: unknown): VlmField[] {
     if (!raw || typeof raw !== 'object') continue;
     const r = raw as Record<string, unknown>;
     if (typeof r.name !== 'string' || typeof r.value !== 'string' || !r.value.trim()) continue;
-    const conf = typeof r.confidence === 'number' && Number.isFinite(r.confidence) ? Math.min(1, Math.max(0, r.confidence)) : 0.5;
+    const conf =
+      typeof r.confidence === 'number' && Number.isFinite(r.confidence) ? Math.min(1, Math.max(0, r.confidence)) : 0.5;
     out.push({
       name: r.name.slice(0, 64),
       value: r.value.trim().slice(0, 500),
@@ -140,7 +202,8 @@ export function parseVlmFields(input: unknown): VlmField[] {
   return out;
 }
 
-const same = (a: string | null, b: string) => (a ?? '').toLowerCase().replace(/[^a-z0-9]/g, '') === b.toLowerCase().replace(/[^a-z0-9]/g, '');
+const same = (a: string | null, b: string) =>
+  (a ?? '').toLowerCase().replace(/[^a-z0-9]/g, '') === b.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 export function mergeVlmFields(
   regex: ExtractionResult[],
@@ -157,7 +220,9 @@ export function mergeVlmFields(
   for (const v of ordered) {
     const id = ALIAS[v.name] ?? v.name;
     const who = v.origin === 'llamaparse' ? 'LlamaParse' : v.origin === 'both' ? 'Qwen and LlamaParse agree' : 'Qwen';
-    const other = v.alternateValue ? ` The ${v.alternateSource ?? 'other source'} read "${v.alternateValue}" instead.` : '';
+    const other = v.alternateValue
+      ? ` The ${v.alternateSource ?? 'other source'} read "${v.alternateValue}" instead.`
+      : '';
     const note = `${who} (${v.source})${v.section ? `, under "${v.section}"` : ''}${v.evidence ? `: ${v.evidence}` : ''}${other}`;
 
     // Another person's detail: its own named field, never the applicant's slot.
@@ -169,11 +234,22 @@ export function mergeVlmFields(
       if (done.has(label)) continue;
       done.add(label);
       others.push({ id, value: cleaned, subject: v.subject, section: v.section });
-      fields.push(annotate({
-        name: label, value: cleaned, confidence: v.confidence, sourceSection: note, validated: false,
-        validationStatus: v.digitsVerified === false ? 'warning' : 'pending', correctedValue: null, approved: false,
-        category: def?.category ?? 'identity',
-      }, v));
+      fields.push(
+        annotate(
+          {
+            name: label,
+            value: cleaned,
+            confidence: v.confidence,
+            sourceSection: note,
+            validated: false,
+            validationStatus: v.digitsVerified === false ? 'warning' : 'pending',
+            correctedValue: null,
+            approved: false,
+            category: def?.category ?? 'identity',
+          },
+          v,
+        ),
+      );
       continue;
     }
     if (done.has(id)) continue;
@@ -183,11 +259,22 @@ export function mergeVlmFields(
     const extra = DEFS.has(id) ? undefined : EXTRA_FIELDS[id];
     if (extra) {
       done.add(id);
-      fields.push(annotate({
-        name: extra.name, value: v.value, confidence: v.confidence, sourceSection: note + unclear, validated: false,
-        validationStatus: v.digitsVerified === false || unclear ? 'warning' : 'pending', correctedValue: null,
-        approved: false, category: extra.category,
-      }, v));
+      fields.push(
+        annotate(
+          {
+            name: extra.name,
+            value: v.value,
+            confidence: v.confidence,
+            sourceSection: note + unclear,
+            validated: false,
+            validationStatus: v.digitsVerified === false || unclear ? 'warning' : 'pending',
+            correctedValue: null,
+            approved: false,
+            category: extra.category,
+          },
+          v,
+        ),
+      );
       continue;
     }
 
@@ -201,18 +288,29 @@ export function mergeVlmFields(
     const cur = fields[idx];
     if (cur.value === null || cur.value === '') {
       fields[idx] = {
-        ...cur, value, confidence: v.confidence, sourceSection: note + unclear, validated: false,
+        ...cur,
+        value,
+        confidence: v.confidence,
+        sourceSection: note + unclear,
+        validated: false,
         validationStatus: v.digitsVerified === false || unclear ? 'warning' : 'pending',
       };
     } else if (same(cur.value, value)) {
       // two independent readers agree; an unstated owner still needs a look
       fields[idx] = {
-        ...cur, confidence: Math.max(cur.confidence, v.confidence),
-        ...(unclear ? { validationStatus: 'warning' as const, sourceSection: (cur.sourceSection ?? '') + unclear } : {}),
+        ...cur,
+        confidence: Math.max(cur.confidence, v.confidence),
+        ...(unclear
+          ? { validationStatus: 'warning' as const, sourceSection: (cur.sourceSection ?? '') + unclear }
+          : {}),
       };
     } else if (v.digitsVerified !== false) {
       fields[idx] = {
-        ...cur, value, confidence: Math.min(v.confidence, 0.6), validated: false, validationStatus: 'warning',
+        ...cur,
+        value,
+        confidence: Math.min(v.confidence, 0.6),
+        validated: false,
+        validationStatus: 'warning',
         sourceSection: `${note}. Regex read "${cur.value}" instead; check the page.${unclear}`,
       };
     }
@@ -227,12 +325,19 @@ export function mergeVlmFields(
     const cur = fields[idx];
     if (cur.value === null || !same(cur.value, o.value)) continue;
     const applicantHasIt = vlm.some(
-      v => (v.subject === 'applicant' || v.subject === 'unknown') && (ALIAS[v.name] ?? v.name) === o.id && same(v.value, o.value),
+      (v) =>
+        (v.subject === 'applicant' || v.subject === 'unknown') &&
+        (ALIAS[v.name] ?? v.name) === o.id &&
+        same(v.value, o.value),
     );
     if (applicantHasIt) continue;
     fields[idx] = {
-      ...cur, confidence: Math.min(cur.confidence, 0.5), validated: false, validationStatus: 'warning',
-      sourceSection: `${cur.sourceSection ?? ''} This value also appears under "${o.section || o.subject}" (${o.subject}); check it is the applicant's.`.trim(),
+      ...cur,
+      confidence: Math.min(cur.confidence, 0.5),
+      validated: false,
+      validationStatus: 'warning',
+      sourceSection:
+        `${cur.sourceSection ?? ''} This value also appears under "${o.section || o.subject}" (${o.subject}); check it is the applicant's.`.trim(),
     };
   }
   return fields;

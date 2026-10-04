@@ -202,22 +202,65 @@ test('Stage/Phase 2 — DGX job-queue endpoint contract', async (t) => {
         rawText: 'BSB: 062-000' + String.fromCharCode(10) + 'Family name: (handwritten)',
         engineUsed: 'PaddleOCR-VL,TrOCR,Qwen3-VL',
         documentType: 'loan_application',
-        review: { flags: [{ code: 'DIGITS_NOT_READ', detail: 'x', page: 0, field: 'bsb' }], verdicts: [], s2: { cleared: false, reason: '', auditSampled: false } },
+        review: {
+          flags: [{ code: 'DIGITS_NOT_READ', detail: 'x', page: 0, field: 'bsb' }],
+          verdicts: [],
+          s2: { cleared: false, reason: '', auditSampled: false },
+        },
         passes: [{ passNumber: 1 }],
-        pages: [{ imageIndex: 0, kind: 'both', engines: ['PaddleOCR-VL', 'TrOCR', 'Qwen3-VL'], degraded: false, fieldCount: 3 }],
+        pages: [
+          {
+            imageIndex: 0,
+            kind: 'both',
+            engines: ['PaddleOCR-VL', 'TrOCR', 'Qwen3-VL'],
+            degraded: false,
+            fieldCount: 3,
+          },
+        ],
         vlmFields: [
-          { name: 'family_name', value: 'Nguyen', source: 'handwriting', confidence: 0.85, digits_verified: null, evidence: 'line 2' },
+          {
+            name: 'family_name',
+            value: 'Nguyen',
+            source: 'handwriting',
+            confidence: 0.85,
+            digits_verified: null,
+            evidence: 'line 2',
+          },
           { name: 'bsb', value: '062-999', source: 'print', confidence: 0.35, digits_verified: false, evidence: '' },
-          { name: 'account_number', value: '12345678', source: 'handwriting', confidence: 0.85, digits_verified: true, evidence: '' },
-          { name: 'given_names', value: 'Mary', source: 'handwriting', subject: 'parent', section: 'Parents details', entry: 2, confidence: 0.8, digits_verified: null, evidence: '' },
+          {
+            name: 'account_number',
+            value: '12345678',
+            source: 'handwriting',
+            confidence: 0.85,
+            digits_verified: true,
+            evidence: '',
+          },
+          {
+            name: 'given_names',
+            value: 'Mary',
+            source: 'handwriting',
+            subject: 'parent',
+            section: 'Parents details',
+            entry: 2,
+            confidence: 0.8,
+            digits_verified: null,
+            evidence: '',
+          },
         ],
       }),
     });
     assert.equal(resultRes.status, 201);
     const body = await resultRes.json();
     const fields = body.extraction.fields;
-    assert.equal(fields.find((f) => f.name === 'Family Name')?.value ?? fields.find((f) => /family/i.test(f.name))?.value, 'Nguyen');
-    assert.equal(fields.find((f) => f.name === 'Bank State Branch (BSB)').value, '062-000', 'unverified Qwen digits must not override the regex reading');
+    assert.equal(
+      fields.find((f) => f.name === 'Family Name')?.value ?? fields.find((f) => /family/i.test(f.name))?.value,
+      'Nguyen',
+    );
+    assert.equal(
+      fields.find((f) => f.name === 'Bank State Branch (BSB)').value,
+      '062-000',
+      'unverified Qwen digits must not override the regex reading',
+    );
     assert.equal(fields.find((f) => /account number/i.test(f.name) && f.value === '12345678')?.value, '12345678');
     assert.equal(body.extraction.metadata.vlmFieldCount, 4);
     assert.equal(body.extraction.metadata.documentType, 'loan_application');
@@ -276,31 +319,34 @@ test('Stage/Phase 2 — DGX job-queue endpoint contract', async (t) => {
     assert.equal(docBody.jobs[0].error, 'GPU OOM during PaddleOCR pass');
   });
 
-  await t.test('worker thumbnails are stored and served; documents without one 404 so the UI can fall back', async () => {
-    const pngDataUri =
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  await t.test(
+    'worker thumbnails are stored and served; documents without one 404 so the UI can fall back',
+    async () => {
+      const pngDataUri =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
-    const upload = await uploadPng(baseUrl, 'thumb-scan.png');
-    const documentId = upload.json.document.id;
-    const claim = await (await fetch(`${baseUrl}/api/jobs/claim`, { headers: authHeaders(WORKER_TOKEN) })).json();
-    const resultRes = await fetch(`${baseUrl}/api/jobs/${claim.job.id}/result`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders(WORKER_TOKEN) },
-      body: JSON.stringify({ status: 'SUCCESS', rawText: 'BSB: 062-000', thumbnail: pngDataUri }),
-    });
-    assert.equal(resultRes.status, 201);
+      const upload = await uploadPng(baseUrl, 'thumb-scan.png');
+      const documentId = upload.json.document.id;
+      const claim = await (await fetch(`${baseUrl}/api/jobs/claim`, { headers: authHeaders(WORKER_TOKEN) })).json();
+      const resultRes = await fetch(`${baseUrl}/api/jobs/${claim.job.id}/result`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders(WORKER_TOKEN) },
+        body: JSON.stringify({ status: 'SUCCESS', rawText: 'BSB: 062-000', thumbnail: pngDataUri }),
+      });
+      assert.equal(resultRes.status, 201);
 
-    const thumbRes = await fetch(`${baseUrl}/api/documents/${documentId}/thumb`);
-    assert.equal(thumbRes.status, 200);
-    assert.equal(thumbRes.headers.get('content-type'), 'image/png');
-    const thumbBytes = Buffer.from(await thumbRes.arrayBuffer());
-    assert.ok(thumbBytes.length > 0 && thumbBytes.length <= 512 * 1024);
-    assert.deepEqual([...thumbBytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], 'served bytes are the posted PNG');
+      const thumbRes = await fetch(`${baseUrl}/api/documents/${documentId}/thumb`);
+      assert.equal(thumbRes.status, 200);
+      assert.equal(thumbRes.headers.get('content-type'), 'image/png');
+      const thumbBytes = Buffer.from(await thumbRes.arrayBuffer());
+      assert.ok(thumbBytes.length > 0 && thumbBytes.length <= 512 * 1024);
+      assert.deepEqual([...thumbBytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], 'served bytes are the posted PNG');
 
-    const other = await uploadPng(baseUrl, 'no-thumb-scan.png');
-    const noThumb = await fetch(`${baseUrl}/api/documents/${other.json.document.id}/thumb`);
-    assert.equal(noThumb.status, 404, 'missing thumbnails must 404 so the client falls back to /file');
-  });
+      const other = await uploadPng(baseUrl, 'no-thumb-scan.png');
+      const noThumb = await fetch(`${baseUrl}/api/documents/${other.json.document.id}/thumb`);
+      assert.equal(noThumb.status, 404, 'missing thumbnails must 404 so the client falls back to /file');
+    },
+  );
 
   await t.test('an oversized worker thumbnail is dropped without failing the result', async () => {
     const upload = await uploadPng(baseUrl, 'big-thumb-scan.png');

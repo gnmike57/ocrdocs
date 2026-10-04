@@ -74,11 +74,5 @@ export const MatrixRain: React.FC = () => {
     };
   }, []);
 
-  return (
-    <canvas
-      ref={canvasRef}
-      aria-hidden="true"
-      className="fixed inset-0 z-0 pointer-events-none opacity-[0.12]"
-    />
-  );
+  return <canvas ref={canvasRef} aria-hidden="true" className="fixed inset-0 z-0 pointer-events-none opacity-[0.12]" />;
 };

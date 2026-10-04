@@ -11,12 +11,8 @@ import { MatrixRain } from './components/MatrixRain';
 // Medicare and the copilot are separate tabs: load them on first open instead
 // of shipping their code (and the Gemini SDK) to every visitor. IdentitiesView
 // stays eager because it is the landing tab.
-const MedicareView = lazy(() =>
-  import('./components/MedicareView').then((m) => ({ default: m.MedicareView })),
-);
-const GeminiChatbot = lazy(() =>
-  import('./components/GeminiChatbot').then((m) => ({ default: m.GeminiChatbot })),
-);
+const MedicareView = lazy(() => import('./components/MedicareView').then((m) => ({ default: m.MedicareView })));
+const GeminiChatbot = lazy(() => import('./components/GeminiChatbot').then((m) => ({ default: m.GeminiChatbot })));
 import { ErrorBoundary } from './components/ErrorBoundary';
 import type { DocumentCountResponse, JobCountResponse, ServiceAvailabilityResponse } from './types';
 
@@ -48,7 +44,9 @@ export default function App() {
         fetch('/api/jobs/count'),
       ]);
       if (!servicesResponse.ok || !documentsResponse.ok || !jobsResponse.ok) {
-        throw new Error(`status request failed (${servicesResponse.status}/${documentsResponse.status}/${jobsResponse.status})`);
+        throw new Error(
+          `status request failed (${servicesResponse.status}/${documentsResponse.status}/${jobsResponse.status})`,
+        );
       }
       const services = (await servicesResponse.json()) as ServiceAvailabilityResponse[];
       const documents = (await documentsResponse.json()) as DocumentCountResponse;
@@ -106,29 +104,36 @@ export default function App() {
         <div className="bg-black/70 backdrop-blur-sm border-b border-matrix-500/15 py-1.5 px-4 text-[10px] font-mono tracking-widest uppercase">
           <div className="max-w-screen-2xl mx-auto flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-4 flex-wrap">
-              <span className={`flex items-center gap-1.5 font-bold ${!statusLoaded ? 'text-slate-400' : statusBar.dgxWorkerAvailable ? 'text-matrix-400 text-glow-green' : 'text-amber-400'}`}>
-                <span className={`w-1.5 h-1.5 rounded-full glow-pulse ${!statusLoaded ? 'bg-slate-500' : statusBar.dgxWorkerAvailable ? 'bg-matrix-500' : 'bg-amber-400'}`} />
+              <span
+                className={`flex items-center gap-1.5 font-bold ${!statusLoaded ? 'text-slate-400' : statusBar.dgxWorkerAvailable ? 'text-matrix-400 text-glow-green' : 'text-amber-400'}`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full glow-pulse ${!statusLoaded ? 'bg-slate-500' : statusBar.dgxWorkerAvailable ? 'bg-matrix-500' : 'bg-amber-400'}`}
+                />
                 DGX WORKER: {!statusLoaded ? 'CHECKING' : statusBar.dgxWorkerAvailable ? 'LIVE' : 'UNCONFIGURED'}
               </span>
             </div>
 
             <div className="flex items-center gap-3 text-cyan-400 font-bold text-glow-cyan">
               <span>{statusLoaded ? `${statusBar.documentCount} DOCUMENTS` : 'STATUS CHECK…'}</span>
-               {statusLoaded && (statusBar.queuedJobs > 0 || statusBar.processingJobs > 0) && (
-                 <span className="text-amber-300" title="Jobs still waiting for or running in the OCR worker">
-                   {statusBar.queuedJobs} QUEUED · {statusBar.processingJobs} PROCESSING
-                 </span>
-               )}
-               {criticalInvalid > 0 && (
-                 <span className="text-amber-300 normal-case tracking-normal" title="Malformed critical fields are retained for human review">
-                   {criticalInvalid} critical values need review
-                 </span>
-               )}
-               {statusError && (
-                 <span className="text-rose-300 normal-case tracking-normal" title={statusError}>
-                   status unavailable
-                 </span>
-               )}
+              {statusLoaded && (statusBar.queuedJobs > 0 || statusBar.processingJobs > 0) && (
+                <span className="text-amber-300" title="Jobs still waiting for or running in the OCR worker">
+                  {statusBar.queuedJobs} QUEUED · {statusBar.processingJobs} PROCESSING
+                </span>
+              )}
+              {criticalInvalid > 0 && (
+                <span
+                  className="text-amber-300 normal-case tracking-normal"
+                  title="Malformed critical fields are retained for human review"
+                >
+                  {criticalInvalid} critical values need review
+                </span>
+              )}
+              {statusError && (
+                <span className="text-rose-300 normal-case tracking-normal" title={statusError}>
+                  status unavailable
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -136,9 +141,7 @@ export default function App() {
         <main className="flex-1 max-w-screen-2xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
           <ErrorBoundary resetKey={activeTab}>
             <Suspense
-              fallback={
-                <div className="p-10 text-center text-xs font-mono text-slate-500">Loading module...</div>
-              }
+              fallback={<div className="p-10 text-center text-xs font-mono text-slate-500">Loading module...</div>}
             >
               {/* One-time render per tab the first time it is opened, then the
                   tab stays mounted (CSS-hidden) when inactive -- the Copilot's

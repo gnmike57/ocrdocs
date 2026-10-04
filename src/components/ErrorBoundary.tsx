@@ -45,7 +45,9 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           <AlertTriangle className="w-8 h-8 text-rose-400" />
           <h2 className="text-sm font-mono font-bold uppercase tracking-widest text-rose-300">This tab hit an error</h2>
           <p className="text-xs font-mono text-slate-500 max-w-lg">{this.state.error.message}</p>
-          <p className="text-[10px] font-mono text-slate-600">Switch tabs above to keep working -- this didn't take down the rest of the app.</p>
+          <p className="text-[10px] font-mono text-slate-600">
+            Switch tabs above to keep working -- this didn't take down the rest of the app.
+          </p>
         </div>
       );
     }

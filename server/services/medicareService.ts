@@ -145,9 +145,24 @@ export interface MedicareQueryResult {
 }
 
 const SORTABLE = new Set([
-  'patient_id', 'full_name', 'name_display', 'surname', 'given_name', 'dob_iso',
-  'sex', 'medicare_number', 'medicare_len', 'mrn', 'suburb', 'state', 'postcode',
-  'expiry_best_date', 'record_count', 'completeness', 'needs_review', 'medicare_valid',
+  'patient_id',
+  'full_name',
+  'name_display',
+  'surname',
+  'given_name',
+  'dob_iso',
+  'sex',
+  'medicare_number',
+  'medicare_len',
+  'mrn',
+  'suburb',
+  'state',
+  'postcode',
+  'expiry_best_date',
+  'record_count',
+  'completeness',
+  'needs_review',
+  'medicare_valid',
 ]);
 
 const MAX_LIMIT = 500;
@@ -165,10 +180,28 @@ function asInt(value: string | number | undefined | null, fallback: number): num
 /** Digits-only, lowercased haystack for one patient. */
 function searchBlob(r: MedicareIndexRow): string {
   return [
-    r.patient_id, r.full_name, r.name_display, r.title, r.surname, r.given_name,
-    r.middle_names, r.dob_iso, r.sex, r.medicare_number, r.mrn, r.phone, r.email,
-    r.address_full, r.suburb, r.state, r.postcode, r.referrer, r.diagnoses,
-    r.expiry_best_date, r.expiry_tokens, r.source_files,
+    r.patient_id,
+    r.full_name,
+    r.name_display,
+    r.title,
+    r.surname,
+    r.given_name,
+    r.middle_names,
+    r.dob_iso,
+    r.sex,
+    r.medicare_number,
+    r.mrn,
+    r.phone,
+    r.email,
+    r.address_full,
+    r.suburb,
+    r.state,
+    r.postcode,
+    r.referrer,
+    r.diagnoses,
+    r.expiry_best_date,
+    r.expiry_tokens,
+    r.source_files,
   ]
     .filter(Boolean)
     .join(' ')
@@ -196,14 +229,10 @@ export function syncMedicareIndex(db: DatabaseType): { loaded: boolean; rows: nu
   const raw = readFileSync(path, 'utf8');
   // Hash the source AND the rule version, so a logic change forces a re-import even when
   // the JSON is unchanged.
-  const fingerprint = createHash('sha256')
-    .update(`rule-v${MEDICARE_IMPORT_RULE_VERSION}\n`)
-    .update(raw)
-    .digest('hex');
+  const fingerprint = createHash('sha256').update(`rule-v${MEDICARE_IMPORT_RULE_VERSION}\n`).update(raw).digest('hex');
 
-  const current = db
-    .prepare('SELECT fingerprint, row_count FROM medicare_index_meta WHERE id = 1')
-    .get() as { fingerprint: string; row_count: number } | undefined;
+  const current = db.prepare('SELECT fingerprint, row_count FROM medicare_index_meta WHERE id = 1').get() as
+    { fingerprint: string; row_count: number } | undefined;
 
   if (current && current.fingerprint === fingerprint) {
     return { loaded: true, rows: current.row_count, reason: 'unchanged' };
@@ -237,11 +266,11 @@ export function syncMedicareIndex(db: DatabaseType): { loaded: boolean; rows: nu
       @expiry_best_precision, @has_expiry, @record_count, @confidence_best,
       @doc_dates_range, @source_files, @needs_review, @name_suspect, @completeness, @search_blob
     )
-  `);  const insertSource = db.prepare(
+  `);
+  const insertSource = db.prepare(
     'INSERT OR IGNORE INTO medicare_patient_sources (patient_id, source_file) VALUES (?, ?)',
   );
 
-  let rejectedExpiries = 0;
   const run = db.transaction((rows: MedicareIndexRow[]) => {
     db.exec('DELETE FROM medicare_patient_sources; DELETE FROM medicare_patients;');
     for (const r of rows) {
@@ -257,8 +286,6 @@ export function syncMedicareIndex(db: DatabaseType): { loaded: boolean; rows: nu
       // "has an expiry we chose not to show".
       const rawExpiry = r.expiry_best_date ?? '';
       const storedExpiry = canonicalExpiry(rawExpiry);
-      const expiryRejected = rawExpiry.trim() !== '' && storedExpiry === '' ? 1 : 0;
-      if (expiryRejected) rejectedExpiries += 1;
       const hasExpiry = storedExpiry ? 1 : 0;
       insertPatient.run({
         patient_id: r.patient_id,
@@ -348,7 +375,12 @@ let censusCache: { key: string; census: ExpiryCensus } | null = null;
 
 function readExpiryCensus(): ExpiryCensus {
   const empty: ExpiryCensus = {
-    valid: 0, absent: 0, malformed: 0, beforeWindow: 0, afterWindow: 0, rejected: 0,
+    valid: 0,
+    absent: 0,
+    malformed: 0,
+    beforeWindow: 0,
+    afterWindow: 0,
+    rejected: 0,
   };
   const path = indexPath();
   if (!existsSync(path)) return empty;
@@ -358,9 +390,7 @@ function readExpiryCensus(): ExpiryCensus {
     if (censusCache && censusCache.key === key) return censusCache.census;
     const parsed = JSON.parse(readFileSync(path, 'utf8'));
     if (!Array.isArray(parsed)) return empty;
-    const census = censusExpiries(
-      (parsed as MedicareIndexRow[]).map((r) => r?.expiry_best_date ?? ''),
-    );
+    const census = censusExpiries((parsed as MedicareIndexRow[]).map((r) => r?.expiry_best_date ?? ''));
     censusCache = { key, census };
     return census;
   } catch {
@@ -370,9 +400,8 @@ function readExpiryCensus(): ExpiryCensus {
 
 /** Corpus-wide counts for the dashboard header. */
 export function getMedicareSummary(db: DatabaseType): MedicareSummary {
-  const meta = db
-    .prepare('SELECT loaded_at, row_count FROM medicare_index_meta WHERE id = 1')
-    .get() as { loaded_at: string; row_count: number } | undefined;
+  const meta = db.prepare('SELECT loaded_at, row_count FROM medicare_index_meta WHERE id = 1').get() as
+    { loaded_at: string; row_count: number } | undefined;
 
   const one = (sql: string, params: unknown[] = []): number => {
     const row = db.prepare(sql).get(...params) as { n: number } | undefined;
@@ -528,9 +557,7 @@ export function queryMedicarePatients(db: DatabaseType, q: MedicareQuery = {}): 
   const offset = Math.max(asInt(q.offset, 0), 0);
   const { sql, params } = buildFilters(q);
 
-  const totalRow = db
-    .prepare(`SELECT COUNT(*) AS n FROM medicare_patients ${sql}`)
-    .get(...params) as { n: number };
+  const totalRow = db.prepare(`SELECT COUNT(*) AS n FROM medicare_patients ${sql}`).get(...params) as { n: number };
 
   // NULLS LAST keeps blank values (missing DOB etc.) out of the way ascending.
   const rows = db
@@ -582,9 +609,8 @@ export function allMedicarePatients(db: DatabaseType, q: MedicareQuery = {}): Me
 
 /** One patient plus the normalised source-file list. */
 export function getMedicarePatient(db: DatabaseType, patientId: string): MedicarePatient | null {
-  const row = db
-    .prepare('SELECT * FROM medicare_patients WHERE patient_id = ?')
-    .get(patientId) as MedicareIndexRow | undefined;
+  const row = db.prepare('SELECT * FROM medicare_patients WHERE patient_id = ?').get(patientId) as
+    MedicareIndexRow | undefined;
   if (!row) return null;
   const sources = (
     db

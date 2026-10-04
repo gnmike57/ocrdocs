@@ -6,14 +6,15 @@
 import {
   enforceAustralianFormattingRules,
   validateAustralianField,
-  validateAustralianDob,
-  validateAustralianPostcode,
-  validateAustralianAbn,
-  validateAustralianBsb,
   repairOcrDigits,
 } from './australianValidationUtility';
 import { cleanNameValue, rejectReason } from './valueSanity';
-import { BankFieldDefinition, ExtractionResult, AustralianAddressStructure, ContextualDisambiguationMeta } from '../types';
+import {
+  BankFieldDefinition,
+  ExtractionResult,
+  AustralianAddressStructure,
+  ContextualDisambiguationMeta,
+} from '../types';
 import { BANK_FIELD_DEFINITIONS, CORE_IDENTIFIER_DEFINITIONS } from '../data/bankFields';
 
 /**
@@ -41,8 +42,8 @@ export function extractBankFieldsFromText(text: string): ExtractionResult[] {
 
   // 3. Reject values that are really the form's own label/instruction text (they fabricated fake identities), and
   //    strip leading/trailing label words from name fields ("or family name Reddy" -> "Reddy").
-  const ownLabels = new Map(allFields.map(f => [f.id, f.exampleLabels ?? []]));
-  const sane = results.map(r => {
+  const ownLabels = new Map(allFields.map((f) => [f.id, f.exampleLabels ?? []]));
+  const sane = results.map((r) => {
     if (r.status !== 'matched' || typeof r.extractedValue !== 'string') return r;
     const cleaned = cleanNameValue(r.fieldId, r.extractedValue);
     const reason = rejectReason(r.fieldId, cleaned, ownLabels.get(r.fieldId));
@@ -77,11 +78,7 @@ function analyzeDocumentContext(text: string): DocumentContext {
 
   lines.forEach((line, idx) => {
     const upper = line.toUpperCase().trim();
-    if (
-      upper.includes('1. PERSONAL') ||
-      upper.includes('APPLICANT') ||
-      upper.includes('PERSONAL IDENTIFIER')
-    ) {
+    if (upper.includes('1. PERSONAL') || upper.includes('APPLICANT') || upper.includes('PERSONAL IDENTIFIER')) {
       if (idx > sectionStart) sections.push({ name: currentSection, startLine: sectionStart, endLine: idx - 1 });
       currentSection = 'PERSONAL_IDENTITY';
       sectionStart = idx;
@@ -151,7 +148,10 @@ function findClaimedSpans(text: string): Array<[number, number]> {
   for (const m of text.matchAll(/(?<!\d)\d{2}[ ]?\d{3}[ ]?\d{3}[ ]?\d{3}(?!\d)/g)) {
     const idx = m.index ?? 0;
     // Valid ABN, or an ABN-labelled run even when its checksum fails, owns its digits.
-    if (validateField('abn', m[0]).isValid || /\b(?:abn|a\.b\.n)\b\W{0,3}$/i.test(text.substring(Math.max(0, idx - 12), idx))) {
+    if (
+      validateField('abn', m[0]).isValid ||
+      /\b(?:abn|a\.b\.n)\b\W{0,3}$/i.test(text.substring(Math.max(0, idx - 12), idx))
+    ) {
       spans.push([idx, idx + m[0].length]);
     }
   }
@@ -166,24 +166,27 @@ function overlapsSpan(start: number, end: number, spans: Array<[number, number]>
 }
 
 function getSectionForIndex(docContext: DocumentContext, lineIndex: number): string {
-  const match = docContext.sections.find(s => lineIndex >= s.startLine && lineIndex <= s.endLine);
+  const match = docContext.sections.find((s) => lineIndex >= s.startLine && lineIndex <= s.endLine);
   return match ? match.name : 'GENERAL';
 }
 
 function extractSingleFieldWithContext(
   text: string,
   field: BankFieldDefinition,
-  docContext: DocumentContext
+  docContext: DocumentContext,
 ): ExtractionResult {
   try {
     // ABN Specialized Extraction & ATO Modulo-89 Checksum
     if (field.id === 'abn') {
       // OCR repair: only when no plain ABN checksum-validates. A confusable-laden 11-digit run
       // (e.g. "5l 824 753 55B") is accepted solely if the REPAIRED digits pass the ATO checksum.
-      const plainValid = Array.from(text.matchAll(/(?<!\d)\d{2}[ ]?\d{3}[ ]?\d{3}[ ]?\d{3}(?!\d)/g))
-        .some(m => validateField(field.id, m[0]).isValid);
+      const plainValid = Array.from(text.matchAll(/(?<!\d)\d{2}[ ]?\d{3}[ ]?\d{3}[ ]?\d{3}(?!\d)/g)).some(
+        (m) => validateField(field.id, m[0]).isValid,
+      );
       if (!plainValid) {
-        for (const m of text.matchAll(/(?<![0-9A-Za-z])[0-9OoQIl|SB]{2}[ ]?[0-9OoQIl|SB]{3}[ ]?[0-9OoQIl|SB]{3}[ ]?[0-9OoQIl|SB]{3}(?![0-9A-Za-z])/g)) {
+        for (const m of text.matchAll(
+          /(?<![0-9A-Za-z])[0-9OoQIl|SB]{2}[ ]?[0-9OoQIl|SB]{3}[ ]?[0-9OoQIl|SB]{3}[ ]?[0-9OoQIl|SB]{3}(?![0-9A-Za-z])/g,
+        )) {
           const fixed = repairOcrDigits(m[0]);
           if (!fixed || (m[0].match(/\d/g) || []).length < 6) continue;
           if (!validateField(field.id, fixed).isValid) continue;
@@ -250,8 +253,9 @@ function extractSingleFieldWithContext(
             disambiguationStrategy: 'KEYWORD_PROXIMITY_HEURISTIC',
             sectionContext: getSectionForIndex(docContext, lineIdx),
             nlpResolved: false,
-            notes: 'Verified via Australian Taxation Office (ATO) Modulo-89 Checksum Algorithm. Disambiguated via spatial keyword proximity.'
-          }
+            notes:
+              'Verified via Australian Taxation Office (ATO) Modulo-89 Checksum Algorithm. Disambiguated via spatial keyword proximity.',
+          },
         };
       }
     }
@@ -260,13 +264,13 @@ function extractSingleFieldWithContext(
     if (field.id === 'bsb') {
       const claimed = findClaimedSpans(text);
       const candidates = Array.from(text.matchAll(/(?<!\d)\d{3}[- ]\d{3}(?!\d)/g))
-        .filter(m => !overlapsSpan(m.index ?? 0, (m.index ?? 0) + m[0].length, claimed))
-        .map(m => {
+        .filter((m) => !overlapsSpan(m.index ?? 0, (m.index ?? 0) + m[0].length, claimed))
+        .map((m) => {
           const mIdx = m.index ?? 0;
           const pre = text.substring(Math.max(0, mIdx - 30), mIdx).toLowerCase();
           return { m, anchored: /\b(?:bsb|branch)\b/.test(pre) };
         });
-      const bestBsb = candidates.find(c => c.anchored) ?? candidates[0];
+      const bestBsb = candidates.find((c) => c.anchored) ?? candidates[0];
       if (bestBsb) {
         const val = bestBsb.m[0].trim();
         const { isValid, validationMessage } = validateField(field.id, val);
@@ -294,8 +298,8 @@ function extractSingleFieldWithContext(
             nlpResolved: false,
             notes: bestBsb.anchored
               ? `Anchored to a BSB label; resolved to ${institutionName} via APRA routing matrix.`
-              : 'Unanchored 3-3 digit group outside any ABN/phone number; needs review.'
-          }
+              : 'Unanchored 3-3 digit group outside any ABN/phone number; needs review.',
+          },
         };
       }
     }
@@ -305,14 +309,14 @@ function extractSingleFieldWithContext(
       const claimed = findClaimedSpans(text);
       const STATE_RE = /\b(?:nsw|vic|qld|wa|sa|tas|act|nt)\b/i;
       const found = Array.from(text.matchAll(/(?<![\d$.,\/-])(?:0[2-9]|[1-9][0-9])\d{2}(?![\d.,\/-])/g))
-        .filter(m => !overlapsSpan(m.index ?? 0, (m.index ?? 0) + 4, claimed))
-        .map(m => {
+        .filter((m) => !overlapsSpan(m.index ?? 0, (m.index ?? 0) + 4, claimed))
+        .map((m) => {
           const idx = m.index ?? 0;
           const afterState = STATE_RE.test(text.substring(Math.max(0, idx - 12), idx));
           const labelled = /post\s?code/i.test(text.substring(Math.max(0, idx - 20), idx));
           return { m, idx, ok: afterState || labelled };
         })
-        .filter(c => c.ok);
+        .filter((c) => c.ok);
       const best = found[0];
       if (best) {
         const val = best.m[0].trim();
@@ -333,8 +337,8 @@ function extractSingleFieldWithContext(
           disambiguation: {
             disambiguationStrategy: 'REGEX_EXACT',
             nlpResolved: false,
-            notes: 'Four-digit code anchored by a state abbreviation or postcode label.'
-          }
+            notes: 'Four-digit code anchored by a state abbreviation or postcode label.',
+          },
         };
       }
     }
@@ -343,19 +347,17 @@ function extractSingleFieldWithContext(
     const hasLabelRegex = Boolean(field.labelRegex);
     const labelPattern = spaceTolerantLabel(hasLabelRegex ? field.labelRegex! : field.maxToleranceRegex);
     const anchorRegex = hasLabelRegex
-      // Value-typed fields: label, optional "no."/"number"/"#" filler, separator, then the VALUE pattern itself.
-      ? new RegExp(`(?:^|[^a-zA-Z0-9_])${labelPattern}(?:\\s*(?:no\\.?|num(?:ber)?|#)?\\s*[:=#\\-]?\\s*)${field.maxToleranceRegex}`, 'gi')
+      ? // Value-typed fields: label, optional "no."/"number"/"#" filler, separator, then the VALUE pattern itself.
+        new RegExp(
+          `(?:^|[^a-zA-Z0-9_])${labelPattern}(?:\\s*(?:no\\.?|num(?:ber)?|#)?\\s*[:=#\\-]?\\s*)${field.maxToleranceRegex}`,
+          'gi',
+        )
       : new RegExp(`(?:^|[^a-zA-Z0-9_])${labelPattern}(?:\\s*[:=\\-]\\s*|\\s+)([^\\n\\r]{2,95})`, 'gi');
     const matches = Array.from(text.matchAll(anchorRegex));
 
     if (matches.length > 0) {
       // PROXIMITY & NLP CONTEXTUAL DISAMBIGUATION
-      const { selectedMatch, nlpApplied, strategy, notes } = disambiguateCandidates(
-        field,
-        matches,
-        text,
-        docContext
-      );
+      const { selectedMatch, nlpApplied, strategy, notes } = disambiguateCandidates(field, matches);
 
       let rawValue = selectedMatch[2] ? selectedMatch[2].trim() : '';
       rawValue = cleanExtractedValue(rawValue, field.targetDataType);
@@ -403,7 +405,7 @@ function extractSingleFieldWithContext(
             competingCandidatesCount: matches.length,
             nlpResolved: nlpApplied,
             notes,
-          }
+          },
         };
       }
     }
@@ -427,8 +429,8 @@ function extractSingleFieldWithContext(
         disambiguation: {
           disambiguationStrategy: 'REGEX_EXACT',
           nlpResolved: false,
-          notes: 'Direct token boundary occurrence.'
-        }
+          notes: 'Direct token boundary occurrence.',
+        },
       };
     }
 
@@ -470,8 +472,6 @@ function extractSingleFieldWithContext(
 function disambiguateCandidates(
   field: BankFieldDefinition,
   matches: RegExpMatchArray[],
-  fullText: string,
-  docContext: DocumentContext
 ): {
   selectedMatch: RegExpMatchArray;
   nlpApplied: boolean;
@@ -483,24 +483,28 @@ function disambiguateCandidates(
       selectedMatch: matches[0],
       nlpApplied: false,
       strategy: 'REGEX_EXACT',
-      notes: 'Single anchor candidate identified.'
+      notes: 'Single anchor candidate identified.',
     };
   }
 
   // 1. Disambiguate Residential Address vs Previous Address vs Street Name
   if (field.id === 'residential_address') {
     // Exclude any candidates preceded by "past", "prev", "former", "prior"
-    const currentCandidates = matches.filter(m => {
+    const currentCandidates = matches.filter((m) => {
       const anchor = (m[1] || m[0]).toLowerCase();
-      return !anchor.includes('past') && !anchor.includes('prev') && !anchor.includes('prior') && !anchor.includes('former');
+      return (
+        !anchor.includes('past') && !anchor.includes('prev') && !anchor.includes('prior') && !anchor.includes('former')
+      );
     });
 
     const candidatePool = currentCandidates.length > 0 ? currentCandidates : matches;
 
     // Prefer candidate containing street number + street type + state
-    const structuredMatch = candidatePool.find(m => {
+    const structuredMatch = candidatePool.find((m) => {
       const val = m[2] || '';
-      return /\d+.*(?:st|rd|ave|street|road|avenue|blvd|lane|way|pde|cres|terrace).*(?:nsw|vic|qld|wa|sa|tas|act|nt)/i.test(val);
+      return /\d+.*(?:st|rd|ave|street|road|avenue|blvd|lane|way|pde|cres|terrace).*(?:nsw|vic|qld|wa|sa|tas|act|nt)/i.test(
+        val,
+      );
     });
 
     if (structuredMatch) {
@@ -508,7 +512,8 @@ function disambiguateCandidates(
         selectedMatch: structuredMatch,
         nlpApplied: false,
         strategy: 'REGEX_STRUCTURAL_MATCH',
-        notes: 'Disambiguated primary residential address from past/employer location via regex street matching and state detection.'
+        notes:
+          'Disambiguated primary residential address from past/employer location via regex street matching and state detection.',
       };
     }
 
@@ -516,15 +521,17 @@ function disambiguateCandidates(
       selectedMatch: candidatePool[0],
       nlpApplied: true,
       strategy: 'PROXIMITY_WEIGHTING',
-      notes: 'Ranked highest via proximity to Residential Particulars header.'
+      notes: 'Ranked highest via proximity to Residential Particulars header.',
     };
   }
 
   if (field.id === 'previous_address') {
     // Specifically prefer candidates with "past", "prev", "former", "prior"
-    const pastMatch = matches.find(m => {
+    const pastMatch = matches.find((m) => {
       const anchor = (m[1] || m[0]).toLowerCase();
-      return anchor.includes('past') || anchor.includes('prev') || anchor.includes('prior') || anchor.includes('former');
+      return (
+        anchor.includes('past') || anchor.includes('prev') || anchor.includes('prior') || anchor.includes('former')
+      );
     });
 
     if (pastMatch) {
@@ -532,7 +539,7 @@ function disambiguateCandidates(
         selectedMatch: pastMatch,
         nlpApplied: true,
         strategy: 'SECTION_AFFINITY',
-        notes: 'Disambiguated historical previous address from current residence.'
+        notes: 'Disambiguated historical previous address from current residence.',
       };
     }
   }
@@ -540,11 +547,18 @@ function disambiguateCandidates(
   // 2. Disambiguate Applicant Given Name vs Employer Name
   if (field.id === 'given_names' || field.id === 'family_name') {
     // Exclude strings with corporate entities (Pty Ltd, Hospital, Inc, Corp, Partners, Technologies)
-    const personalCandidates = matches.filter(m => {
+    const personalCandidates = matches.filter((m) => {
       const val = (m[2] || '').toLowerCase();
-      return !val.includes('pty') && !val.includes('ltd') && !val.includes('hospital') &&
-             !val.includes('partners') && !val.includes('tech') && !val.includes('bank') &&
-             !val.includes('energy') && !val.includes('corp');
+      return (
+        !val.includes('pty') &&
+        !val.includes('ltd') &&
+        !val.includes('hospital') &&
+        !val.includes('partners') &&
+        !val.includes('tech') &&
+        !val.includes('bank') &&
+        !val.includes('energy') &&
+        !val.includes('corp')
+      );
     });
 
     if (personalCandidates.length > 0) {
@@ -552,17 +566,24 @@ function disambiguateCandidates(
         selectedMatch: personalCandidates[0],
         nlpApplied: false,
         strategy: 'KEYWORD_PROXIMITY_HEURISTIC',
-        notes: 'Disambiguated human applicant name from corporate entity / employer via bounding keywords.'
+        notes: 'Disambiguated human applicant name from corporate entity / employer via bounding keywords.',
       };
     }
   }
 
   // 3. Disambiguate Gross vs Net vs Rental vs Variable Income
   if (field.id === 'gross_salary') {
-    const grossMatch = matches.find(m => {
+    const grossMatch = matches.find((m) => {
       const textBlock = (m[0] + ' ' + (m[2] || '')).toLowerCase();
-      return (textBlock.includes('gross') || textBlock.includes('annual') || textBlock.includes('p.a.') || textBlock.includes('before tax')) &&
-             !textBlock.includes('net') && !textBlock.includes('take home') && !textBlock.includes('rental');
+      return (
+        (textBlock.includes('gross') ||
+          textBlock.includes('annual') ||
+          textBlock.includes('p.a.') ||
+          textBlock.includes('before tax')) &&
+        !textBlock.includes('net') &&
+        !textBlock.includes('take home') &&
+        !textBlock.includes('rental')
+      );
     });
 
     if (grossMatch) {
@@ -570,15 +591,20 @@ function disambiguateCandidates(
         selectedMatch: grossMatch,
         nlpApplied: true,
         strategy: 'SECTION_AFFINITY',
-        notes: 'Disambiguated Gross Annual Salary from Net Takehome and Secondary Rental Income.'
+        notes: 'Disambiguated Gross Annual Salary from Net Takehome and Secondary Rental Income.',
       };
     }
   }
 
   if (field.id === 'net_salary') {
-    const netMatch = matches.find(m => {
+    const netMatch = matches.find((m) => {
       const textBlock = (m[0] + ' ' + (m[2] || '')).toLowerCase();
-      return textBlock.includes('net') || textBlock.includes('take home') || textBlock.includes('/mo') || textBlock.includes('monthly');
+      return (
+        textBlock.includes('net') ||
+        textBlock.includes('take home') ||
+        textBlock.includes('/mo') ||
+        textBlock.includes('monthly')
+      );
     });
 
     if (netMatch) {
@@ -586,17 +612,20 @@ function disambiguateCandidates(
         selectedMatch: netMatch,
         nlpApplied: true,
         strategy: 'SECTION_AFFINITY',
-        notes: 'Disambiguated Net Monthly Remuneration from Annual Base Pay.'
+        notes: 'Disambiguated Net Monthly Remuneration from Annual Base Pay.',
       };
     }
   }
 
   // 4. Disambiguate Requested Limit vs Existing Debts
   if (field.id === 'limit_requested') {
-    const reqMatch = matches.find(m => {
+    const reqMatch = matches.find((m) => {
       const textBlock = (m[0] + ' ' + (m[2] || '')).toLowerCase();
-      return (textBlock.includes('request') || textBlock.includes('new facility') || textBlock.includes('maximum limit')) &&
-             !textBlock.includes('debt') && !textBlock.includes('owing');
+      return (
+        (textBlock.includes('request') || textBlock.includes('new facility') || textBlock.includes('maximum limit')) &&
+        !textBlock.includes('debt') &&
+        !textBlock.includes('owing')
+      );
     });
 
     if (reqMatch) {
@@ -604,7 +633,7 @@ function disambiguateCandidates(
         selectedMatch: reqMatch,
         nlpApplied: true,
         strategy: 'PROXIMITY_WEIGHTING',
-        notes: 'Disambiguated requested credit line from current revolving credit balances.'
+        notes: 'Disambiguated requested credit line from current revolving credit balances.',
       };
     }
   }
@@ -615,7 +644,7 @@ function disambiguateCandidates(
     selectedMatch: bestByLength,
     nlpApplied: true,
     strategy: 'PROXIMITY_WEIGHTING',
-    notes: 'Selected most complete candidate based on token density.'
+    notes: 'Selected most complete candidate based on token density.',
   };
 }
 
@@ -656,7 +685,8 @@ export function parseAustralianAddress(rawAddress: string): AustralianAddressStr
   }
 
   // Street Type
-  const streetTypeRegex = /\b(Street|St|Road|Rd|Avenue|Ave|Boulevard|Blvd|Parade|Pde|Crescent|Cres|Way|Drive|Dr|Court|Ct|Lane|Ln|Highway|Hwy|Terrace|Tce|Place|Pl|Esplanade|Esp|Circuit|Cct)\b/i;
+  const streetTypeRegex =
+    /\b(Street|St|Road|Rd|Avenue|Ave|Boulevard|Blvd|Parade|Pde|Crescent|Cres|Way|Drive|Dr|Court|Ct|Lane|Ln|Highway|Hwy|Terrace|Tce|Place|Pl|Esplanade|Esp|Circuit|Cct)\b/i;
   const streetTypeMatch = cleaned.match(streetTypeRegex);
   const streetType = streetTypeMatch ? normalizeStreetType(streetTypeMatch[1]) : '';
 

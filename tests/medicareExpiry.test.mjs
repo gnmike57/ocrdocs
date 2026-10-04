@@ -92,10 +92,14 @@ test('an absent expiry is absent, not rejected', () => {
 test('censusExpiries reproduces the measured split', () => {
   // The real corpus composition: 474 valid, 65 outside, 46 month-only, 3,053 absent.
   const census = censusExpiries([
-    '2026-09-01', '2026-11-01', '2030-12-01', // valid
-    '2026-08-01', '2032-01-01', // outside
+    '2026-09-01',
+    '2026-11-01',
+    '2030-12-01', // valid
+    '2026-08-01',
+    '2032-01-01', // outside
     '2027-04', // month-only but in window
-    '', null, // absent
+    '',
+    null, // absent
   ]);
   assert.equal(census.valid, 4);
   assert.equal(census.beforeWindow, 1);

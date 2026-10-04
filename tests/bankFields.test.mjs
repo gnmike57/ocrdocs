@@ -38,16 +38,12 @@ async function parseTypesUnions() {
   // Parse FieldCategory union
   const catMatch = typesContent.match(/export type FieldCategory\s*=\s*([^;]+);/);
   assert.ok(catMatch, 'Could not find FieldCategory in src/types.ts');
-  const categories = new Set(
-    [...catMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1])
-  );
+  const categories = new Set([...catMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]));
 
   // Parse targetDataType union from BankFieldDefinition interface
   const dtMatch = typesContent.match(/targetDataType:\s*([^;]+);/);
   assert.ok(dtMatch, 'Could not find targetDataType in BankFieldDefinition interface in src/types.ts');
-  const targetDataTypes = new Set(
-    [...dtMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1])
-  );
+  const targetDataTypes = new Set([...dtMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]));
 
   return { categories, targetDataTypes };
 }
@@ -55,9 +51,7 @@ async function parseTypesUnions() {
 function countAlternatives(regexStr) {
   let depth = 0;
   let count = 1;
-  const stripped = regexStr.startsWith('(') && regexStr.endsWith(')')
-    ? regexStr.slice(1, -1)
-    : regexStr;
+  const stripped = regexStr.startsWith('(') && regexStr.endsWith(')') ? regexStr.slice(1, -1) : regexStr;
 
   for (let i = 0; i < stripped.length; i++) {
     const ch = stripped[i];
@@ -97,14 +91,14 @@ function validateUniqueAndContiguousNumbers(appDefs, coreDefs) {
   assert.deepEqual(
     appNumbers,
     Array.from({ length: appDefs.length }, (_, i) => i + 1),
-    `Application fields must be contiguously numbered 1 to ${appDefs.length}`
+    `Application fields must be contiguously numbered 1 to ${appDefs.length}`,
   );
 
   const coreNumbers = coreDefs.map((d) => d.number);
   assert.deepEqual(
     coreNumbers,
     Array.from({ length: 9 }, (_, i) => 101 + i),
-    'Core identifiers must be contiguously numbered 101 to 109'
+    'Core identifiers must be contiguously numbered 101 to 109',
   );
 }
 
@@ -115,11 +109,11 @@ function validateTypeUnions(definitions, { categories, targetDataTypes }) {
   for (const def of definitions) {
     assert.ok(
       categories.has(def.category),
-      `Field ${def.id} has invalid category "${def.category}". Must be one of: ${[...categories].join(', ')}`
+      `Field ${def.id} has invalid category "${def.category}". Must be one of: ${[...categories].join(', ')}`,
     );
     assert.ok(
       targetDataTypes.has(def.targetDataType),
-      `Field ${def.id} has invalid targetDataType "${def.targetDataType}". Must be one of: ${[...targetDataTypes].join(', ')}`
+      `Field ${def.id} has invalid targetDataType "${def.targetDataType}". Must be one of: ${[...targetDataTypes].join(', ')}`,
     );
   }
 }
@@ -128,24 +122,24 @@ function validateRegexCompilationAndStructure(appDefs, coreDefs) {
   for (const def of [...appDefs, ...coreDefs]) {
     assert.doesNotThrow(
       () => new RegExp(def.maxToleranceRegex, 'i'),
-      `Pattern failed to compile for field ${def.id}: ${def.maxToleranceRegex}`
+      `Pattern failed to compile for field ${def.id}: ${def.maxToleranceRegex}`,
     );
   }
 
   for (const def of appDefs) {
     assert.ok(
       !def.maxToleranceRegex.includes('^'),
-      `Application field ${def.id} pattern must not contain '^' anchor: ${def.maxToleranceRegex}`
+      `Application field ${def.id} pattern must not contain '^' anchor: ${def.maxToleranceRegex}`,
     );
     assert.ok(
       !def.maxToleranceRegex.includes('$'),
-      `Application field ${def.id} pattern must not contain '$' anchor: ${def.maxToleranceRegex}`
+      `Application field ${def.id} pattern must not contain '$' anchor: ${def.maxToleranceRegex}`,
     );
 
     const alternatives = countAlternatives(def.maxToleranceRegex);
     assert.ok(
       alternatives >= 6,
-      `Application field ${def.id} must contain at least 6 alternatives (found ${alternatives}): ${def.maxToleranceRegex}`
+      `Application field ${def.id} must contain at least 6 alternatives (found ${alternatives}): ${def.maxToleranceRegex}`,
     );
   }
 }
@@ -155,7 +149,7 @@ function validateStructuralIdentifierSelfMatching(coreDefs) {
     const rx = new RegExp(def.maxToleranceRegex, 'i');
     assert.ok(
       rx.test(def.sampleExtractedValue),
-      `Structural identifier ${def.id} sample value "${def.sampleExtractedValue}" does not match regex ${def.maxToleranceRegex}`
+      `Structural identifier ${def.id} sample value "${def.sampleExtractedValue}" does not match regex ${def.maxToleranceRegex}`,
     );
   }
 }
@@ -166,7 +160,7 @@ function validateNoForbiddenClaims(definitions) {
     const match = def.description.match(forbiddenRegex);
     assert.ok(
       !match,
-      `Field ${def.id} description contains forbidden accuracy claim word "${match?.[0]}": "${def.description}"`
+      `Field ${def.id} description contains forbidden accuracy claim word "${match?.[0]}": "${def.description}"`,
     );
   }
 }
@@ -179,12 +173,12 @@ test('inventory: catalogue contains at least 100 definitions (91 application fie
   assert.equal(CORE_IDENTIFIER_DEFINITIONS.length, 9, 'Core identifiers count must equal 9');
   assert.ok(
     BANK_FIELD_DEFINITIONS.length + CORE_IDENTIFIER_DEFINITIONS.length >= 100,
-    'Combined catalogue inventory must be >= 100 definitions'
+    'Combined catalogue inventory must be >= 100 definitions',
   );
   assert.equal(
     BANK_FIELD_DEFINITIONS.length + CORE_IDENTIFIER_DEFINITIONS.length,
     100,
-    'Combined catalogue inventory must equal exactly 100 definitions'
+    'Combined catalogue inventory must equal exactly 100 definitions',
   );
 });
 
@@ -220,7 +214,7 @@ test('numbering and IDs: contiguous 1..91 and 101..109 with unique IDs and numbe
     assert.equal(
       found.id,
       expectedId,
-      `Field ${num} contract id mismatch: expected "${expectedId}", found "${found.id}"`
+      `Field ${num} contract id mismatch: expected "${expectedId}", found "${found.id}"`,
     );
   }
 });
@@ -269,10 +263,7 @@ test('security and hygiene: no secrets, API keys, or Windows user paths in defin
   for (const file of targetFiles) {
     const content = await fs.readFile(file, 'utf8');
     for (const { pattern, name } of forbiddenPatterns) {
-      assert.ok(
-        !pattern.test(content),
-        `Found forbidden ${name} in ${path.relative(project, file)}`
-      );
+      assert.ok(!pattern.test(content), `Found forbidden ${name} in ${path.relative(project, file)}`);
     }
   }
 });
@@ -283,12 +274,12 @@ test('modular architecture: 9 modular files in src/data/fields/ and index.ts agg
   assert.equal(
     modular.EXTENDED_BANK_FIELD_DEFINITIONS.length,
     60,
-    'Extended bank fields must contain 60 definitions (fields 31 to 90)'
+    'Extended bank fields must contain 60 definitions (fields 31 to 90)',
   );
   assert.equal(
     modular.EXTENDED_CORE_IDENTIFIER_DEFINITIONS.length,
     6,
-    'Extended core identifiers must contain 6 definitions (fields 104 to 109)'
+    'Extended core identifiers must contain 6 definitions (fields 104 to 109)',
   );
 
   assert.equal(modular.IDENTITY_EXTENDED_FIELDS.length, 10, 'identityExtendedFields: 10 fields (31-40)');

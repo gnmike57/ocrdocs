@@ -33,14 +33,26 @@ const RULES: Rule[] = [
   {
     kind: 'passport',
     filename: /passport|护照/i,
-    phrases: [/\bpassport\s+(no|number)\b/i, /P<[A-Z]{3}/, /bearer of this passport/i, /date of (issue|expiry)/i, /\bpassport\b/i],
+    phrases: [
+      /\bpassport\s+(no|number)\b/i,
+      /P<[A-Z]{3}/,
+      /bearer of this passport/i,
+      /date of (issue|expiry)/i,
+      /\bpassport\b/i,
+    ],
     fields: ['Passport / Travel Document'],
-    exclude: /company name|consular legali[sz]ation|application form|application for assessment|vaccination|covid|sars-cov|crime check|right to work|change of contact/i,
+    exclude:
+      /company name|consular legali[sz]ation|application form|application for assessment|vaccination|covid|sars-cov|crime check|right to work|change of contact/i,
   },
   {
     kind: 'drivers_licence',
     filename: /licen[cs]e|\bdl\b|driver/i,
-    phrases: [/driver'?s?\s+licen[cs]e/i, /licen[cs]e\s*(no|number)\b/i, /licen[cs]e\s+expiry/i, /licen[cs]e\s+class|\bclass\s+[CR]\b/i],
+    phrases: [
+      /driver'?s?\s+licen[cs]e/i,
+      /licen[cs]e\s*(no|number)\b/i,
+      /licen[cs]e\s+expiry/i,
+      /licen[cs]e\s+class|\bclass\s+[CR]\b/i,
+    ],
     fields: ['Driver’s Licence Details', 'Driver Licence Expiry Date'],
     exclude: /credit (report|rating|score)|equifax|illion|experian|cover letter|chartered accountant|certify this is/i,
   },
@@ -54,7 +66,13 @@ const RULES: Rule[] = [
   {
     kind: 'bank_statement',
     filename: /statement|stmt|transaction/i,
-    phrases: [/opening balance/i, /closing balance/i, /statement (period|opening|closing)/i, /transaction (details|history|listing)/i, /account statement/i],
+    phrases: [
+      /opening balance/i,
+      /closing balance/i,
+      /statement (period|opening|closing)/i,
+      /transaction (details|history|listing)/i,
+      /account statement/i,
+    ],
     fields: ['Bank State Branch (BSB)', 'Australian Bank Account Number'],
     exclude: /\bASIC\b|company statement|extract of particulars/i,
   },
@@ -85,7 +103,13 @@ const RULES: Rule[] = [
   {
     kind: 'loan_application',
     filename: /application|fact\s*find|loan/i,
-    phrases: [/loan application/i, /applicant\s*(1|one|details)/i, /fact find/i, /serviceability/i, /credit (guide|assistance)/i],
+    phrases: [
+      /loan application/i,
+      /applicant\s*(1|one|details)/i,
+      /fact find/i,
+      /serviceability/i,
+      /credit (guide|assistance)/i,
+    ],
     fields: [],
   },
 ];

@@ -4,19 +4,22 @@
  */
 
 import React, { useState, useRef, useEffect } from 'react';
-import { Send, Bot, User, RefreshCw, Copy, Check, Terminal } from 'lucide-react';
+import { Send, Bot, User, RefreshCw, Terminal } from 'lucide-react';
 import { ChatMessage } from '../types';
+import { errorMessage } from '../utils/errorText';
 
 export const GeminiChatbot: React.FC = () => {
-  const [messages, setMessages] = useState<ChatMessage[]>([{
-    id: 'init-1',
-    role: 'model',
-    content: "Connection established. Secure OCR AI Architect is online. Awaiting inquiry regarding DGX configuration, Regex parsing, or NLP implementation.",
-    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-  }]);
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      id: 'init-1',
+      role: 'model',
+      content:
+        'Connection established. Secure OCR AI Architect is online. Awaiting inquiry regarding DGX configuration, Regex parsing, or NLP implementation.',
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    },
+  ]);
   const [input, setInput] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -33,7 +36,12 @@ export const GeminiChatbot: React.FC = () => {
     const msg = (textToSend || input).trim();
     if (!msg || isLoading) return;
 
-    const userMessage: ChatMessage = { id: `user-${Date.now()}`, role: 'user', content: msg, timestamp: new Date().toLocaleTimeString() };
+    const userMessage: ChatMessage = {
+      id: `user-${Date.now()}`,
+      role: 'user',
+      content: msg,
+      timestamp: new Date().toLocaleTimeString(),
+    };
     const updatedMessages = [...messages, userMessage];
     setMessages(updatedMessages);
     setInput('');
@@ -47,7 +55,7 @@ export const GeminiChatbot: React.FC = () => {
         // endpoint (server.ts) -- keeping a copy here would silently fork the
         // two prompts, so the client sends messages only.
         body: JSON.stringify({
-          messages: updatedMessages.map(m => ({ role: m.role, content: m.content })),
+          messages: updatedMessages.map((m) => ({ role: m.role, content: m.content })),
         }),
       });
 
@@ -55,14 +63,25 @@ export const GeminiChatbot: React.FC = () => {
       if (!response.ok) {
         throw new Error(data?.error || `Server responded ${response.status}`);
       }
-      setMessages(prev => [...prev, {
-        id: `model-${Date.now()}`,
-        role: 'model',
-        content: data.reply || 'No response.',
-        timestamp: new Date().toLocaleTimeString()
-      }]);
-    } catch (err: any) {
-      setMessages(prev => [...prev, { id: `err-${Date.now()}`, role: 'model', content: `[ERROR]: Connection failed - ${err.message}`, timestamp: new Date().toLocaleTimeString() }]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `model-${Date.now()}`,
+          role: 'model',
+          content: data.reply || 'No response.',
+          timestamp: new Date().toLocaleTimeString(),
+        },
+      ]);
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          role: 'model',
+          content: `[ERROR]: Connection failed - ${errorMessage(err)}`,
+          timestamp: new Date().toLocaleTimeString(),
+        },
+      ]);
     } finally {
       setIsLoading(false);
     }
@@ -75,9 +94,14 @@ export const GeminiChatbot: React.FC = () => {
         <div className="flex items-center gap-3">
           <Terminal className="w-5 h-5 text-matrix-400" />
           <h2 className="glitch-heading text-sm uppercase">AI Intelligence Terminal</h2>
-          <span className="px-2 py-0.5 border border-matrix-500/40 bg-matrix-900/30 text-matrix-400 text-[9px] font-mono uppercase tracking-widest animate-pulse">Live</span>
+          <span className="px-2 py-0.5 border border-matrix-500/40 bg-matrix-900/30 text-matrix-400 text-[9px] font-mono uppercase tracking-widest animate-pulse">
+            Live
+          </span>
         </div>
-        <button onClick={() => setMessages([messages[0]])} className="text-slate-500 hover:text-white transition-colors">
+        <button
+          onClick={() => setMessages([messages[0]])}
+          className="text-slate-500 hover:text-white transition-colors"
+        >
           <RefreshCw className="w-4 h-4" />
         </button>
       </div>
@@ -87,8 +111,13 @@ export const GeminiChatbot: React.FC = () => {
         {messages.map((message) => {
           const isUser = message.role === 'user';
           return (
-            <div key={message.id} className={`flex items-start gap-4 max-w-4xl ${isUser ? 'ml-auto flex-row-reverse' : ''}`}>
-              <div className={`w-8 h-8 flex items-center justify-center shrink-0 border ${isUser ? 'bg-slate-900 border-slate-700 text-slate-300' : 'bg-amber-950/20 border-amber-900 text-amber-500'}`}>
+            <div
+              key={message.id}
+              className={`flex items-start gap-4 max-w-4xl ${isUser ? 'ml-auto flex-row-reverse' : ''}`}
+            >
+              <div
+                className={`w-8 h-8 flex items-center justify-center shrink-0 border ${isUser ? 'bg-slate-900 border-slate-700 text-slate-300' : 'bg-amber-950/20 border-amber-900 text-amber-500'}`}
+              >
                 {isUser ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4" />}
               </div>
               <div className={`flex flex-col gap-1 ${isUser ? 'items-end' : 'items-start'}`}>
@@ -96,7 +125,9 @@ export const GeminiChatbot: React.FC = () => {
                   <span>{isUser ? 'OPERATOR' : 'SYS.ARCHITECT'}</span>
                   <span>// {message.timestamp}</span>
                 </div>
-                <div className={`p-4 text-sm leading-relaxed whitespace-pre-wrap ${isUser ? 'bg-slate-900 text-slate-200 border border-slate-800' : 'bg-[#0a0a0a] text-slate-300 border border-slate-800'}`}>
+                <div
+                  className={`p-4 text-sm leading-relaxed whitespace-pre-wrap ${isUser ? 'bg-slate-900 text-slate-200 border border-slate-800' : 'bg-[#0a0a0a] text-slate-300 border border-slate-800'}`}
+                >
                   {message.content}
                 </div>
               </div>
@@ -118,18 +149,28 @@ export const GeminiChatbot: React.FC = () => {
 
       {/* Input */}
       <div className="border-t border-slate-800 bg-black p-4">
-        <form onSubmit={e => { e.preventDefault(); handleSendMessage(); }} className="flex items-center gap-3 max-w-4xl mx-auto">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSendMessage();
+          }}
+          className="flex items-center gap-3 max-w-4xl mx-auto"
+        >
           <span className="text-emerald-500 font-mono font-bold">{'>'}</span>
           <input
             type="text"
             value={input}
-            onChange={e => setInput(e.target.value)}
+            onChange={(e) => setInput(e.target.value)}
             placeholder="ENTER COMMAND OR QUERY..."
             className="flex-1 bg-transparent border-none text-white font-mono text-xs uppercase tracking-widest focus:outline-none placeholder:text-slate-700"
             disabled={isLoading}
             autoFocus
           />
-          <button type="submit" disabled={isLoading || !input.trim()} className="text-slate-500 hover:text-cyan-400 disabled:opacity-50 transition-colors">
+          <button
+            type="submit"
+            disabled={isLoading || !input.trim()}
+            className="text-slate-500 hover:text-cyan-400 disabled:opacity-50 transition-colors"
+          >
             <Send className="w-4 h-4" />
           </button>
         </form>

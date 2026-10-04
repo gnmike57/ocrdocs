@@ -7,7 +7,11 @@
  * date of birth). Those fabricated fake people. This module is the guard between extraction and storage.
  */
 
-const norm = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const norm = (s: string): string =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 
 /** Words that make up form labels. A value made (almost) only of these is a label, not data. */
 const LABEL_WORDS = new Set(
@@ -23,20 +27,99 @@ const LABEL_WORDS = new Set(
 
 /** Words that only appear in sentences addressed to the person filling the form. */
 const INSTRUCTION_MARKERS = new Set([
-  'you', 'your', 'we', 'our', 'please', 'must', 'should', 'will', 'may', 'if', 'provide', 'attach', 'complete',
-  'applicant', 'applicants', 'form', 'section', 'instructions', 'must', 'required', 'refer', 'tick', 'enter', 'write',
+  'you',
+  'your',
+  'we',
+  'our',
+  'please',
+  'must',
+  'should',
+  'will',
+  'may',
+  'if',
+  'provide',
+  'attach',
+  'complete',
+  'applicant',
+  'applicants',
+  'form',
+  'section',
+  'instructions',
+  'must',
+  'required',
+  'refer',
+  'tick',
+  'enter',
+  'write',
 ]);
 
-const STOP = new Set(['the', 'you', 'your', 'must', 'provide', 'if', 'or', 'of', 'to', 'and', 'is', 'are', 'will', 'with', 'for', 'that', 'this', 'may', 'be', 'by', 'in', 'on', 'as', 'at', 'an', 'a', 'we', 'our', 'not', 'from', 'have', 'has', 'which', 'should', 'please']);
+const STOP = new Set([
+  'the',
+  'you',
+  'your',
+  'must',
+  'provide',
+  'if',
+  'or',
+  'of',
+  'to',
+  'and',
+  'is',
+  'are',
+  'will',
+  'with',
+  'for',
+  'that',
+  'this',
+  'may',
+  'be',
+  'by',
+  'in',
+  'on',
+  'as',
+  'at',
+  'an',
+  'a',
+  'we',
+  'our',
+  'not',
+  'from',
+  'have',
+  'has',
+  'which',
+  'should',
+  'please',
+]);
 
-const PURE_LABELS = new Set(['number', 'address', 'name', 'email', 'phone', 'mobile', 'date', 'title', 'suffix', 'country', 'details', 'signature']);
+const PURE_LABELS = new Set([
+  'number',
+  'address',
+  'name',
+  'email',
+  'phone',
+  'mobile',
+  'date',
+  'title',
+  'suffix',
+  'country',
+  'details',
+  'signature',
+]);
 
 export type Rejection =
-  | 'label-text' | 'instruction-text' | 'question' | 'not-a-name' | 'not-a-date'
-  | 'not-an-email' | 'not-a-mobile' | 'not-an-address' | 'not-an-id';
+  | 'label-text'
+  | 'instruction-text'
+  | 'question'
+  | 'not-a-name'
+  | 'not-a-date'
+  | 'not-an-email'
+  | 'not-a-mobile'
+  | 'not-an-address'
+  | 'not-an-id';
 
 const ADDRESS_FIELDS = new Set(['residential_address', 'postal_address', 'previous_address']);
-const STREET_WORD = /\b(street|st|road|rd|avenue|ave|av|drive|dr|court|ct|place|pl|lane|ln|crescent|cres|highway|hwy|parade|pde|boulevard|blvd|terrace|tce|way|close|circuit|cct|square|sq|esplanade|esp|grove|rise|row|walk|track|trail|mews|view|ridge|glen|loop|path|po box|gpo box|locked bag|unit|lot|apartment|apt|level)\b/i;
+const STREET_WORD =
+  /\b(street|st|road|rd|avenue|ave|av|drive|dr|court|ct|place|pl|lane|ln|crescent|cres|highway|hwy|parade|pde|boulevard|blvd|terrace|tce|way|close|circuit|cct|square|sq|esplanade|esp|grove|rise|row|walk|track|trail|mews|view|ridge|glen|loop|path|po box|gpo box|locked bag|unit|lot|apartment|apt|level)\b/i;
 
 /**
  * Shape checks for fields whose values have a known form. A value that is the wrong shape is form text or an OCR
@@ -53,7 +136,7 @@ function typedFieldRejection(fieldId: string, raw: string): Rejection | null {
     return /\d/.test(raw) && STREET_WORD.test(raw) && !/[|]/.test(raw) && raw.length >= 8 ? null : 'not-an-address';
   }
   if (fieldId === 'drivers_licence' || fieldId === 'passport_details') {
-    const alphaWords = raw.split(/\s+/).filter(w => /[a-z]{3,}/i.test(w)).length;
+    const alphaWords = raw.split(/\s+/).filter((w) => /[a-z]{3,}/i.test(w)).length;
     return /\d/.test(raw) && alphaWords <= 2 && raw.length <= 24 ? null : 'not-an-id';
   }
   return null;
@@ -85,7 +168,8 @@ export function rejectReason(fieldId: string, value: string, ownLabels: string[]
   const words = n.split(' ');
 
   if (fieldId === 'date_of_birth') {
-    const dateish = /\d{1,2}\s*[\/\-. ]\s*\d{1,2}\s*[\/\-. ]\s*\d{2,4}|\d{1,2}\s*[a-z]{3,9}\s*\d{2,4}|[a-z]{3,9}\s+\d{1,2},?\s+\d{4}/i;
+    const dateish =
+      /\d{1,2}\s*[\/\-. ]\s*\d{1,2}\s*[\/\-. ]\s*\d{2,4}|\d{1,2}\s*[a-z]{3,9}\s*\d{2,4}|[a-z]{3,9}\s+\d{1,2},?\s+\d{4}/i;
     return dateish.test(raw) && raw.length <= 24 ? null : 'not-a-date';
   }
 
@@ -105,13 +189,13 @@ export function rejectReason(fieldId: string, value: string, ownLabels: string[]
   // One token (an email, "Mr", "Married", "Full-time", a number) can't be an instruction sentence; only bare
   // pure-label words are rejected.
   if (!/\s/.test(raw)) return PURE_LABELS.has(n) ? 'label-text' : null;
-  if (words.length >= 2 && ownLabels.some(l => norm(l) === n)) return 'label-text';
+  if (words.length >= 2 && ownLabels.some((l) => norm(l) === n)) return 'label-text';
 
-  const labelish = words.filter(w => LABEL_WORDS.has(w)).length;
+  const labelish = words.filter((w) => LABEL_WORDS.has(w)).length;
   if (words.length <= 10 && labelish / words.length >= 0.8) return 'label-text';
 
-  const markers = words.filter(w => INSTRUCTION_MARKERS.has(w)).length;
-  const stops = words.filter(w => STOP.has(w)).length;
+  const markers = words.filter((w) => INSTRUCTION_MARKERS.has(w)).length;
+  const stops = words.filter((w) => STOP.has(w)).length;
   if (words.length >= 4 && markers >= 1) return 'instruction-text';
   if (words.length >= 6 && stops / words.length >= 0.3) return 'instruction-text';
   if (words.length >= 4 && /^[a-z]/.test(raw)) return 'instruction-text';

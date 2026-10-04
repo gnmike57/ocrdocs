@@ -1,51 +1,43 @@
-import express from "express";
-import path from "path";
-import dotenv from "dotenv";
-import { createHash, timingSafeEqual } from "crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "fs";
-import fs from "fs";
-import { mkdir, readFile, rename, unlink } from "fs/promises";
-import { PDFParse } from "pdf-parse";
-import { GoogleGenAI } from "@google/genai";
-import { createServer as createViteServer } from "vite";
-import {
-  loadAndValidateEnv,
-  EnvValidationError,
-  type LoadedEnvConfig,
-} from "./server/config/env";
-import {
-  createShutdownManager,
-  formatListenError,
-  listenAsync,
-} from "./server/lifecycle/shutdown";
+import express from 'express';
+import path from 'path';
+import dotenv from 'dotenv';
+import { createHash, timingSafeEqual } from 'crypto';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import fs from 'fs';
+import { mkdir, readFile, rename, unlink } from 'fs/promises';
+import { PDFParse } from 'pdf-parse';
+import { GoogleGenAI } from '@google/genai';
+import { createServer as createViteServer } from 'vite';
+import { loadAndValidateEnv, EnvValidationError, type LoadedEnvConfig } from './server/config/env';
+import { createShutdownManager, formatListenError, listenAsync } from './server/lifecycle/shutdown';
 
 dotenv.config();
 
 const app = express();
 
-app.use(express.json({ limit: "10mb" }));
+app.use(express.json({ limit: '10mb' }));
 
-import { extractBankFieldsFromText } from "./src/utils/ocrMatcherEngine";
-import { mergeVlmFields, parseDocumentType, parseReview, parseVlmFields } from "./server/services/vlmFieldMerge";
-import { ServiceAvailabilityResponse, ExtractionResult } from "./src/types";
-import { initDb, closeDb } from "./server/db/database";
-import { createDocumentRepo } from "./server/db/repositories/documentRepo";
-import { createJobRepo } from "./server/db/repositories/jobRepo";
-import { createExtractionRepo } from "./server/db/repositories/extractionRepo";
-import type { ExtractedField, ValidationStatus } from "./server/db/contracts";
-import { upload, bulkUpload, skippedUploads } from "./server/middleware/upload";
-import { createIdentityService } from "./server/services/identityService";
-import { createHeadshotService } from "./server/services/headshotService";
-import { createRearLicenceService } from "./server/services/rearLicenceService";
-import { createIdentityReviewService } from "./server/services/identityReviewService";
-import { createImportService, type PreparseShell, type UploadedFile } from "./server/services/importService";
-import { spawn } from "node:child_process";
+import { extractBankFieldsFromText } from './src/utils/ocrMatcherEngine';
+import { mergeVlmFields, parseDocumentType, parseReview, parseVlmFields } from './server/services/vlmFieldMerge';
+import { ServiceAvailabilityResponse, ExtractionResult } from './src/types';
+import { initDb, closeDb } from './server/db/database';
+import { createDocumentRepo } from './server/db/repositories/documentRepo';
+import { createJobRepo } from './server/db/repositories/jobRepo';
+import { createExtractionRepo } from './server/db/repositories/extractionRepo';
+import type { ExtractedField, ValidationStatus } from './server/db/contracts';
+import { upload, bulkUpload, skippedUploads } from './server/middleware/upload';
+import { createIdentityService } from './server/services/identityService';
+import { createHeadshotService } from './server/services/headshotService';
+import { createRearLicenceService } from './server/services/rearLicenceService';
+import { createIdentityReviewService } from './server/services/identityReviewService';
+import { createImportService, type PreparseShell, type UploadedFile } from './server/services/importService';
+import { spawn } from 'node:child_process';
 import {
   createOcrFallbackDirector,
   directorConfigFromEnv,
   type DirectorAction,
   type DirectorState,
-} from "./server/services/ocrFallbackDirector";
+} from './server/services/ocrFallbackDirector';
 import {
   syncMedicareIndex,
   getMedicareSummary,
@@ -55,10 +47,10 @@ import {
   medicareIndexPath,
   MEDICARE_SORTABLE_COLUMNS,
   type MedicareQuery,
-} from "./server/services/medicareService";
+} from './server/services/medicareService';
 // The owner's expiry rule, shared with the browser component so the export and the page
 // can never disagree about which expiry is real.
-import { displayExpiry } from "./src/utils/medicareExpiry";
+import { displayExpiry } from './src/utils/medicareExpiry';
 
 const db = initDb();
 
@@ -66,9 +58,7 @@ const db = initDb();
 // full archive PHI extraction (see _medica_scan_report/PHI). Import it on boot
 // so the tab is queryable server-side; a no-op when the JSON is unchanged.
 const medicareSync = syncMedicareIndex(db);
-console.log(
-  `[Medicare] index ${medicareSync.reason}: ${medicareSync.rows} patients (${medicareIndexPath()})`,
-);
+console.log(`[Medicare] index ${medicareSync.reason}: ${medicareSync.rows} patients (${medicareIndexPath()})`);
 const documentRepo = createDocumentRepo(db);
 const jobRepo = createJobRepo(db);
 const extractionRepo = createExtractionRepo(db);
@@ -77,18 +67,18 @@ const extractionRepo = createExtractionRepo(db);
 // zero guesswork. Overridable for deployments that keep originals elsewhere.
 const HEADSHOTS_ROOT =
   process.env.OCRDOCS_HEADSHOTS_DIR ||
-  path.join(path.dirname(path.resolve(process.env.DATABASE_PATH || "data/app.db")), "headshots");
+  path.join(path.dirname(path.resolve(process.env.DATABASE_PATH || 'data/app.db')), 'headshots');
 const headshotService = createHeadshotService(HEADSHOTS_ROOT);
 const REAR_LICENCES_ROOT =
   process.env.OCRDOCS_REAR_LICENCES_DIR ||
-  path.join(path.dirname(path.resolve(process.env.DATABASE_PATH || "data/app.db")), "rear_licences");
+  path.join(path.dirname(path.resolve(process.env.DATABASE_PATH || 'data/app.db')), 'rear_licences');
 const rearLicenceService = createRearLicenceService(REAR_LICENCES_ROOT);
 const identityService = createIdentityService(documentRepo, extractionRepo, headshotService);
 // Reviewer "done" marks for identities (the search's exclude-done filter):
 // a small JSON sidecar next to the database, like the rear-licence root.
 const IDENTITY_REVIEW_FILE =
   process.env.OCRDOCS_IDENTITY_REVIEW_FILE ||
-  path.join(path.dirname(path.resolve(process.env.DATABASE_PATH || "data/app.db")), "identity_review_states.json");
+  path.join(path.dirname(path.resolve(process.env.DATABASE_PATH || 'data/app.db')), 'identity_review_states.json');
 const identityReviewService = createIdentityReviewService(IDENTITY_REVIEW_FILE);
 // Small preview images live next to the database too (data/thumbs by default).
 // They are produced by the OCR worker -- which already holds the decoded
@@ -98,13 +88,13 @@ const identityReviewService = createIdentityReviewService(IDENTITY_REVIEW_FILE);
 // extracted before thumbnails existed).
 const THUMBS_ROOT =
   process.env.OCRDOCS_THUMBS_DIR ||
-  path.join(path.dirname(path.resolve(process.env.DATABASE_PATH || "data/app.db")), "thumbs");
+  path.join(path.dirname(path.resolve(process.env.DATABASE_PATH || 'data/app.db')), 'thumbs');
 const MAX_THUMBNAIL_BYTES = 512 * 1024;
-const THUMB_MIME: Record<string, string> = { webp: "image/webp", jpg: "image/jpeg", png: "image/png" };
+const THUMB_MIME: Record<string, string> = { webp: 'image/webp', jpg: 'image/jpeg', png: 'image/png' };
 
 /** Existing thumbnail for a document, or null when the worker never sent one. */
 function thumbnailPathFor(documentId: string): string | null {
-  for (const ext of ["webp", "jpg", "png"]) {
+  for (const ext of ['webp', 'jpg', 'png']) {
     const candidate = path.join(THUMBS_ROOT, `${documentId}.${ext}`);
     if (existsSync(candidate)) return candidate;
   }
@@ -118,13 +108,13 @@ function thumbnailPathFor(documentId: string): string | null {
  * only costs the UI its fast path.
  */
 function storeThumbnail(documentId: string, thumbnail: unknown): string | null {
-  if (typeof thumbnail !== "string" || thumbnail.length === 0) return null;
+  if (typeof thumbnail !== 'string' || thumbnail.length === 0) return null;
   const match = /^data:image\/(webp|jpeg|jpg|png);base64,([A-Za-z0-9+/=]+)$/.exec(thumbnail.trim());
   const raw = match ? match[2] : thumbnail.trim();
-  const ext = match ? (match[1] === "jpeg" ? "jpg" : match[1]) : "webp";
+  const ext = match ? (match[1] === 'jpeg' ? 'jpg' : match[1]) : 'webp';
   let bytes: Buffer;
   try {
-    bytes = Buffer.from(raw, "base64");
+    bytes = Buffer.from(raw, 'base64');
   } catch {
     return null;
   }
@@ -139,19 +129,20 @@ function storeThumbnail(documentId: string, thumbnail: unknown): string | null {
     writeFileSync(target, bytes);
     return target;
   } catch (err) {
-    console.warn(`[THUMB] could not store thumbnail for document ${documentId}: ${err instanceof Error ? err.message : String(err)}`);
+    console.warn(
+      `[THUMB] could not store thumbnail for document ${documentId}: ${err instanceof Error ? err.message : String(err)}`,
+    );
     return null;
   }
 }
-
 
 // The identity service caches its derived document-grouping snapshot between
 // mutations (see server/services/identityService.ts). Any successful mutating
 // request -- uploads, worker results, field corrections/approvals -- can change
 // what the next read must say, so it bumps the cache version.
 app.use((req, res, next) => {
-  if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
-    res.on("finish", () => {
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+    res.on('finish', () => {
       if (res.statusCode < 400) identityService.invalidateGroups();
     });
   }
@@ -160,18 +151,36 @@ app.use((req, res, next) => {
 // Face-match PROPOSALS written by scripts/face_match_proposals.py. They are
 // advisory only â€” the identity policy requires a human to confirm every
 // assignment â€” so the evidence queue shows them as suggestions, never states.
-const FACE_PROPOSALS_FILE = path.join(HEADSHOTS_ROOT, "face_proposals.jsonl");
+const FACE_PROPOSALS_FILE = path.join(HEADSHOTS_ROOT, 'face_proposals.jsonl');
 let faceProposalCache: {
   mtimeMs: number;
   byRel: Map<
     string,
-    { suggestedIdentityId: string; runnerUpIdentityId: string; similarity: number; runnerUpSimilarity: number; margin: number; model: string; tier: string; meetsThreshold: boolean }
+    {
+      suggestedIdentityId: string;
+      runnerUpIdentityId: string;
+      similarity: number;
+      runnerUpSimilarity: number;
+      margin: number;
+      model: string;
+      tier: string;
+      meetsThreshold: boolean;
+    }
   >;
 } | null = null;
 
 function faceProposals(): Map<
   string,
-  { suggestedIdentityId: string; runnerUpIdentityId: string; similarity: number; runnerUpSimilarity: number; margin: number; model: string; tier: string; meetsThreshold: boolean }
+  {
+    suggestedIdentityId: string;
+    runnerUpIdentityId: string;
+    similarity: number;
+    runnerUpSimilarity: number;
+    margin: number;
+    model: string;
+    tier: string;
+    meetsThreshold: boolean;
+  }
 > {
   let mtimeMs = -1;
   try {
@@ -182,24 +191,33 @@ function faceProposals(): Map<
   if (faceProposalCache && faceProposalCache.mtimeMs === mtimeMs) return faceProposalCache.byRel;
   const byRel = new Map<
     string,
-    { suggestedIdentityId: string; runnerUpIdentityId: string; similarity: number; runnerUpSimilarity: number; margin: number; model: string; tier: string; meetsThreshold: boolean }
+    {
+      suggestedIdentityId: string;
+      runnerUpIdentityId: string;
+      similarity: number;
+      runnerUpSimilarity: number;
+      margin: number;
+      model: string;
+      tier: string;
+      meetsThreshold: boolean;
+    }
   >();
   if (mtimeMs >= 0) {
-    const text = fs.readFileSync(FACE_PROPOSALS_FILE, "utf8");
-    for (const line of text.split("\n")) {
+    const text = fs.readFileSync(FACE_PROPOSALS_FILE, 'utf8');
+    for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       try {
         const row = JSON.parse(line) as Record<string, unknown>;
-        const rel = typeof row.relPath === "string" ? row.relPath : "";
-        if (!rel || typeof row.suggestedIdentityId !== "string") continue;
+        const rel = typeof row.relPath === 'string' ? row.relPath : '';
+        if (!rel || typeof row.suggestedIdentityId !== 'string') continue;
         byRel.set(rel, {
           suggestedIdentityId: row.suggestedIdentityId,
-          runnerUpIdentityId: typeof row.runnerUpIdentityId === "string" ? row.runnerUpIdentityId : "",
+          runnerUpIdentityId: typeof row.runnerUpIdentityId === 'string' ? row.runnerUpIdentityId : '',
           similarity: Number(row.similarity) || 0,
           runnerUpSimilarity: Number(row.runnerUpSimilarity) || 0,
           margin: Number(row.margin) || 0,
-          model: String(row.model ?? ""),
-          tier: String(row.tier ?? ""),
+          model: String(row.model ?? ''),
+          tier: String(row.tier ?? ''),
           meetsThreshold: Boolean(row.meetsThreshold),
         });
       } catch {
@@ -213,15 +231,15 @@ function faceProposals(): Map<
 
 // The headshot index contains local provenance and absolute source paths. Those
 // are useful to the extractor but are not part of the browser contract.
-function publicPhoto<T extends { source?: string; relPath?: string }>(photo: T): Omit<T, "source" | "relPath"> {
+function publicPhoto<T extends { source?: string; relPath?: string }>(photo: T): Omit<T, 'source' | 'relPath'> {
   const safe = { ...photo } as Record<string, unknown>;
   delete safe.source;
   delete safe.relPath;
-  return safe as Omit<T, "source" | "relPath">;
+  return safe as Omit<T, 'source' | 'relPath'>;
 }
 
 async function quarantineDuplicateUpload(filePath: string): Promise<void> {
-  const dir = path.join(path.dirname(filePath), ".quarantine", "duplicate");
+  const dir = path.join(path.dirname(filePath), '.quarantine', 'duplicate');
   await mkdir(dir, { recursive: true });
   const base = path.basename(filePath);
   let target = path.join(dir, base);
@@ -230,8 +248,9 @@ async function quarantineDuplicateUpload(filePath: string): Promise<void> {
     try {
       await rename(filePath, target);
       return;
-    } catch (error: any) {
-      if (error?.code !== "EEXIST" && error?.code !== "EPERM") {
+    } catch (error) {
+      const code = errorCode(error);
+      if (code !== 'EEXIST' && code !== 'EPERM') {
         // A transport-copy cleanup failure must not turn a successful dedupe
         // response into a failed upload.
         await unlink(filePath).catch(() => undefined);
@@ -266,22 +285,22 @@ const MAX_EXTRACTION_TEXT_CHARS = Number(process.env.OCRDOCS_MAX_EXTRACTION_TEXT
 // â€” Batch import (`ocr.local`) configuration. Read at module scope to mirror the
 // other operational flags above (WORKER_LEASE_SECONDS etc.). env.ts is
 // intentionally NOT modified for import flags â€” see docs/GX10_DEPLOYMENT.md.
-const IMPORT_ROOT = process.env.OCRDOCS_IMPORT_ROOT ||
-  (process.platform === "win32" ? "C:\\NVIDIA-Workbench\\ocr" : path.join(process.cwd(), "storage", "ocr"));
-const QUEUED_DIR = process.env.OCRDOCS_QUEUED_DIR || path.join(IMPORT_ROOT, "queued");
-const PARSED_DIR = process.env.OCRDOCS_PARSED_DIR || path.join(IMPORT_ROOT, "parsed");
-const PREPARSE_SCRIPT_PATH =
-  process.env.OCRDOCS_PREPARSE_SCRIPT || path.join(process.cwd(), "scripts", "pre-parse.sh");
+const IMPORT_ROOT =
+  process.env.OCRDOCS_IMPORT_ROOT ||
+  (process.platform === 'win32' ? 'C:\\NVIDIA-Workbench\\ocr' : path.join(process.cwd(), 'storage', 'ocr'));
+const QUEUED_DIR = process.env.OCRDOCS_QUEUED_DIR || path.join(IMPORT_ROOT, 'queued');
+const PARSED_DIR = process.env.OCRDOCS_PARSED_DIR || path.join(IMPORT_ROOT, 'parsed');
+const PREPARSE_SCRIPT_PATH = process.env.OCRDOCS_PREPARSE_SCRIPT || path.join(process.cwd(), 'scripts', 'pre-parse.sh');
 const PREPARSE_SHELL: PreparseShell =
-  process.env.OCRDOCS_PREPARSE_SHELL === "node"
-    ? "node"
-    : process.env.OCRDOCS_PREPARSE_SHELL === "wsl"
-      ? "wsl"
-      : process.env.OCRDOCS_PREPARSE_SHELL === "bash"
-        ? "bash"
-        : process.platform === "win32"
-          ? "wsl"
-          : "bash";
+  process.env.OCRDOCS_PREPARSE_SHELL === 'node'
+    ? 'node'
+    : process.env.OCRDOCS_PREPARSE_SHELL === 'wsl'
+      ? 'wsl'
+      : process.env.OCRDOCS_PREPARSE_SHELL === 'bash'
+        ? 'bash'
+        : process.platform === 'win32'
+          ? 'wsl'
+          : 'bash';
 const IMPORT_MAX_FILES = Number(process.env.OCRDOCS_IMPORT_MAX_FILES) || 500;
 const IMPORT_MAX_TOTAL_MB = Number(process.env.OCRDOCS_IMPORT_MAX_TOTAL_MB) || 500;
 
@@ -308,7 +327,7 @@ const importService = createImportService({
  * text readable.
  */
 function csvEscape(value: unknown): string {
-  const str = value === null || value === undefined ? "" : String(value);
+  const str = value === null || value === undefined ? '' : String(value);
   const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
   return `"${safe.replace(/"/g, '""')}"`;
 }
@@ -336,13 +355,13 @@ function constantTimeEquals(a: string, b: string): boolean {
 const requireWorkerAuth: express.RequestHandler = (req, res, next) => {
   const token = process.env.DGX_WORKER_TOKEN;
   if (!token) {
-    res.status(503).json({ error: "DGX worker endpoints are not configured (DGX_WORKER_TOKEN unset)." });
+    res.status(503).json({ error: 'DGX worker endpoints are not configured (DGX_WORKER_TOKEN unset).' });
     return;
   }
-  const header = req.headers.authorization || "";
-  const provided = header.startsWith("Bearer ") ? header.slice(7) : "";
+  const header = req.headers.authorization || '';
+  const provided = header.startsWith('Bearer ') ? header.slice(7) : '';
   if (!provided || !constantTimeEquals(provided, token)) {
-    res.status(401).json({ error: "Unauthorized" });
+    res.status(401).json({ error: 'Unauthorized' });
     return;
   }
   next();
@@ -354,33 +373,32 @@ const requireWorkerAuth: express.RequestHandler = (req, res, next) => {
  * OCRDOCS_IMPORT_TOKEN is unset, then constant-time-compares the bearer token.
  */
 const requireImportAuth: express.RequestHandler = (req, res, next) => {
-  if (process.env.OCRDOCS_IMPORT_ENABLED !== "true") {
-    res.status(503).json({ error: "Batch import is disabled (OCRDOCS_IMPORT_ENABLED != true)." });
+  if (process.env.OCRDOCS_IMPORT_ENABLED !== 'true') {
+    res.status(503).json({ error: 'Batch import is disabled (OCRDOCS_IMPORT_ENABLED != true).' });
     return;
   }
-  const token = process.env.OCRDOCS_IMPORT_TOKEN || "";
+  const token = process.env.OCRDOCS_IMPORT_TOKEN || '';
   if (!token) {
-    res.status(503).json({ error: "Import token not configured (OCRDOCS_IMPORT_TOKEN unset)." });
+    res.status(503).json({ error: 'Import token not configured (OCRDOCS_IMPORT_TOKEN unset).' });
     return;
   }
-  const header = req.headers.authorization || "";
-  const provided = header.startsWith("Bearer ") ? header.slice(7) : "";
+  const header = req.headers.authorization || '';
+  const provided = header.startsWith('Bearer ') ? header.slice(7) : '';
   if (!provided || !constantTimeEquals(provided, token)) {
-    res.status(401).json({ error: "Unauthorized" });
+    res.status(401).json({ error: 'Unauthorized' });
     return;
   }
   next();
 };
 
 function toExtractedField(r: ExtractionResult): ExtractedField {
-  const validationStatus: ValidationStatus =
-    r.isValid === true ? "valid" : r.isValid === false ? "invalid" : "pending";
+  const validationStatus: ValidationStatus = r.isValid === true ? 'valid' : r.isValid === false ? 'invalid' : 'pending';
   return {
     name: r.fieldName,
     value: r.canonicalValue ?? r.extractedValue,
     confidence: r.confidence,
     sourceSection: r.contextSnippet ?? null,
-    validated: typeof r.isValid === "boolean",
+    validated: typeof r.isValid === 'boolean',
     validationStatus,
     correctedValue: null,
     approved: false,
@@ -394,13 +412,13 @@ function getAIClient(): GoogleGenAI {
   if (!aiClient) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
-      console.warn("WARNING: GEMINI_API_KEY is not set in the environment.");
+      console.warn('WARNING: GEMINI_API_KEY is not set in the environment.');
     }
     aiClient = new GoogleGenAI({
-      apiKey: apiKey || "",
+      apiKey: apiKey || '',
       httpOptions: {
         headers: {
-          "User-Agent": "aistudio-build",
+          'User-Agent': 'aistudio-build',
         },
       },
     });
@@ -415,16 +433,16 @@ function readBuildCommit(): string {
   const fromEnv = process.env.OCRDOCS_BUILD_COMMIT?.trim();
   if (fromEnv) return fromEnv.slice(0, 64);
   try {
-    return readFileSync(path.join(process.cwd(), ".ocrdocs-release"), "utf8").trim().slice(0, 64) || "development";
+    return readFileSync(path.join(process.cwd(), '.ocrdocs-release'), 'utf8').trim().slice(0, 64) || 'development';
   } catch {
-    return "development";
+    return 'development';
   }
 }
 
 const BUILD_COMMIT = readBuildCommit();
 
 type RuntimeDataHealth = {
-  status: "ok" | "degraded";
+  status: 'ok' | 'degraded';
   warnings: string[];
   database: { documents: number; byStatus: Record<string, number> };
   jobs: { total: number; byStatus: Record<string, number>; queued: number; processing: number };
@@ -447,10 +465,7 @@ let runtimeDataHealthCache: { at: number; value: RuntimeDataHealth } | null = nu
 // The updater health gate only needs build_commit (always computed fresh), so
 // a cached deep block never delays a deployment; /api/health?deep=1 forces a
 // fresh audit for an operator who wants one right now.
-const HEALTH_DEEP_TTL_MS = Math.max(
-  0,
-  Number(process.env.OCRDOCS_HEALTH_DEEP_TTL_SECONDS ?? "30") * 1000,
-);
+const HEALTH_DEEP_TTL_MS = Math.max(0, Number(process.env.OCRDOCS_HEALTH_DEEP_TTL_SECONDS ?? '30') * 1000);
 
 /**
  * Lightweight, PHI-free runtime data diagnostics. A healthy process can still
@@ -472,46 +487,42 @@ function runtimeDataHealth(forceFresh = false): RuntimeDataHealth {
   } catch {
     // Missing source is represented in the response below.
   }
-  const medicareMeta = db.prepare(
-    "SELECT row_count, loaded_at FROM medicare_index_meta WHERE id = 1",
-  ).get() as { row_count: number; loaded_at: string } | undefined;
-  const medicarePatients = db.prepare("SELECT COUNT(*) AS count FROM medicare_patients").get() as { count: number };
-  const reconciliationRows = db.prepare(
-    "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'corpus_reconciliation'",
-  ).get() as { count: number };
+  const medicareMeta = db.prepare('SELECT row_count, loaded_at FROM medicare_index_meta WHERE id = 1').get() as
+    { row_count: number; loaded_at: string } | undefined;
+  const medicarePatients = db.prepare('SELECT COUNT(*) AS count FROM medicare_patients').get() as { count: number };
+  const reconciliationRows = db
+    .prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'corpus_reconciliation'")
+    .get() as { count: number };
   const warnings: string[] = [];
-  if (!medicareSourceExists) warnings.push("medicare_source_missing");
-  if (medicareSourceExists && !medicareMeta) warnings.push("medicare_source_not_imported");
+  if (!medicareSourceExists) warnings.push('medicare_source_missing');
+  if (medicareSourceExists && !medicareMeta) warnings.push('medicare_source_not_imported');
   if (medicareMeta && medicarePatients.count !== medicareMeta.row_count) {
-    warnings.push("medicare_metadata_count_mismatch");
+    warnings.push('medicare_metadata_count_mismatch');
   }
   if (reconciliationRows.count > 0) {
-    const reconciled = db.prepare("SELECT COUNT(*) AS count FROM corpus_reconciliation").get() as { count: number };
-    if (reconciled.count === 0) warnings.push("corpus_reconciliation_empty");
+    const reconciled = db.prepare('SELECT COUNT(*) AS count FROM corpus_reconciliation').get() as { count: number };
+    if (reconciled.count === 0) warnings.push('corpus_reconciliation_empty');
   }
-  const originalRows = db.prepare("SELECT original_path FROM documents").all() as Array<{ original_path: string }>;
-  const missingOriginalFiles = originalRows.reduce(
-    (count, row) => count + (existsSync(row.original_path) ? 0 : 1),
-    0,
-  );
-  if (missingOriginalFiles > 0) warnings.push("original_files_missing");
-  const criticalAuditTable = db.prepare(
-    "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'critical_field_audit'",
-  ).get() as { count: number };
+  const originalRows = db.prepare('SELECT original_path FROM documents').all() as Array<{ original_path: string }>;
+  const missingOriginalFiles = originalRows.reduce((count, row) => count + (existsSync(row.original_path) ? 0 : 1), 0);
+  if (missingOriginalFiles > 0) warnings.push('original_files_missing');
+  const criticalAuditTable = db
+    .prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'critical_field_audit'")
+    .get() as { count: number };
   const criticalFields = { valid: 0, invalid: 0, protectedInvalid: 0, empty: 0 };
   if (criticalAuditTable.count > 0) {
-    for (const row of db.prepare(
-      "SELECT verdict, COUNT(*) AS count FROM critical_field_audit GROUP BY verdict",
-    ).all() as Array<{ verdict: string; count: number }>) {
-      if (row.verdict === "valid") criticalFields.valid = row.count;
-      if (row.verdict === "invalid") criticalFields.invalid = row.count;
-      if (row.verdict === "protected_invalid") criticalFields.protectedInvalid = row.count;
-      if (row.verdict === "empty") criticalFields.empty = row.count;
+    for (const row of db
+      .prepare('SELECT verdict, COUNT(*) AS count FROM critical_field_audit GROUP BY verdict')
+      .all() as Array<{ verdict: string; count: number }>) {
+      if (row.verdict === 'valid') criticalFields.valid = row.count;
+      if (row.verdict === 'invalid') criticalFields.invalid = row.count;
+      if (row.verdict === 'protected_invalid') criticalFields.protectedInvalid = row.count;
+      if (row.verdict === 'empty') criticalFields.empty = row.count;
     }
-    if (criticalFields.invalid > 0) warnings.push("critical_fields_need_review");
+    if (criticalFields.invalid > 0) warnings.push('critical_fields_need_review');
   }
   const jobsByStatus: Record<string, number> = {};
-  for (const row of db.prepare("SELECT status, COUNT(*) AS count FROM jobs GROUP BY status").all() as Array<{
+  for (const row of db.prepare('SELECT status, COUNT(*) AS count FROM jobs GROUP BY status').all() as Array<{
     status: string;
     count: number;
   }>) {
@@ -523,9 +534,9 @@ function runtimeDataHealth(forceFresh = false): RuntimeDataHealth {
     queued: jobsByStatus.queued ?? 0,
     processing: jobsByStatus.processing ?? 0,
   };
-  if (jobs.queued > 0 || jobs.processing > 0) warnings.push("jobs_pending");
+  if (jobs.queued > 0 || jobs.processing > 0) warnings.push('jobs_pending');
   const result: RuntimeDataHealth = {
-    status: warnings.length === 0 ? "ok" : "degraded",
+    status: warnings.length === 0 ? 'ok' : 'degraded',
     warnings,
     database: {
       documents: documentRepo.count(),
@@ -549,17 +560,17 @@ function runtimeDataHealth(forceFresh = false): RuntimeDataHealth {
 }
 
 // Health check and component diagnostic endpoint
-app.get("/api/health", (req, res) => {
+app.get('/api/health', (req, res) => {
   const dgxWorkerConfigured = Boolean(process.env.DGX_WORKER_TOKEN);
   res.json({
-    status: "ok",
-    service: "ocrdocs-banking-ocr",
+    status: 'ok',
+    service: 'ocrdocs-banking-ocr',
     build_commit: BUILD_COMMIT,
     timestamp: new Date().toISOString(),
-    data: runtimeDataHealth(req.query.deep === "1"),
+    data: runtimeDataHealth(req.query.deep === '1'),
     services: {
-      ocr_worker: { available: true, mode: "live" },
-      dgx_worker: { available: dgxWorkerConfigured, mode: dgxWorkerConfigured ? "live" : "unconfigured" },
+      ocr_worker: { available: true, mode: 'live' },
+      dgx_worker: { available: dgxWorkerConfigured, mode: dgxWorkerConfigured ? 'live' : 'unconfigured' },
     },
     // Read-only view of the fallback ladder (which rung is active, how many
     // escalations, breaker watermarks). Null until the server runtime starts.
@@ -568,21 +579,21 @@ app.get("/api/health", (req, res) => {
 });
 
 // Service availability matrix endpoint (Stage 4 Contract)
-app.get("/api/services/status", (_req, res) => {
+app.get('/api/services/status', (_req, res) => {
   const dgxWorkerConfigured = Boolean(process.env.DGX_WORKER_TOKEN);
 
   const statuses: ServiceAvailabilityResponse[] = [
     {
-      service: "ocr_worker",
-      mode: "live",
+      service: 'ocr_worker',
+      mode: 'live',
       available: true,
       reason: undefined,
     },
     {
-      service: "dgx_worker",
-      mode: dgxWorkerConfigured ? "live" : "unconfigured",
+      service: 'dgx_worker',
+      mode: dgxWorkerConfigured ? 'live' : 'unconfigured',
       available: dgxWorkerConfigured,
-      reason: dgxWorkerConfigured ? undefined : "DGX_WORKER_TOKEN not configured; no DGX worker can authenticate.",
+      reason: dgxWorkerConfigured ? undefined : 'DGX_WORKER_TOKEN not configured; no DGX worker can authenticate.',
     },
   ];
 
@@ -590,36 +601,84 @@ app.get("/api/services/status", (_req, res) => {
 });
 
 // Serve the Production DGX Scripts for download or curl
-app.get("/api/scripts/:scriptName", requireWorkerAuth, async (req: express.Request<{ scriptName: string }>, res) => {
+app.get('/api/scripts/:scriptName', requireWorkerAuth, async (req: express.Request<{ scriptName: string }>, res) => {
   const { scriptName } = req.params;
   const allowed = [
-    "dgx_setup.sh", "ocr_spark_engine.py", "ocr_hybrid.py", "ocr_paddle_vl.py", "ocr_qwen_merge.py", "ocr_chandra.py",
-    "ocr_llamaparse.py", "ocr_llamacloud.py", "ocr_gates.py", "ocr_question_score.py", "ocr_agent_verify.py", "ocr_doc_pipeline.py", "vllm_services.sh", "deploy.sh",
-    "check_dgx_codebase.sh",
+    'dgx_setup.sh',
+    'ocr_spark_engine.py',
+    'ocr_hybrid.py',
+    'ocr_paddle_vl.py',
+    'ocr_qwen_merge.py',
+    'ocr_chandra.py',
+    'ocr_llamaparse.py',
+    'ocr_llamacloud.py',
+    'ocr_gates.py',
+    'ocr_question_score.py',
+    'ocr_agent_verify.py',
+    'ocr_doc_pipeline.py',
+    'vllm_services.sh',
+    'deploy.sh',
+    'check_dgx_codebase.sh',
   ];
   if (!allowed.includes(scriptName)) {
-    return res.status(404).json({ error: "Script not found. Valid: " + allowed.join(", ") });
+    return res.status(404).json({ error: 'Script not found. Valid: ' + allowed.join(', ') });
   }
 
-  const scriptPath = path.join(process.cwd(), "scripts", scriptName);
+  const scriptPath = path.join(process.cwd(), 'scripts', scriptName);
   try {
-    const fs = await import("fs/promises");
-    const content = await fs.readFile(scriptPath, "utf-8");
-    res.setHeader("Content-Type", scriptName.endsWith(".py") ? "text/x-python" : "text/x-sh");
-    res.setHeader("Content-Disposition", `attachment; filename="${scriptName}"`);
+    const fs = await import('fs/promises');
+    const content = await fs.readFile(scriptPath, 'utf-8');
+    res.setHeader('Content-Type', scriptName.endsWith('.py') ? 'text/x-python' : 'text/x-sh');
+    res.setHeader('Content-Disposition', `attachment; filename="${scriptName}"`);
     return res.send(content);
-  } catch (err: any) {
-    return res.status(500).json({ error: "Failed to read script: " + err.message });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to read script: ' + errorMessage(err) });
   }
 });
 
 // DGX Remote Telemetry Ingestion & Audit Reports
-let latestDgxTelemetryReport: any = null;
-const dgxReportHistory: any[] = [];
+
+/**
+ * The bounded, known-fields-only view of a DGX telemetry report (see
+ * normalizeTelemetryReport). Every field is a capped string because the report
+ * is untrusted input rendered into an operator UI.
+ */
+interface TelemetryReport {
+  receivedAt: string;
+  sourceIp: string;
+  hostname?: string;
+  currentUser?: string;
+  timestamp?: string;
+  architecture?: string;
+  kernel?: string;
+  cpuModel?: string;
+  memTotal?: string;
+  gpuInfo?: string;
+  nvidiaSmiVersion?: string;
+  inputFilesCount?: string;
+  pythonDiagnostics?: string;
+  directoryTree?: string;
+  errorLog?: string;
+}
+
+let latestDgxTelemetryReport: TelemetryReport | null = null;
+const dgxReportHistory: TelemetryReport[] = [];
+
+/** Message of a caught error; `catch` binds `unknown`, so narrow before use. */
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Node errno code of a caught error (e.g. "EEXIST"), or undefined when it has none. */
+function errorCode(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined;
+  const code = (error as { code?: unknown }).code;
+  return code === undefined || code === null ? undefined : String(code);
+}
 
 /** Truncate an untrusted value to a bounded string, or drop it entirely. */
 function boundedString(value: unknown, maxLength: number): string | undefined {
-  if (typeof value !== "string" && typeof value !== "number") {
+  if (typeof value !== 'string' && typeof value !== 'number') {
     return undefined;
   }
   const str = String(value);
@@ -632,66 +691,69 @@ function boundedString(value: unknown, maxLength: number): string | undefined {
  * previous handler spread the entire request body into memory, letting any
  * caller retain up to the 10MB JSON limit per report across 20 history slots.
  */
-function normalizeTelemetryReport(body: any, sourceIp: string) {
+function normalizeTelemetryReport(body: unknown, sourceIp: string): TelemetryReport {
+  // Untrusted input: read it as a bag of unknown fields and let boundedString()
+  // decide which of them is a usable, length-capped string.
+  const fields = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
   return {
     receivedAt: new Date().toISOString(),
     sourceIp,
-    hostname: boundedString(body?.hostname, 256),
-    currentUser: boundedString(body?.currentUser, 256),
-    timestamp: boundedString(body?.timestamp, 64),
-    architecture: boundedString(body?.architecture, 128),
-    kernel: boundedString(body?.kernel, 256),
-    cpuModel: boundedString(body?.cpuModel, 256),
-    memTotal: boundedString(body?.memTotal, 64),
-    gpuInfo: boundedString(body?.gpuInfo, 2_000),
-    nvidiaSmiVersion: boundedString(body?.nvidiaSmiVersion, 128),
-    inputFilesCount: boundedString(body?.inputFilesCount, 32),
-    pythonDiagnostics: boundedString(body?.pythonDiagnostics, 8_000),
-    directoryTree: boundedString(body?.directoryTree, 16_000),
-    errorLog: boundedString(body?.errorLog, 8_000),
+    hostname: boundedString(fields.hostname, 256),
+    currentUser: boundedString(fields.currentUser, 256),
+    timestamp: boundedString(fields.timestamp, 64),
+    architecture: boundedString(fields.architecture, 128),
+    kernel: boundedString(fields.kernel, 256),
+    cpuModel: boundedString(fields.cpuModel, 256),
+    memTotal: boundedString(fields.memTotal, 64),
+    gpuInfo: boundedString(fields.gpuInfo, 2_000),
+    nvidiaSmiVersion: boundedString(fields.nvidiaSmiVersion, 128),
+    inputFilesCount: boundedString(fields.inputFilesCount, 32),
+    pythonDiagnostics: boundedString(fields.pythonDiagnostics, 8_000),
+    directoryTree: boundedString(fields.directoryTree, 16_000),
+    errorLog: boundedString(fields.errorLog, 8_000),
   };
 }
 
-app.post("/api/dgx/telemetry-report", requireWorkerAuth, (req, res) => {
+app.post('/api/dgx/telemetry-report', requireWorkerAuth, (req, res) => {
   try {
-    const sourceIp = String(req.ip || req.headers["x-forwarded-for"] || "remote-dgx").slice(0, 128);
+    const sourceIp = String(req.ip || req.headers['x-forwarded-for'] || 'remote-dgx').slice(0, 128);
     latestDgxTelemetryReport = normalizeTelemetryReport(req.body, sourceIp);
 
     dgxReportHistory.unshift(latestDgxTelemetryReport);
     if (dgxReportHistory.length > 20) dgxReportHistory.pop();
 
     console.log(
-      `[DGX-TELEMETRY] Report from ${latestDgxTelemetryReport.hostname || "unknown host"} (${latestDgxTelemetryReport.currentUser || "unknown user"})`,
+      `[DGX-TELEMETRY] Report from ${latestDgxTelemetryReport.hostname || 'unknown host'} (${latestDgxTelemetryReport.currentUser || 'unknown user'})`,
     );
 
     return res.json({
-      status: "received",
+      status: 'received',
       timestamp: latestDgxTelemetryReport.receivedAt,
       hostname: latestDgxTelemetryReport.hostname,
       inputFilesCount: latestDgxTelemetryReport.inputFilesCount,
     });
-  } catch (err: any) {
-    return res.status(400).json({ error: "Invalid report payload: " + err.message });
+  } catch (err) {
+    return res.status(400).json({ error: 'Invalid report payload: ' + errorMessage(err) });
   }
 });
 
-app.get("/api/dgx/telemetry-report", (_req, res) => {
+app.get('/api/dgx/telemetry-report', (_req, res) => {
   if (!latestDgxTelemetryReport) {
     return res.json({
       hasReport: false,
-      message: "No report received yet. Run check_dgx_codebase.sh on your DGX cluster to send telemetric diagnostics.",
-      historyCount: 0
+      message: 'No report received yet. Run check_dgx_codebase.sh on your DGX cluster to send telemetric diagnostics.',
+      historyCount: 0,
     });
   }
   return res.json({
     hasReport: true,
     latest: latestDgxTelemetryReport,
-    historyCount: dgxReportHistory.length
+    historyCount: dgxReportHistory.length,
   });
 });
 
 // Gemini Multi-turn Chatbot Endpoint
-app.post("/api/chat", async (req, res) => {
+app.post('/api/chat', async (req, res) => {
   try {
     const { messages, systemInstruction } = req.body;
     if (!messages || !Array.isArray(messages) || messages.length === 0) {
@@ -702,19 +764,19 @@ app.post("/api/chat", async (req, res) => {
 
     // Map conversation messages to GenAI format
     const formattedContents = messages.map((m: { role: string; content: string }) => ({
-      role: m.role === "user" ? "user" : "model",
+      role: m.role === 'user' ? 'user' : 'model',
       parts: [{ text: m.content }],
     }));
 
     const defaultSystemInstruction =
-      "You are a Senior Australian Banking OCR Systems Architect. " +
-      "You specialize in enterprise OCR pipelines, a multi-pass Tesseract/PaddleOCR/EasyOCR/Surya ensemble running on NVIDIA DGX (Grace Blackwell) GPU clusters, " +
-      "VRAM throttling, CUDA stream concurrency, DuckDB integration, APRA banking regulatory formats, " +
-      "and ultra-high recall typo-tolerant regex extraction across Australian mortgage, credit card, " +
-      "and KYC banking application forms. Give clear, production-grade technical guidance with code snippets.";
+      'You are a Senior Australian Banking OCR Systems Architect. ' +
+      'You specialize in enterprise OCR pipelines, a multi-pass Tesseract/PaddleOCR/EasyOCR/Surya ensemble running on NVIDIA DGX (Grace Blackwell) GPU clusters, ' +
+      'VRAM throttling, CUDA stream concurrency, DuckDB integration, APRA banking regulatory formats, ' +
+      'and ultra-high recall typo-tolerant regex extraction across Australian mortgage, credit card, ' +
+      'and KYC banking application forms. Give clear, production-grade technical guidance with code snippets.';
 
     const response = await ai.models.generateContent({
-      model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
+      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
       contents: formattedContents,
       config: {
         systemInstruction: systemInstruction || defaultSystemInstruction,
@@ -722,29 +784,28 @@ app.post("/api/chat", async (req, res) => {
       },
     });
 
-    const reply = response.text || "No response generated.";
+    const reply = response.text || 'No response generated.';
     return res.json({ reply });
-  } catch (error: any) {
-    console.error("Gemini Chat API Error:", error);
+  } catch (error) {
+    console.error('Gemini Chat API Error:', error);
     return res.status(500).json({
-      error: error?.message || "Failed to communicate with Gemini API",
+      error: errorMessage(error) || 'Failed to communicate with Gemini API',
     });
   }
 });
-
 
 // Real document intake: stores the upload, enqueues a job, and for native
 // (digital-text) PDFs extracts and persists fields immediately. Scanned PDFs
 // and images have no local OCR path yet â€” they stay queued pending the DGX
 // worker (Phase 2) and are reported honestly as such, not faked.
-app.post("/api/documents", upload.single("file"), async (req, res) => {
+app.post('/api/documents', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: "No file uploaded. Use multipart form field 'file'." });
     }
 
     const fileBuffer = await readFile(req.file.path);
-    const contentHash = createHash("sha256").update(fileBuffer).digest("hex");
+    const contentHash = createHash('sha256').update(fileBuffer).digest('hex');
 
     // Identical bytes are the same document. Re-uploading one (easy to do when
     // bulk-ingesting a folder) should not create a second row, store a second
@@ -757,9 +818,7 @@ app.post("/api/documents", upload.single("file"), async (req, res) => {
       return res.status(200).json({
         document: existing,
         jobs: jobRepo.getByDocument(existing.id),
-        extraction: extractions.length
-          ? extractionRepo.getFullResult(extractions[0].id)
-          : null,
+        extraction: extractions.length ? extractionRepo.getFullResult(extractions[0].id) : null,
         duplicate: true,
         message: `Identical content already uploaded as "${existing.filename}". Returning the existing document instead of processing it again.`,
       });
@@ -777,9 +836,7 @@ app.post("/api/documents", upload.single("file"), async (req, res) => {
       return res.status(200).json({
         document: inserted.document,
         jobs: jobRepo.getByDocument(inserted.document.id),
-        extraction: extractions.length
-          ? extractionRepo.getFullResult(extractions[0].id)
-          : null,
+        extraction: extractions.length ? extractionRepo.getFullResult(extractions[0].id) : null,
         duplicate: true,
         message: `Identical content already uploaded as "${inserted.document.filename}". Returning the existing document instead of processing it again.`,
       });
@@ -788,34 +845,35 @@ app.post("/api/documents", upload.single("file"), async (req, res) => {
 
     const job = jobRepo.enqueue({ documentId: document.id });
 
-    if (req.file.mimetype !== "application/pdf") {
+    if (req.file.mimetype !== 'application/pdf') {
       return res.status(202).json({
         document,
         job,
-        status: "needs_ocr",
-        message: "Image OCR requires the DGX worker, which is not connected yet. The document is queued.",
+        status: 'needs_ocr',
+        message: 'Image OCR requires the DGX worker, which is not connected yet. The document is queued.',
       });
     }
 
     jobRepo.markProcessing(job.id);
 
-    let text = "";
+    let text = '';
     const parser = new PDFParse({ data: fileBuffer });
     try {
       const result = await parser.getText();
-      text = result.text ?? "";
+      text = result.text ?? '';
     } finally {
       await parser.destroy();
     }
 
     if (!text.trim()) {
-      jobRepo.markFailed(job.id, "No extractable text layer; likely a scanned PDF requiring OCR.");
-      documentRepo.updateStatus(document.id, "failed");
+      jobRepo.markFailed(job.id, 'No extractable text layer; likely a scanned PDF requiring OCR.');
+      documentRepo.updateStatus(document.id, 'failed');
       return res.status(202).json({
         document: documentRepo.getById(document.id),
         job: jobRepo.getById(job.id),
-        status: "needs_ocr",
-        message: "No native text layer found. This looks like a scanned PDF and needs the DGX OCR worker, which is not connected yet.",
+        status: 'needs_ocr',
+        message:
+          'No native text layer found. This looks like a scanned PDF and needs the DGX OCR worker, which is not connected yet.',
       });
     }
 
@@ -831,51 +889,51 @@ app.post("/api/documents", upload.single("file"), async (req, res) => {
       rawText: capped.text,
       extractionVersion: extractionRepo.nextVersionForDocument(document.id),
       extractionJson: JSON.stringify({
-        engineUsed: "native-pdf-text",
+        engineUsed: 'native-pdf-text',
         textTruncated: capped.truncated,
       }),
     });
     extractionRepo.insertFields(extraction.id, fields);
 
     jobRepo.markCompleted(job.id);
-    documentRepo.updateStatus(document.id, "extracted");
+    documentRepo.updateStatus(document.id, 'extracted');
 
     return res.status(201).json({
       document: documentRepo.getById(document.id),
       job: jobRepo.getById(job.id),
       extraction: extractionRepo.getFullResult(extraction.id),
     });
-  } catch (err: any) {
-    console.error("Document upload/extraction error:", err);
-    return res.status(500).json({ error: err?.message || "Failed to process document upload" });
+  } catch (err) {
+    console.error('Document upload/extraction error:', err);
+    return res.status(500).json({ error: errorMessage(err) || 'Failed to process document upload' });
   }
 });
 
-app.get("/api/documents", (_req, res) => {
+app.get('/api/documents', (_req, res) => {
   res.json(documentRepo.getAll());
 });
 
 // Lightweight count endpoint for the status bar. The full document list is
 // intentionally retained for API compatibility, but should not be fetched on
 // every page load: a large queue can serialise megabytes and block the server.
-app.get("/api/documents/count", (_req, res) => {
+app.get('/api/documents/count', (_req, res) => {
   let criticalInvalid = 0;
-  const auditTable = db.prepare(
-    "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'critical_field_audit'",
-  ).get() as { count: number };
+  const auditTable = db
+    .prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'critical_field_audit'")
+    .get() as { count: number };
   if (auditTable.count > 0) {
-    const row = db.prepare(
-      "SELECT COUNT(*) AS count FROM critical_field_audit WHERE verdict = 'invalid'",
-    ).get() as { count: number };
+    const row = db.prepare("SELECT COUNT(*) AS count FROM critical_field_audit WHERE verdict = 'invalid'").get() as {
+      count: number;
+    };
     criticalInvalid = row.count;
   }
   res.json({ count: documentRepo.count(), byStatus: documentRepo.countByStatus(), criticalInvalid });
 });
 
 /** PHI-free job queue totals. This endpoint never claims or mutates a job. */
-app.get("/api/jobs/count", (_req, res) => {
+app.get('/api/jobs/count', (_req, res) => {
   const byStatus: Record<string, number> = {};
-  for (const row of db.prepare("SELECT status, COUNT(*) AS count FROM jobs GROUP BY status").all() as Array<{
+  for (const row of db.prepare('SELECT status, COUNT(*) AS count FROM jobs GROUP BY status').all() as Array<{
     status: string;
     count: number;
   }>) {
@@ -889,10 +947,10 @@ app.get("/api/jobs/count", (_req, res) => {
   });
 });
 
-app.get("/api/documents/:id", (req, res) => {
+app.get('/api/documents/:id', (req, res) => {
   const document = documentRepo.getById(req.params.id);
   if (!document) {
-    return res.status(404).json({ error: "Document not found" });
+    return res.status(404).json({ error: 'Document not found' });
   }
   const extractions = extractionRepo.getExtractionsByDocument(document.id);
   const jobs = jobRepo.getByDocument(document.id);
@@ -908,39 +966,39 @@ app.get("/api/documents/:id", (req, res) => {
 // Serve the worker-generated preview for a document, when one exists. The
 // client falls back to /api/documents/:id/file on 404, so this can 404 freely
 // for documents the worker never thumbnailed.
-app.get("/api/documents/:id/thumb", (req: express.Request<{ id: string }>, res) => {
+app.get('/api/documents/:id/thumb', (req: express.Request<{ id: string }>, res) => {
   const document = documentRepo.getById(req.params.id);
   if (!document) {
-    return res.status(404).json({ error: "Document not found" });
+    return res.status(404).json({ error: 'Document not found' });
   }
   const thumb = thumbnailPathFor(document.id);
   if (!thumb) {
-    return res.status(404).json({ error: "No thumbnail for this document" });
+    return res.status(404).json({ error: 'No thumbnail for this document' });
   }
   const thumbExt = path.extname(thumb).slice(1).toLowerCase();
-  res.setHeader("Content-Type", THUMB_MIME[thumbExt] || "application/octet-stream");
-  res.setHeader("Cache-Control", "private, max-age=86400");
+  res.setHeader('Content-Type', THUMB_MIME[thumbExt] || 'application/octet-stream');
+  res.setHeader('Cache-Control', 'private, max-age=86400');
   return res.sendFile(path.basename(thumb), { root: path.dirname(thumb) });
 });
 
 // Serve a document''s original bytes for inline preview (default) or download
 // (?download=1). Path + root are passed separately, not a bare absolute path
 // -- see the /api/jobs/:id/file handler below for why that matters on Windows.
-app.get("/api/documents/:id/file", (req: express.Request<{ id: string }>, res) => {
+app.get('/api/documents/:id/file', (req: express.Request<{ id: string }>, res) => {
   const document = documentRepo.getById(req.params.id);
   if (!document) {
-    return res.status(404).json({ error: "Document not found" });
+    return res.status(404).json({ error: 'Document not found' });
   }
   const absolutePath = path.resolve(document.original_path);
-  const disposition = req.query.download ? "attachment" : "inline";
-  const safeFilename = document.filename.replace(/"/g, "");
-  res.setHeader("Content-Disposition", `${disposition}; filename="${safeFilename}"`);
+  const disposition = req.query.download ? 'attachment' : 'inline';
+  const safeFilename = document.filename.replace(/"/g, '');
+  res.setHeader('Content-Disposition', `${disposition}; filename="${safeFilename}"`);
   if (document.mime_type) {
-    res.setHeader("Content-Type", document.mime_type);
+    res.setHeader('Content-Type', document.mime_type);
   }
   return res.sendFile(path.basename(absolutePath), { root: path.dirname(absolutePath) }, (err) => {
     if (err && !res.headersSent) {
-      res.status(404).json({ error: "Original file is missing from storage" });
+      res.status(404).json({ error: 'Original file is missing from storage' });
     }
   });
 });
@@ -948,7 +1006,7 @@ app.get("/api/documents/:id/file", (req: express.Request<{ id: string }>, res) =
 /** 400 message for a bulk request left empty, naming any Office binaries the filter skipped. */
 function noBulkFilesMessage(skipped: string[], fallback: string): string {
   if (skipped.length === 0) return fallback;
-  const shown = skipped.slice(0, 5).join(", ") + (skipped.length > 5 ? `, +${skipped.length - 5} more` : "");
+  const shown = skipped.slice(0, 5).join(', ') + (skipped.length > 5 ? `, +${skipped.length - 5} more` : '');
   return `Unsupported file type: Office binaries (.doc/.xls/.xlsx/.ppt/.pptx) are not supported -- convert to PDF or DOCX. Skipped: ${shown}`;
 }
 
@@ -961,11 +1019,13 @@ function noBulkFilesMessage(skipped: string[], fallback: string): string {
 // One unsupported file in a folder would then take the whole batch down with it,
 // and the quarantine stage below could never run. See upload.ts for the full
 // reasoning.
-app.post("/api/documents/batch", bulkUpload(IMPORT_MAX_FILES), async (req, res) => {
+app.post('/api/documents/batch', bulkUpload(IMPORT_MAX_FILES), async (req, res) => {
   const files = Array.isArray(req.files) ? (req.files as UploadedFile[]) : [];
   const skipped = skippedUploads(req);
   if (files.length === 0) {
-    return res.status(400).json({ error: noBulkFilesMessage(skipped, "No files uploaded. Use multipart form field 'files'.") });
+    return res
+      .status(400)
+      .json({ error: noBulkFilesMessage(skipped, "No files uploaded. Use multipart form field 'files'.") });
   }
   let importId: string | null = null;
   try {
@@ -973,7 +1033,7 @@ app.post("/api/documents/batch", bulkUpload(IMPORT_MAX_FILES), async (req, res) 
     // only. The work tree is still flattened by the server, never by the
     // client trusting a path as a filesystem location.
     let sourcePaths: string[] = [];
-    const rawPaths = req.body && typeof req.body.paths === "string" ? req.body.paths : "";
+    const rawPaths = req.body && typeof req.body.paths === 'string' ? req.body.paths : '';
     if (rawPaths) {
       try {
         const parsed = JSON.parse(rawPaths);
@@ -989,7 +1049,7 @@ app.post("/api/documents/batch", bulkUpload(IMPORT_MAX_FILES), async (req, res) 
     let cursor = 0;
     const stagedFiles = files.map((file) => {
       for (let j = cursor; j < sourcePaths.length; j += 1) {
-        if (path.posix.basename(sourcePaths[j].replace(/\\/g, "/")) === file.originalname) {
+        if (path.posix.basename(sourcePaths[j].replace(/\\/g, '/')) === file.originalname) {
           cursor = j + 1;
           return { ...file, sourcePath: sourcePaths[j] };
         }
@@ -999,33 +1059,35 @@ app.post("/api/documents/batch", bulkUpload(IMPORT_MAX_FILES), async (req, res) 
     const staged = await importService.stageImport({ files: stagedFiles });
     importId = staged.importId;
     if (staged.files.length === 0) {
-      importService.failImport(importId, "no supported files remained after upload filtering", null);
-      return res.status(400).json({ error: "No supported files remained after upload filtering." });
+      importService.failImport(importId, 'no supported files remained after upload filtering', null);
+      return res.status(400).json({ error: 'No supported files remained after upload filtering.' });
     }
     if (staged.limitExceeded) {
-      importService.failImport(importId, "import exceeds configured file/size limit; evidence retained", null);
-      return res.status(413).json({ error: "Folder exceeds the configured file/size limit; source evidence was retained." });
+      importService.failImport(importId, 'import exceeds configured file/size limit; evidence retained', null);
+      return res
+        .status(413)
+        .json({ error: 'Folder exceeds the configured file/size limit; source evidence was retained.' });
     }
     const prepared = await importService.runPreParse(importId);
     if (!prepared.ok) {
-      importService.failImport(importId, prepared.stderr || "pre-parse failed", prepared.code);
-      return res.status(500).json({ error: "Folder preparation failed", importId, code: prepared.code });
+      importService.failImport(importId, prepared.stderr || 'pre-parse failed', prepared.code);
+      return res.status(500).json({ error: 'Folder preparation failed', importId, code: prepared.code });
     }
     const finalized = await importService.finalize(importId);
     // Anything the allow-list refused is now in the private quarantine with an
     // intake record; tell the caller how much and where, rather than hiding it.
-    const quarantined = (staged.sourceFiles || []).filter((f) => f.outcome === "unsupported").length;
+    const quarantined = (staged.sourceFiles || []).filter((f) => f.outcome === 'unsupported').length;
     return res.status(202).json({
       importId,
       acceptedFiles: staged.files.length,
       queuedJobs: finalized.jobIds.length,
       quarantinedFiles: quarantined,
       skippedFiles: skipped,
-      status: "queued",
+      status: 'queued',
     });
-  } catch (error: any) {
-    if (importId) importService.failImport(importId, String(error?.message || error), null);
-    return res.status(500).json({ error: error?.message || "Folder upload failed" });
+  } catch (error) {
+    if (importId) importService.failImport(importId, errorMessage(error), null);
+    return res.status(500).json({ error: errorMessage(error) || 'Folder upload failed' });
   } finally {
     // Multer's disk files are temporary transport copies. The staged copy is
     // now the durable input; never leave an unreferenced duplicate in storage.
@@ -1038,99 +1100,111 @@ app.post("/api/documents/batch", bulkUpload(IMPORT_MAX_FILES), async (req, res) 
 // â†’ finalize (rename stagedâ†’parsed/<ts>, content-hash dedup, enqueue one OCR
 // job per surviving file, identical to POST /api/documents). Auth mirrors
 // requireWorkerAuth (fail-closed + constant-time).
-app.post(
-  "/api/imports",
-  requireImportAuth,
-  bulkUpload(IMPORT_MAX_FILES),
-  async (req, res) => {
-    try {
-      if (req.body && req.body.source === "folder" && req.body.path) {
-        const manifest = await importService.stageImport({ folder: String(req.body.path) });
-        if (manifest.limitExceeded) {
-          importService.failImport(manifest.importId, "import exceeds configured file/size limit; evidence retained", null);
-          return res.status(413).json({ error: "Import exceeds the configured file/size limit; source evidence was retained.", importId: manifest.importId });
-        }
-        return res.status(202).json(manifest);
-      }
-      const files = Array.isArray(req.files) ? (req.files as UploadedFile[]) : [];
-      if (files.length === 0) {
-        return res.status(400).json({
-          error: noBulkFilesMessage(skippedUploads(req), "No files provided. POST multipart 'files' or {source:'folder',path}."),
+app.post('/api/imports', requireImportAuth, bulkUpload(IMPORT_MAX_FILES), async (req, res) => {
+  try {
+    if (req.body && req.body.source === 'folder' && req.body.path) {
+      const manifest = await importService.stageImport({ folder: String(req.body.path) });
+      if (manifest.limitExceeded) {
+        importService.failImport(
+          manifest.importId,
+          'import exceeds configured file/size limit; evidence retained',
+          null,
+        );
+        return res.status(413).json({
+          error: 'Import exceeds the configured file/size limit; source evidence was retained.',
+          importId: manifest.importId,
         });
       }
-      const manifest = await importService.stageImport({ files });
-      if (manifest.limitExceeded) {
-        importService.failImport(manifest.importId, "import exceeds configured file/size limit; evidence retained", null);
-        return res.status(413).json({ error: "Import exceeds the configured file/size limit; source evidence was retained.", importId: manifest.importId });
-      }
       return res.status(202).json(manifest);
-    } catch (err: any) {
-      return res.status(400).json({ error: err?.message || "Failed to stage import" });
     }
-  },
-);
+    const files = Array.isArray(req.files) ? (req.files as UploadedFile[]) : [];
+    if (files.length === 0) {
+      return res.status(400).json({
+        error: noBulkFilesMessage(
+          skippedUploads(req),
+          "No files provided. POST multipart 'files' or {source:'folder',path}.",
+        ),
+      });
+    }
+    const manifest = await importService.stageImport({ files });
+    if (manifest.limitExceeded) {
+      importService.failImport(manifest.importId, 'import exceeds configured file/size limit; evidence retained', null);
+      return res.status(413).json({
+        error: 'Import exceeds the configured file/size limit; source evidence was retained.',
+        importId: manifest.importId,
+      });
+    }
+    return res.status(202).json(manifest);
+  } catch (err) {
+    return res.status(400).json({ error: errorMessage(err) || 'Failed to stage import' });
+  }
+});
 
-app.post("/api/imports/:id/run", requireImportAuth, async (req: express.Request<{ id: string }>, res) => {
+app.post('/api/imports/:id/run', requireImportAuth, async (req: express.Request<{ id: string }>, res) => {
   try {
     const record = importService.getRecord(req.params.id);
-    if (record.status !== "staged") {
-      return res.status(404).json({ error: "Import not found" });
+    if (record.status !== 'staged') {
+      return res.status(404).json({ error: 'Import not found' });
     }
     const run = await importService.runPreParse(req.params.id);
     if (!run.ok) {
       importService.failImport(req.params.id, run.stderr, run.code);
       return res
         .status(500)
-        .json({ importId: req.params.id, status: "failed", stdout: run.stdout, stderr: run.stderr, code: run.code });
+        .json({ importId: req.params.id, status: 'failed', stdout: run.stdout, stderr: run.stderr, code: run.code });
     }
     const { parsedDir, jobIds } = await importService.finalize(req.params.id);
     return res.status(200).json({
       importId: req.params.id,
-      status: "parsed",
+      status: 'parsed',
       parsedDir,
       jobIds,
       stdout: run.stdout,
       stderr: run.stderr,
     });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to run import" });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) || 'Failed to run import' });
   }
 });
 
-app.get("/api/imports/:id", requireImportAuth, (req: express.Request<{ id: string }>, res) => {
+app.get('/api/imports/:id', requireImportAuth, (req: express.Request<{ id: string }>, res) => {
   try {
     return res.json(importService.getRecord(req.params.id));
   } catch {
-    return res.status(404).json({ error: "Import not found" });
+    return res.status(404).json({ error: 'Import not found' });
   }
 });
 
-app.get("/api/imports", requireImportAuth, (_req, res) => {
+app.get('/api/imports', requireImportAuth, (_req, res) => {
   return res.json({ imports: importService.listRecords() });
 });
 
 // Head photos (scripts/extract_headshots.py output) served so the identities
 // UI can show thumbnails/galleries. The index/provenance ledgers stay private:
 // only crop assets under the mount are browser-reachable.
-app.use("/headshots", (req, res, next) => {
-  const requested = req.path.replace(/^\/+/, "");
-  if (requested === "index.jsonl" || requested === "provenance.jsonl" || requested.endsWith("/index.jsonl")) {
-    return res.sendStatus(404);
-  }
-  return next();
-}, express.static(HEADSHOTS_ROOT));
+app.use(
+  '/headshots',
+  (req, res, next) => {
+    const requested = req.path.replace(/^\/+/, '');
+    if (requested === 'index.jsonl' || requested === 'provenance.jsonl' || requested.endsWith('/index.jsonl')) {
+      return res.sendStatus(404);
+    }
+    return next();
+  },
+  express.static(HEADSHOTS_ROOT),
+);
 // Rear-side licence evidence is intentionally a separate private asset root;
 // it must never be counted as a headshot or used as an identity thumbnail.
 // Keep the sidecar ledgers unreachable even if the SPA fallback would otherwise
 // turn an unknown path into a misleading 200 HTML response.
-app.use("/rear-licences", (req, res, next) => {
-  const requested = req.path.replace(/^\/+/, "");
-  if (requested === "index.jsonl" || requested === "provenance.jsonl" || requested === "report.json") {
+app.use('/rear-licences', (req, res, next) => {
+  const requested = req.path.replace(/^\/+/, '');
+  if (requested === 'index.jsonl' || requested === 'provenance.jsonl' || requested === 'report.json') {
     return res.sendStatus(404);
   }
   return next();
 });
-app.use("/rear-licences/assets", express.static(path.join(REAR_LICENCES_ROOT, "assets")));
+app.use('/rear-licences/assets', express.static(path.join(REAR_LICENCES_ROOT, 'assets')));
 
 /**
  * Bounded, read-only evidence queue for images that are not safe to present as
@@ -1138,30 +1212,31 @@ app.use("/rear-licences/assets", express.static(path.join(REAR_LICENCES_ROOT, "a
  * licence occurrences whose source document is not uniquely linked to a person.
  * It never mutates documents or assigns an identity.
  */
-app.get("/api/unassigned/evidence", (req, res) => {
-  const kind = req.query.kind === "headshot" || req.query.kind === "rear_licence" ? String(req.query.kind) : "all";
-  const state = req.query.state === "unassigned" || req.query.state === "needs_review" || req.query.state === "assigned"
-    ? String(req.query.state)
-    : "all";
-  const rawLimit = Number.parseInt(typeof req.query.limit === "string" ? req.query.limit : "100", 10);
-  const rawOffset = Number.parseInt(typeof req.query.offset === "string" ? req.query.offset : "0", 10);
+app.get('/api/unassigned/evidence', (req, res) => {
+  const kind = req.query.kind === 'headshot' || req.query.kind === 'rear_licence' ? String(req.query.kind) : 'all';
+  const state =
+    req.query.state === 'unassigned' || req.query.state === 'needs_review' || req.query.state === 'assigned'
+      ? String(req.query.state)
+      : 'all';
+  const rawLimit = Number.parseInt(typeof req.query.limit === 'string' ? req.query.limit : '100', 10);
+  const rawOffset = Number.parseInt(typeof req.query.offset === 'string' ? req.query.offset : '0', 10);
   const limit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, rawLimit)) : 100;
   const offset = Number.isFinite(rawOffset) ? Math.max(0, rawOffset) : 0;
 
   const items: Array<Record<string, unknown>> = [];
   const proposals = faceProposals();
-  if (kind === "all" || kind === "headshot") {
+  if (kind === 'all' || kind === 'headshot') {
     for (const photo of headshotService.allPhotos()) {
-      if (state !== "all" && photo.assignmentState !== state) continue;
+      if (state !== 'all' && photo.assignmentState !== state) continue;
       const proposal = proposals.get(photo.relPath);
       items.push({
         evidenceId: `headshot:${photo.documentId}:${photo.crop}`,
-        kind: "headshot",
+        kind: 'headshot',
         documentId: photo.documentId,
         document: photo.document,
         page: photo.page,
         assignmentState: photo.assignmentState,
-        verificationState: photo.verified ? "verified" : "needs_review",
+        verificationState: photo.verified ? 'verified' : 'needs_review',
         url: photo.url,
         // Advisory only: the matcher's nearest profile for this crop. The UI
         // resolves the profile name from the identities it already has.
@@ -1179,13 +1254,13 @@ app.get("/api/unassigned/evidence", (req, res) => {
       });
     }
   }
-  if (kind === "all" || kind === "rear_licence") {
+  if (kind === 'all' || kind === 'rear_licence') {
     // Live placement, so the queue agrees with what each identity page shows.
     for (const evidence of identityService.placeRearLicences(rearLicenceService.all())) {
-      if (state !== "all" && evidence.assignmentState !== state) continue;
+      if (state !== 'all' && evidence.assignmentState !== state) continue;
       items.push({
         evidenceId: `rear:${evidence.occurrenceKey}`,
-        kind: "rear_licence",
+        kind: 'rear_licence',
         documentId: evidence.documentId,
         document: evidence.document,
         page: evidence.page,
@@ -1207,18 +1282,19 @@ app.get("/api/unassigned/evidence", (req, res) => {
   // evidence: card numbers, expiry and DOB), then headshots. Within the
   // unplaced rears, group by the rear card's birth month and year so the
   // month/year sweep the owner asked for is what the reviewer sees.
-  const kindPriority = (kind_: unknown) => (String(kind_) === "rear_licence" ? 0 : 1);
+  const kindPriority = (kind_: unknown) => (String(kind_) === 'rear_licence' ? 0 : 1);
   const rearMonth = (item: Record<string, unknown>) => {
-    const dob = typeof item.rearDob === "string" ? item.rearDob : "";
-    return dob.length >= 6 ? dob.slice(0, 6) : "";
+    const dob = typeof item.rearDob === 'string' ? item.rearDob : '';
+    return dob.length >= 6 ? dob.slice(0, 6) : '';
   };
-  items.sort((a, b) =>
-    Number(!!a.identityId) - Number(!!b.identityId) ||
-    kindPriority(a.kind) - kindPriority(b.kind) ||
-    (rearMonth(a) || "999999").localeCompare(rearMonth(b) || "999999") ||
-    String(a.document).localeCompare(String(b.document)) ||
-    Number(a.page) - Number(b.page) ||
-    String(a.evidenceId).localeCompare(String(b.evidenceId)),
+  items.sort(
+    (a, b) =>
+      Number(!!a.identityId) - Number(!!b.identityId) ||
+      kindPriority(a.kind) - kindPriority(b.kind) ||
+      (rearMonth(a) || '999999').localeCompare(rearMonth(b) || '999999') ||
+      String(a.document).localeCompare(String(b.document)) ||
+      Number(a.page) - Number(b.page) ||
+      String(a.evidenceId).localeCompare(String(b.evidenceId)),
   );
   const byKind: Record<string, number> = {};
   const byState: Record<string, number> = {};
@@ -1256,18 +1332,22 @@ function identityDoneFlag(identity: { identityId: string; mergedIdentityIds: str
   );
 }
 
-app.get("/api/identities", (req, res) => {
+app.get('/api/identities', (req, res) => {
   const rawLimit = Array.isArray(req.query.unassigned_limit)
     ? req.query.unassigned_limit[0]
     : req.query.unassigned_limit;
   const rawOffset = Array.isArray(req.query.unassigned_offset)
     ? req.query.unassigned_offset[0]
     : req.query.unassigned_offset;
-  const parsedLimit = Number.parseInt(typeof rawLimit === "string" ? rawLimit : "200", 10);
-  const parsedOffset = Number.parseInt(typeof rawOffset === "string" ? rawOffset : "0", 10);
+  const parsedLimit = Number.parseInt(typeof rawLimit === 'string' ? rawLimit : '200', 10);
+  const parsedOffset = Number.parseInt(typeof rawOffset === 'string' ? rawOffset : '0', 10);
   const unassignedLimit = Number.isFinite(parsedLimit) ? Math.min(500, Math.max(0, parsedLimit)) : 200;
   const unassignedOffset = Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0;
-  const snapshot = identityService.listIdentitiesAndUnassigned(unassignedLimit, unassignedOffset, rearLicenceService.all());
+  const snapshot = identityService.listIdentitiesAndUnassigned(
+    unassignedLimit,
+    unassignedOffset,
+    rearLicenceService.all(),
+  );
   return res.json({
     ...snapshot,
     // done flags feed the identity search's "exclude IDs marked as done" filter.
@@ -1279,10 +1359,10 @@ app.get("/api/identities", (req, res) => {
   });
 });
 
-app.get("/api/identities/:identityId", (req: express.Request<{ identityId: string }>, res) => {
+app.get('/api/identities/:identityId', (req: express.Request<{ identityId: string }>, res) => {
   const identity = identityService.getIdentityDetail(req.params.identityId, rearLicenceService.all());
   if (!identity) {
-    return res.status(404).json({ error: "Identity not found" });
+    return res.status(404).json({ error: 'Identity not found' });
   }
   return res.json({
     ...identity,
@@ -1296,9 +1376,9 @@ app.get("/api/identities/:identityId", (req: express.Request<{ identityId: strin
 // to the database and a merged-away exact id is canonicalised to its live
 // profile root, so the sidecar holds one entry per profile. An id that matches
 // no live profile (root or merged alias) is a client error, not a silent write.
-app.put("/api/identities/:identityId/done", (req: express.Request<{ identityId: string }>, res) => {
+app.put('/api/identities/:identityId/done', (req: express.Request<{ identityId: string }>, res) => {
   const body = (req.body ?? {}) as { done?: unknown };
-  if (typeof body.done !== "boolean") {
+  if (typeof body.done !== 'boolean') {
     return res.status(400).json({ error: 'Body must be JSON: {"done": true|false}' });
   }
   const summary = identityService
@@ -1308,7 +1388,7 @@ app.put("/api/identities/:identityId/done", (req: express.Request<{ identityId: 
         candidate.identityId === req.params.identityId || candidate.mergedIdentityIds.includes(req.params.identityId),
     );
   if (!summary) {
-    return res.status(404).json({ error: "Identity not found" });
+    return res.status(404).json({ error: 'Identity not found' });
   }
   identityReviewService.markDone(summary.identityId, body.done);
   return res.json({ identityId: summary.identityId, done: body.done });
@@ -1325,131 +1405,148 @@ function parseMedicareQuery(query: Record<string, unknown>): MedicareQuery {
   const one = (key: string): string | undefined => {
     const v = query[key];
     if (Array.isArray(v)) return undefined;
-    return typeof v === "string" ? v : undefined;
+    return typeof v === 'string' ? v : undefined;
   };
-  const q = one("q");
-  const medicareState = one("medicare_state");
-  const nameStatus = one("name_status");
-  const expiryState = one("expiry_state");
-  const needsReview = one("needs_review");
-  const dir = one("dir");
+  const q = one('q');
+  const medicareState = one('medicare_state');
+  const nameStatus = one('name_status');
+  const expiryState = one('expiry_state');
+  const needsReview = one('needs_review');
+  const dir = one('dir');
   return {
     q,
     medicareState:
-      medicareState === "verified" || medicareState === "failed" ||
-      medicareState === "unverifiable" || medicareState === "absent"
+      medicareState === 'verified' ||
+      medicareState === 'failed' ||
+      medicareState === 'unverifiable' ||
+      medicareState === 'absent'
         ? medicareState
-        : "all",
+        : 'all',
     nameStatus:
-      nameStatus === "ok" || nameStatus === "suspect" ||
-      nameStatus === "form_label" || nameStatus === "missing"
+      nameStatus === 'ok' || nameStatus === 'suspect' || nameStatus === 'form_label' || nameStatus === 'missing'
         ? nameStatus
-        : "all",
+        : 'all',
     expiryState:
-      expiryState === "with" || expiryState === "without" || expiryState === "expired" ||
-      expiryState === "expiring_soon"
+      expiryState === 'with' ||
+      expiryState === 'without' ||
+      expiryState === 'expired' ||
+      expiryState === 'expiring_soon'
         ? expiryState
-        : "all",
-    sex: one("sex") || undefined,
-    state: one("state") || undefined,
-    needsReview: needsReview === "only" || needsReview === "clean" ? needsReview : "all",
-    sort: one("sort") || undefined,
-    dir: dir === "desc" ? "desc" : "asc",
-    limit: one("limit") ? Number.parseInt(one("limit") as string, 10) : undefined,
-    offset: one("offset") ? Number.parseInt(one("offset") as string, 10) : undefined,
+        : 'all',
+    sex: one('sex') || undefined,
+    state: one('state') || undefined,
+    needsReview: needsReview === 'only' || needsReview === 'clean' ? needsReview : 'all',
+    sort: one('sort') || undefined,
+    dir: dir === 'desc' ? 'desc' : 'asc',
+    limit: one('limit') ? Number.parseInt(one('limit') as string, 10) : undefined,
+    offset: one('offset') ? Number.parseInt(one('offset') as string, 10) : undefined,
   };
 }
 
-app.get("/api/medicare/summary", (_req, res) => {
+app.get('/api/medicare/summary', (_req, res) => {
   res.json({ ...getMedicareSummary(db), sortableColumns: MEDICARE_SORTABLE_COLUMNS });
 });
 
-app.get("/api/medicare/patients", (req, res) => {
+app.get('/api/medicare/patients', (req, res) => {
   res.json(queryMedicarePatients(db, parseMedicareQuery(req.query as Record<string, unknown>)));
 });
 
-app.get("/api/medicare/patients/:patientId", (req: express.Request<{ patientId: string }>, res) => {
+app.get('/api/medicare/patients/:patientId', (req: express.Request<{ patientId: string }>, res) => {
   const patient = getMedicarePatient(db, req.params.patientId);
   if (!patient) {
-    return res.status(404).json({ error: "Patient not found" });
+    return res.status(404).json({ error: 'Patient not found' });
   }
   return res.json(patient);
 });
 
 // Full index (or the current filter) as CSV, mirroring the consolidated export.
-app.get("/api/medicare/export.csv", (req, res) => {
+app.get('/api/medicare/export.csv', (req, res) => {
   const rows = allMedicarePatients(db, parseMedicareQuery(req.query as Record<string, unknown>));
   // The expiry is exported in the owner's MM/YYYY display form, and only when it passed
   // the 09/2026-09/2031 rule. expiry_best_raw and expiry_tokens are deliberately NOT
   // exported: they still hold the raw detections the rule rejected, and a rejected expiry
   // is irrelevant by definition, so it must not leave through the export door.
   const header = [
-    "patient_id", "name_display", "name_status", "medicare_number", "medicare_valid",
-    "medicare_flags", "dob_iso", "sex", "mrn", "phone", "email", "address_full",
-    "suburb", "state", "postcode", "expiry", "expiry_precision",
-    "record_count", "completeness", "needs_review", "source_files",
+    'patient_id',
+    'name_display',
+    'name_status',
+    'medicare_number',
+    'medicare_valid',
+    'medicare_flags',
+    'dob_iso',
+    'sex',
+    'mrn',
+    'phone',
+    'email',
+    'address_full',
+    'suburb',
+    'state',
+    'postcode',
+    'expiry',
+    'expiry_precision',
+    'record_count',
+    'completeness',
+    'needs_review',
+    'source_files',
   ];
-  const lines = [header.map(csvEscape).join(",")];
+  const lines = [header.map(csvEscape).join(',')];
   for (const r of rows) {
     lines.push(
       [
         r.patient_id,
-        r.name_display ?? "",
-        r.name_status ?? "",
-        r.medicare_number ?? "",
-        r.medicare_valid === "" || r.medicare_valid === null || r.medicare_valid === undefined
-          ? ""
+        r.name_display ?? '',
+        r.name_status ?? '',
+        r.medicare_number ?? '',
+        r.medicare_valid === '' || r.medicare_valid === null || r.medicare_valid === undefined
+          ? ''
           : r.medicare_valid === 1
-            ? "yes"
-            : "no",
-        r.medicare_flags ?? "",
-        r.dob_iso ?? "",
-        r.sex ?? "",
-        r.mrn ?? "",
-        r.phone ?? "",
-        r.email ?? "",
-        r.address_full ?? "",
-        r.suburb ?? "",
-        r.state ?? "",
-        r.postcode ?? "",
+            ? 'yes'
+            : 'no',
+        r.medicare_flags ?? '',
+        r.dob_iso ?? '',
+        r.sex ?? '',
+        r.mrn ?? '',
+        r.phone ?? '',
+        r.email ?? '',
+        r.address_full ?? '',
+        r.suburb ?? '',
+        r.state ?? '',
+        r.postcode ?? '',
         // MM/YYYY, or empty. The importer already cleared anything outside the window,
         // so this only formats; displayExpiry re-checks defensively.
-        r.expiry_best_date ? displayExpiry(r.expiry_best_date) : "",
-        r.expiry_best_precision ?? "",
-        r.record_count ?? "",
-        r.completeness ?? "",
-        r.needs_review ?? "",
-        (r.sources ?? []).join("; "),
+        r.expiry_best_date ? displayExpiry(r.expiry_best_date) : '',
+        r.expiry_best_precision ?? '',
+        r.record_count ?? '',
+        r.completeness ?? '',
+        r.needs_review ?? '',
+        (r.sources ?? []).join('; '),
       ]
         .map(csvEscape)
-        .join(","),
+        .join(','),
     );
   }
-  res.setHeader("Content-Type", "text/csv; charset=utf-8");
-  res.setHeader(
-    "Content-Disposition",
-    `attachment; filename="medicare_index_${Date.now()}.csv"`,
-  );
-  return res.send(lines.join("\n"));
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="medicare_index_${Date.now()}.csv"`);
+  return res.send(lines.join('\n'));
 });
 
 // One-click export: every original file plus a single readable text summary
 // of the consolidated field breakdown, zipped for the reviewer to hand off.
-app.get("/api/identities/:identityId/export.zip", async (req: express.Request<{ identityId: string }>, res) => {
+app.get('/api/identities/:identityId/export.zip', async (req: express.Request<{ identityId: string }>, res) => {
   const identity = identityService.getIdentityDetail(req.params.identityId);
   if (!identity) {
-    return res.status(404).json({ error: "Identity not found" });
+    return res.status(404).json({ error: 'Identity not found' });
   }
 
-  const { default: archiver } = await import("archiver");
-  const safeName = `${identity.givenNames}${identity.familyName}`.replace(/[^A-Za-z0-9]/g, "") || "Identity";
+  const { default: archiver } = await import('archiver');
+  const safeName = `${identity.givenNames}${identity.familyName}`.replace(/[^A-Za-z0-9]/g, '') || 'Identity';
 
-  res.setHeader("Content-Type", "application/zip");
-  res.setHeader("Content-Disposition", `attachment; filename="${safeName}_export.zip"`);
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${safeName}_export.zip"`);
 
-  const archive = archiver("zip", { zlib: { level: 9 } });
-  archive.on("error", (err) => {
-    console.error("Zip export error:", err);
+  const archive = archiver('zip', { zlib: { level: 9 } });
+  archive.on('error', (err) => {
+    console.error('Zip export error:', err);
     if (!res.headersSent) {
       res.status(500);
     }
@@ -1461,19 +1558,19 @@ app.get("/api/identities/:identityId/export.zip", async (req: express.Request<{ 
     identity.fullName,
     `Date of Birth: ${identity.dob}`,
     `Documents: ${identity.documentCount} (extracted ${identity.extractedCount}, pending ${identity.pendingCount}, failed ${identity.failedCount})`,
-    "",
-    "=== Consolidated Field Breakdown ===",
+    '',
+    '=== Consolidated Field Breakdown ===',
   ];
   for (const f of identity.fieldBreakdown) {
     lines.push(
-      `${f.name}: ${f.value}  [confidence ${Math.round(f.confidence * 100)}%, ${f.approved ? "approved" : "unapproved"}, source: ${f.documentFilename}]`,
+      `${f.name}: ${f.value}  [confidence ${Math.round(f.confidence * 100)}%, ${f.approved ? 'approved' : 'unapproved'}, source: ${f.documentFilename}]`,
     );
   }
-  lines.push("", "=== Source Documents ===");
+  lines.push('', '=== Source Documents ===');
   for (const { document } of identity.documents) {
     lines.push(`- ${document.filename} (status: ${document.status}, uploaded: ${document.uploaded_at})`);
   }
-  archive.append(lines.join("\n"), { name: `${safeName}parseddata.txt` });
+  archive.append(lines.join('\n'), { name: `${safeName}parseddata.txt` });
 
   for (const { document } of identity.documents) {
     const absolutePath = path.resolve(document.original_path);
@@ -1497,7 +1594,7 @@ app.get("/api/identities/:identityId/export.zip", async (req: express.Request<{ 
  * a consumer can tell a reviewed value from an unreviewed one instead of
  * having to assume.
  */
-app.get("/api/export/consolidated.csv", (_req, res) => {
+app.get('/api/export/consolidated.csv', (_req, res) => {
   const documents = documentRepo.getAll();
 
   // Column set is the union of field names actually present, so the export
@@ -1521,22 +1618,22 @@ app.get("/api/export/consolidated.csv", (_req, res) => {
   });
 
   const header = [
-    "document_id",
-    "filename",
-    "status",
-    "uploaded_at",
-    "content_hash",
-    "extraction_version",
-    "engine_used",
+    'document_id',
+    'filename',
+    'status',
+    'uploaded_at',
+    'content_hash',
+    'extraction_version',
+    'engine_used',
     ...fieldNames.flatMap((name) => [name, `${name}__approved`]),
   ];
 
-  const lines = [header.map(csvEscape).join(",")];
+  const lines = [header.map(csvEscape).join(',')];
   for (const { doc, latest, values } of perDocument) {
-    let engineUsed = "";
+    let engineUsed = '';
     if (latest?.extraction_json) {
       try {
-        engineUsed = JSON.parse(latest.extraction_json).engineUsed ?? "";
+        engineUsed = JSON.parse(latest.extraction_json).engineUsed ?? '';
       } catch {
         // A malformed blob must not break the whole export.
       }
@@ -1546,23 +1643,20 @@ app.get("/api/export/consolidated.csv", (_req, res) => {
       doc.filename,
       doc.status,
       doc.uploaded_at,
-      doc.content_hash ?? "",
-      latest?.extraction_version ?? "",
+      doc.content_hash ?? '',
+      latest?.extraction_version ?? '',
       engineUsed,
       ...fieldNames.flatMap((name) => {
         const hit = values.get(name);
-        return [hit?.value ?? "", hit ? (hit.approved ? "yes" : "no") : ""];
+        return [hit?.value ?? '', hit ? (hit.approved ? 'yes' : 'no') : ''];
       }),
     ];
-    lines.push(row.map(csvEscape).join(","));
+    lines.push(row.map(csvEscape).join(','));
   }
 
-  res.setHeader("Content-Type", "text/csv; charset=utf-8");
-  res.setHeader(
-    "Content-Disposition",
-    `attachment; filename="ocrdocs_consolidated_${Date.now()}.csv"`,
-  );
-  return res.send(lines.join("\n"));
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="ocrdocs_consolidated_${Date.now()}.csv"`);
+  return res.send(lines.join('\n'));
 });
 
 /**
@@ -1578,13 +1672,13 @@ app.get("/api/export/consolidated.csv", (_req, res) => {
  * erroring, so a stale selection cannot fail the whole export. With no `ids`, it exports
  * every identity, matching the "Export All" behaviour.
  */
-app.get("/api/export/identities.csv", (req: express.Request<{ ids?: string }>, res) => {
+app.get('/api/export/identities.csv', (req: express.Request<{ ids?: string }>, res) => {
   const all = identityService.listIdentities();
   // Express types a query param as string | ParsedQs | array; only strings (or an array
   // of them) are meaningful here.
   const rawIds = req.query.ids;
-  const requested = (Array.isArray(rawIds) ? rawIds.join(",") : typeof rawIds === "string" ? rawIds : "")
-    .split(",")
+  const requested = (Array.isArray(rawIds) ? rawIds.join(',') : typeof rawIds === 'string' ? rawIds : '')
+    .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
   const wanted = new Set(requested);
@@ -1598,20 +1692,20 @@ app.get("/api/export/identities.csv", (req: express.Request<{ ids?: string }>, r
   }
 
   const leading = [
-    "identity_id",
-    "full_name",
-    "family_name",
-    "given_names",
-    "dob",
-    "credit_score",
-    "credit_score_source",
-    "passport_number",
-    "passport_tier",
-    "passport_sources",
-    "licence_number",
-    "licence_tier",
-    "licence_sources",
-    "document_count",
+    'identity_id',
+    'full_name',
+    'family_name',
+    'given_names',
+    'dob',
+    'credit_score',
+    'credit_score_source',
+    'passport_number',
+    'passport_tier',
+    'passport_sources',
+    'licence_number',
+    'licence_tier',
+    'licence_sources',
+    'document_count',
   ];
 
   const otherFieldNames: string[] = [];
@@ -1624,13 +1718,13 @@ app.get("/api/export/identities.csv", (req: express.Request<{ ids?: string }>, r
   }
 
   const header = [...leading, ...otherFieldNames];
-  const lines = [header.map(csvEscape).join(",")];
+  const lines = [header.map(csvEscape).join(',')];
 
   for (const identity of selected) {
     const detail = detailCache.get(identity.identityId);
     const identifiers = detail?.keyIdentifiers ?? [];
-    const passport = identifiers.find((k) => k.kind === "passport");
-    const licence = identifiers.find((k) => k.kind === "licence");
+    const passport = identifiers.find((k) => k.kind === 'passport');
+    const licence = identifiers.find((k) => k.kind === 'licence');
     const byName = new Map((detail?.fieldBreakdown ?? []).map((f) => [f.name, f.value]));
 
     const row: unknown[] = [
@@ -1639,26 +1733,26 @@ app.get("/api/export/identities.csv", (req: express.Request<{ ids?: string }>, r
       identity.familyName,
       identity.givenNames,
       identity.dob,
-      detail?.creditScore?.value ?? "",
-      detail?.creditScore?.filename ?? "",
-      passport?.value ?? "",
-      passport?.tier ?? "",
-      (passport?.sources ?? []).map((s) => s.filename).join(" | "),
-      licence?.value ?? "",
-      licence?.tier ?? "",
-      (licence?.sources ?? []).map((s) => s.filename).join(" | "),
+      detail?.creditScore?.value ?? '',
+      detail?.creditScore?.filename ?? '',
+      passport?.value ?? '',
+      passport?.tier ?? '',
+      (passport?.sources ?? []).map((s) => s.filename).join(' | '),
+      licence?.value ?? '',
+      licence?.tier ?? '',
+      (licence?.sources ?? []).map((s) => s.filename).join(' | '),
       identity.documentCount,
-      ...otherFieldNames.map((name) => byName.get(name) ?? ""),
+      ...otherFieldNames.map((name) => byName.get(name) ?? ''),
     ];
-    lines.push(row.map(csvEscape).join(","));
+    lines.push(row.map(csvEscape).join(','));
   }
 
-  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader(
-    "Content-Disposition",
+    'Content-Disposition',
     `attachment; filename="ocrdocs_identities_${selected.length}_${Date.now()}.csv"`,
   );
-  return res.send(lines.join("\n"));
+  return res.send(lines.join('\n'));
 });
 
 /**
@@ -1667,28 +1761,26 @@ app.get("/api/export/identities.csv", (req: express.Request<{ ids?: string }>, r
  * extraction version; prior extractions and any approvals on them are left
  * intact rather than overwritten.
  */
-app.post("/api/documents/:id/reprocess", (req: express.Request<{ id: string }>, res) => {
+app.post('/api/documents/:id/reprocess', (req: express.Request<{ id: string }>, res) => {
   const document = documentRepo.getById(req.params.id);
   if (!document) {
-    return res.status(404).json({ error: "Document not found" });
+    return res.status(404).json({ error: 'Document not found' });
   }
 
-  const active = jobRepo
-    .getByDocument(document.id)
-    .find((j) => j.status === "queued" || j.status === "processing");
+  const active = jobRepo.getByDocument(document.id).find((j) => j.status === 'queued' || j.status === 'processing');
   if (active) {
     return res.status(409).json({
-      error: "A job for this document is already queued or processing.",
+      error: 'A job for this document is already queued or processing.',
       job: active,
     });
   }
 
   const job = jobRepo.enqueue({ documentId: document.id });
-  documentRepo.updateStatus(document.id, "uploaded");
+  documentRepo.updateStatus(document.id, 'uploaded');
   return res.status(202).json({
     document: documentRepo.getById(document.id),
     job,
-    message: "Queued for reprocessing. A DGX worker will claim it on its next poll.",
+    message: 'Queued for reprocessing. A DGX worker will claim it on its next poll.',
   });
 });
 
@@ -1696,10 +1788,10 @@ app.post("/api/documents/:id/reprocess", (req: express.Request<{ id: string }>, 
 // them. Field rows are returned with their ids so corrections can address a
 // specific field; extraction values themselves are never overwritten, the
 // reviewer's correction is stored alongside as corrected_value.
-app.get("/api/extractions/:id/fields", (req, res) => {
+app.get('/api/extractions/:id/fields', (req, res) => {
   const extraction = extractionRepo.getExtractionById(req.params.id);
   if (!extraction) {
-    return res.status(404).json({ error: "Extraction not found" });
+    return res.status(404).json({ error: 'Extraction not found' });
   }
   return res.json({
     extractionId: extraction.id,
@@ -1708,19 +1800,19 @@ app.get("/api/extractions/:id/fields", (req, res) => {
   });
 });
 
-app.patch("/api/fields/:id", (req: express.Request<{ id: string }>, res) => {
+app.patch('/api/fields/:id', (req: express.Request<{ id: string }>, res) => {
   const field = extractionRepo.getFieldById(req.params.id);
   if (!field) {
-    return res.status(404).json({ error: "Field not found" });
+    return res.status(404).json({ error: 'Field not found' });
   }
 
   const body = req.body ?? {};
-  if (!("correctedValue" in body)) {
-    return res.status(400).json({ error: "correctedValue is required (use null to clear a correction)." });
+  if (!('correctedValue' in body)) {
+    return res.status(400).json({ error: 'correctedValue is required (use null to clear a correction).' });
   }
   const correctedValue = body.correctedValue === null ? null : String(body.correctedValue);
 
-  const allowedStatuses: ValidationStatus[] = ["valid", "invalid", "warning", "pending"];
+  const allowedStatuses: ValidationStatus[] = ['valid', 'invalid', 'warning', 'pending'];
   const validationStatus: ValidationStatus = allowedStatuses.includes(body.validationStatus)
     ? body.validationStatus
     : (field.validation_status as ValidationStatus);
@@ -1729,10 +1821,10 @@ app.patch("/api/fields/:id", (req: express.Request<{ id: string }>, res) => {
   return res.json({ field: extractionRepo.getFieldById(field.id) });
 });
 
-app.post("/api/fields/:id/approve", (req: express.Request<{ id: string }>, res) => {
+app.post('/api/fields/:id/approve', (req: express.Request<{ id: string }>, res) => {
   const field = extractionRepo.getFieldById(req.params.id);
   if (!field) {
-    return res.status(404).json({ error: "Field not found" });
+    return res.status(404).json({ error: 'Field not found' });
   }
   const body = req.body ?? {};
   const approved = body.approved === undefined ? true : Boolean(body.approved);
@@ -1740,9 +1832,9 @@ app.post("/api/fields/:id/approve", (req: express.Request<{ id: string }>, res) 
   // A field with no extracted value and no reviewer correction has nothing to
   // approve â€” approving it would record an approval of nothing.
   const effectiveValue = field.corrected_value ?? field.field_value;
-  if (approved && (effectiveValue === null || String(effectiveValue).trim() === "")) {
+  if (approved && (effectiveValue === null || String(effectiveValue).trim() === '')) {
     return res.status(400).json({
-      error: "Cannot approve an empty field. Supply a correction first.",
+      error: 'Cannot approve an empty field. Supply a correction first.',
     });
   }
 
@@ -1753,7 +1845,7 @@ app.post("/api/fields/:id/approve", (req: express.Request<{ id: string }>, res) 
 // DGX worker endpoints (pull model): the worker polls for claimed jobs rather
 // than the server pushing to it, so the DGX box needs no inbound network
 // exposure. All three require a shared-secret bearer token.
-app.get("/api/jobs/claim", requireWorkerAuth, (_req, res) => {
+app.get('/api/jobs/claim', requireWorkerAuth, (_req, res) => {
   // Liveness signal for the resilience ladder (ocrFallbackDirector.ts): any
   // claim â€” including the 204 empty-queue response below â€” proves a worker
   // process is polling us right now. Recorded before the work so a worker that
@@ -1768,7 +1860,7 @@ app.get("/api/jobs/claim", requireWorkerAuth, (_req, res) => {
       `[JOBS] Expired stale leases: ${reclaimed.requeued.length} requeued, ${reclaimed.failed.length} failed after ${MAX_JOB_ATTEMPTS} attempts`,
     );
     for (const job of reclaimed.failed) {
-      documentRepo.updateStatus(job.document_id, "failed");
+      documentRepo.updateStatus(job.document_id, 'failed');
     }
   }
 
@@ -1778,8 +1870,8 @@ app.get("/api/jobs/claim", requireWorkerAuth, (_req, res) => {
   }
   const document = documentRepo.getById(job.document_id);
   if (!document) {
-    jobRepo.markFailed(job.id, "Associated document record missing");
-    return res.status(500).json({ error: "Document record missing for claimed job" });
+    jobRepo.markFailed(job.id, 'Associated document record missing');
+    return res.status(500).json({ error: 'Document record missing for claimed job' });
   }
   return res.json({
     job,
@@ -1787,14 +1879,14 @@ app.get("/api/jobs/claim", requireWorkerAuth, (_req, res) => {
   });
 });
 
-app.get("/api/jobs/:id/file", requireWorkerAuth, (req: express.Request<{ id: string }>, res) => {
+app.get('/api/jobs/:id/file', requireWorkerAuth, (req: express.Request<{ id: string }>, res) => {
   const job = jobRepo.getById(req.params.id);
   if (!job) {
-    return res.status(404).json({ error: "Job not found" });
+    return res.status(404).json({ error: 'Job not found' });
   }
   const document = documentRepo.getById(job.document_id);
   if (!document) {
-    return res.status(404).json({ error: "Document not found" });
+    return res.status(404).json({ error: 'Document not found' });
   }
   // Pass root + relative filename rather than a bare absolute path: express's
   // sendFile (via the `send` package) is unreliable with raw Windows absolute
@@ -1803,11 +1895,11 @@ app.get("/api/jobs/:id/file", requireWorkerAuth, (req: express.Request<{ id: str
   return res.sendFile(path.basename(absolutePath), { root: path.dirname(absolutePath) });
 });
 
-app.post("/api/jobs/:id/result", requireWorkerAuth, (req: express.Request<{ id: string }>, res) => {
+app.post('/api/jobs/:id/result', requireWorkerAuth, (req: express.Request<{ id: string }>, res) => {
   try {
     const job = jobRepo.getById(req.params.id);
     if (!job) {
-      return res.status(404).json({ error: "Job not found" });
+      return res.status(404).json({ error: 'Job not found' });
     }
 
     // Worker retries are expected on an unreliable network. Once a job is
@@ -1815,9 +1907,9 @@ app.post("/api/jobs/:id/result", requireWorkerAuth, (req: express.Request<{ id: 
     // second extraction/version. A conflicting result on a failed job is
     // rejected so a late worker cannot resurrect it.
     const body = req.body ?? {};
-    if (job.status === "completed" || job.status === "failed") {
-      if (job.status === "failed" && body.status !== "FAILED") {
-        return res.status(409).json({ error: "Job already failed; create a new job to retry" });
+    if (job.status === 'completed' || job.status === 'failed') {
+      if (job.status === 'failed' && body.status !== 'FAILED') {
+        return res.status(409).json({ error: 'Job already failed; create a new job to retry' });
       }
       const extractions = extractionRepo.getExtractionsByDocument(job.document_id);
       return res.status(200).json({
@@ -1829,24 +1921,24 @@ app.post("/api/jobs/:id/result", requireWorkerAuth, (req: express.Request<{ id: 
         extraction: extractions.length ? extractionRepo.getFullResult(extractions[0].id) : null,
       });
     }
-    if (job.status !== "processing") {
+    if (job.status !== 'processing') {
       return res.status(409).json({ error: `Job is ${job.status}; result can only be submitted while processing` });
     }
 
-    if (body.status === "FAILED") {
+    if (body.status === 'FAILED') {
       // A failed document can still carry a usable preview (the worker had the
       // pixels before the pipeline gave up), so the queue can show what failed.
       storeThumbnail(job.document_id, body.thumbnail);
-      jobRepo.markFailed(job.id, typeof body.error === "string" ? body.error : "DGX worker reported failure");
-      documentRepo.updateStatus(job.document_id, "failed");
-      return res.json({ ok: true, status: "failed" });
+      jobRepo.markFailed(job.id, typeof body.error === 'string' ? body.error : 'DGX worker reported failure');
+      documentRepo.updateStatus(job.document_id, 'failed');
+      return res.json({ ok: true, status: 'failed' });
     }
 
-    const rawText = typeof body.rawText === "string" ? body.rawText : "";
+    const rawText = typeof body.rawText === 'string' ? body.rawText : '';
     if (!rawText.trim()) {
-      jobRepo.markFailed(job.id, "DGX worker returned empty text");
-      documentRepo.updateStatus(job.document_id, "failed");
-      return res.status(400).json({ error: "rawText is required and must be non-empty" });
+      jobRepo.markFailed(job.id, 'DGX worker returned empty text');
+      documentRepo.updateStatus(job.document_id, 'failed');
+      return res.status(400).json({ error: 'rawText is required and must be non-empty' });
     }
 
     // Node's regex/validation engine is the single source of truth for field
@@ -1855,21 +1947,21 @@ app.post("/api/jobs/:id/result", requireWorkerAuth, (req: express.Request<{ id: 
     // TS and Python field dictionaries can never silently drift apart.
     const capped = capExtractionText(rawText);
     if (capped.truncated) {
-      console.warn(
-        `[EXTRACT] Job ${job.id} worker text truncated to ${MAX_EXTRACTION_TEXT_CHARS} chars for matching`,
-      );
+      console.warn(`[EXTRACT] Job ${job.id} worker text truncated to ${MAX_EXTRACTION_TEXT_CHARS} chars for matching`);
     }
     storeThumbnail(job.document_id, body.thumbnail);
     const regexResults = extractBankFieldsFromText(capped.text);
     // vlm_v2 workers also send the fields Qwen merged from the Paddle-VL and TrOCR readings; regex validates them.
     const vlmFields = parseVlmFields(body.vlmFields);
-    const fields = vlmFields.length ? mergeVlmFields(regexResults, vlmFields, toExtractedField) : regexResults.map(toExtractedField);
+    const fields = vlmFields.length
+      ? mergeVlmFields(regexResults, vlmFields, toExtractedField)
+      : regexResults.map(toExtractedField);
     const extraction = extractionRepo.createExtraction({
       documentId: job.document_id,
       rawText: capped.text,
       extractionVersion: extractionRepo.nextVersionForDocument(job.document_id),
       extractionJson: JSON.stringify({
-        engineUsed: typeof body.engineUsed === "string" ? body.engineUsed.slice(0, 128) : "dgx-multipass",
+        engineUsed: typeof body.engineUsed === 'string' ? body.engineUsed.slice(0, 128) : 'dgx-multipass',
         passes: Array.isArray(body.passes) ? body.passes.slice(0, 50) : [],
         pages: Array.isArray(body.pages) ? body.pages.slice(0, 200) : [],
         vlmFieldCount: vlmFields.length,
@@ -1881,27 +1973,27 @@ app.post("/api/jobs/:id/result", requireWorkerAuth, (req: express.Request<{ id: 
     extractionRepo.insertFields(extraction.id, fields);
 
     jobRepo.markCompleted(job.id);
-    documentRepo.updateStatus(job.document_id, "extracted");
+    documentRepo.updateStatus(job.document_id, 'extracted');
 
     return res.status(201).json({
       document: documentRepo.getById(job.document_id),
       job: jobRepo.getById(job.id),
       extraction: extractionRepo.getFullResult(extraction.id),
     });
-  } catch (err: any) {
-    console.error("Job result ingestion error:", err);
-    return res.status(500).json({ error: err?.message || "Failed to ingest job result" });
+  } catch (err) {
+    console.error('Job result ingestion error:', err);
+    return res.status(500).json({ error: errorMessage(err) || 'Failed to ingest job result' });
   }
 });
 
 // Multer/upload errors (bad mime type, oversized file) land here rather than
 // crashing the process or falling through to the SPA catch-all.
-app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (!err) {
     return next();
   }
-  console.error("Upload middleware error:", err);
-  return res.status(400).json({ error: err?.message || "Upload failed" });
+  console.error('Upload middleware error:', err);
+  return res.status(400).json({ error: errorMessage(err) || 'Upload failed' });
 });
 
 // â€” Resilience ladder executors -------------------------------------------------
@@ -1912,7 +2004,7 @@ app.use((err: any, _req: express.Request, res: express.Response, next: express.N
 // cleanly when the host cannot support it rather than pretending to succeed.
 
 function pythonCommand(): string {
-  return process.env.OCRDOCS_PYTHON || (process.platform === "win32" ? "python" : "python3");
+  return process.env.OCRDOCS_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 }
 
 /**
@@ -1927,11 +2019,11 @@ function runProcess(command: string, args: string[], timeoutMs: number, useShell
       const child = spawn(command, args, {
         shell: useShell,
         timeout: timeoutMs,
-        stdio: "ignore",
+        stdio: 'ignore',
         env: { ...process.env },
       });
-      child.on("close", (code) => resolve(code === 0));
-      child.on("error", () => resolve(false));
+      child.on('close', (code) => resolve(code === 0));
+      child.on('error', () => resolve(false));
     } catch {
       resolve(false);
     }
@@ -1940,9 +2032,9 @@ function runProcess(command: string, args: string[], timeoutMs: number, useShell
 
 /** systemd is the preferred rung when it exists: it restarts, supervises, logs. */
 async function trySystemdUnit(unit: string): Promise<boolean> {
-  if (process.platform !== "linux") return false;
-  if (await runProcess("systemctl", ["is-active", "--quiet", unit], 5_000, false)) return true;
-  return runProcess("systemctl", ["start", unit], 20_000, false);
+  if (process.platform !== 'linux') return false;
+  if (await runProcess('systemctl', ['is-active', '--quiet', unit], 5_000, false)) return true;
+  return runProcess('systemctl', ['start', unit], 20_000, false);
 }
 
 let lastLocalWorkerSpawnAtMs = 0;
@@ -1959,10 +2051,10 @@ const LOCAL_WORKER_SPAWN_COOLDOWN_MS = 120_000;
  *      code and Python runtime are still present.
  */
 async function ensureWorkerAlive(port: number): Promise<boolean> {
-  if (await trySystemdUnit("ocrdocs-worker.service")) return true;
-  if (await trySystemdUnit("ocrdocs-worker-lite@1.service")) return true;
-  if (process.env.OCRDOCS_LOCAL_WORKER_ENABLED === "false") return false;
-  const script = path.join(process.cwd(), "scripts", "dgx_worker.py");
+  if (await trySystemdUnit('ocrdocs-worker.service')) return true;
+  if (await trySystemdUnit('ocrdocs-worker-lite@1.service')) return true;
+  if (process.env.OCRDOCS_LOCAL_WORKER_ENABLED === 'false') return false;
+  const script = path.join(process.cwd(), 'scripts', 'dgx_worker.py');
   if (!existsSync(script)) return false;
   const now = Date.now();
   if (now - lastLocalWorkerSpawnAtMs < LOCAL_WORKER_SPAWN_COOLDOWN_MS) return false;
@@ -1970,21 +2062,20 @@ async function ensureWorkerAlive(port: number): Promise<boolean> {
   try {
     const child = spawn(pythonCommand(), [script], {
       detached: true,
-      stdio: "ignore",
+      stdio: 'ignore',
       env: {
         ...process.env,
         OCRDOCS_SERVER_URL: process.env.OCRDOCS_SERVER_URL || `http://127.0.0.1:${port}`,
         // The worker itself supports several candidate servers, so a host
         // rename/rebind still lets it find this server on the next try.
-        OCRDOCS_SERVER_URLS:
-          process.env.OCRDOCS_SERVER_URLS || `http://127.0.0.1:${port},http://ocr.local:${port}`,
+        OCRDOCS_SERVER_URLS: process.env.OCRDOCS_SERVER_URLS || `http://127.0.0.1:${port},http://ocr.local:${port}`,
       },
     });
     child.unref();
-    console.warn(`[RESILIENCE] spawned detached local worker (pid ${child.pid ?? "?"})`);
+    console.warn(`[RESILIENCE] spawned detached local worker (pid ${child.pid ?? '?'})`);
     return true;
   } catch (err) {
-    console.error("[RESILIENCE] detached local worker spawn failed:", err);
+    console.error('[RESILIENCE] detached local worker spawn failed:', err);
     return false;
   }
 }
@@ -2003,9 +2094,9 @@ function cloudRescueCommand(): { configured: boolean; command: string } {
   const explicit = process.env.OCRDOCS_CLOUD_RESCUE_CMD;
   if (explicit) return { configured: true, command: explicit };
   const hasKey = Boolean(process.env.LLAMA_CLOUD_API_KEY);
-  if (!hasKey || process.env.OCRDOCS_LLAMAPARSE !== "full") return { configured: false, command: "" };
-  const bridge = path.join(process.cwd(), "scripts", "cloud_rescue.py");
-  if (!existsSync(bridge)) return { configured: false, command: "" };
+  if (!hasKey || process.env.OCRDOCS_LLAMAPARSE !== 'full') return { configured: false, command: '' };
+  const bridge = path.join(process.cwd(), 'scripts', 'cloud_rescue.py');
+  if (!existsSync(bridge)) return { configured: false, command: '' };
   return {
     configured: true,
     command: `${pythonCommand()} ${shellQuote(bridge)} --job {job} --file {file} --server {server} --token {token}`,
@@ -2022,7 +2113,7 @@ async function runCloudRescue(action: DirectorAction, port: number): Promise<boo
     .replace(/\{job\}/g, shellQuote(action.jobId))
     .replace(/\{file\}/g, shellQuote(path.resolve(document.original_path)))
     .replace(/\{server\}/g, shellQuote(`http://127.0.0.1:${port}`))
-    .replace(/\{token\}/g, shellQuote(process.env.DGX_WORKER_TOKEN || ""));
+    .replace(/\{token\}/g, shellQuote(process.env.DGX_WORKER_TOKEN || ''));
   // A cloud parse is measured in minutes (~77s for agentic_plus), so this must
   // never be a synchronous wait on the event loop â€” the ladder cycle itself
   // awaits this promise, and its re-entrance guard keeps cycles from stacking.
@@ -2036,14 +2127,14 @@ async function runCloudRescue(action: DirectorAction, port: number): Promise<boo
 }
 
 async function applyRescueAction(action: DirectorAction, port: number): Promise<boolean> {
-  if (action.kind === "ensure-worker") return ensureWorkerAlive(port);
-  if (action.kind === "cloud-rescue") return runCloudRescue(action, port);
-  if (action.kind === "mark-review" && action.jobId && action.documentId) {
+  if (action.kind === 'ensure-worker') return ensureWorkerAlive(port);
+  if (action.kind === 'cloud-rescue') return runCloudRescue(action, port);
+  if (action.kind === 'mark-review' && action.jobId && action.documentId) {
     // The end of the ladder is a visible, reviewable state â€” never a silent
     // deletion and never an endless queue. The original file stays on disk, so
     // a future worker can still reprocess it.
     jobRepo.markFailed(action.jobId, `Parked for review by the resilience ladder: ${action.reason}`);
-    documentRepo.updateStatus(action.documentId, "needs_review");
+    documentRepo.updateStatus(action.documentId, 'needs_review');
     console.warn(`[RESILIENCE] job ${action.jobId} -> needs_review (${action.reason})`);
     return true;
   }
@@ -2057,7 +2148,7 @@ async function applyRescueAction(action: DirectorAction, port: number): Promise<
 async function startServer(options?: {
   envSource?: NodeJS.ProcessEnv;
   exitFn?: (code: number) => void;
-}): Promise<{ config: LoadedEnvConfig; httpServer: import("http").Server }> {
+}): Promise<{ config: LoadedEnvConfig; httpServer: import('http').Server }> {
   const exitFn = options?.exitFn ?? ((code: number) => process.exit(code));
   const envSource = options?.envSource ?? process.env;
 
@@ -2073,36 +2164,38 @@ async function startServer(options?: {
     throw err;
   }
 
-  const { createServer: createHttpServer } = await import("http");
+  const { createServer: createHttpServer } = await import('http');
   const httpServer = createHttpServer(app);
 
-  if (config.nodeEnv !== "production") {
+  if (config.nodeEnv !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
-      appType: "spa",
+      appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), "dist");
+    const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
     // Express 5 (path-to-regexp v8) rejects a bare "*" wildcard route at
     // registration time -- "Missing parameter name at index 1: *" -- which
     // means production mode could never actually start a server; it threw
     // before the first request. "/*splat" is the Express 5 equivalent
     // (named wildcard, matches all remaining path segments).
-    app.get("/*splat", (_req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
+    app.get('/*splat', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
-  if (process.env.OCRDOCS_PURGE_UNVERIFIED === "true") {
+  if (process.env.OCRDOCS_PURGE_UNVERIFIED === 'true') {
     const r = importService.purgeUnverified();
-    console.log(`[OCRD] purge-unverified: checked ${r.checked} imported document(s), flagged ${r.purged} for review, re-queued ${r.requeued}`);
+    console.log(
+      `[OCRD] purge-unverified: checked ${r.checked} imported document(s), flagged ${r.purged} for review, re-queued ${r.requeued}`,
+    );
   }
 
   // 24/7 drain: every OCRDOCS_QUEUE_POLL_SECONDS, clean + import whatever sits in the queued root.
   let queueTimer: NodeJS.Timeout | undefined;
-  if (process.env.OCRDOCS_QUEUE_WATCH === "true") {
+  if (process.env.OCRDOCS_QUEUE_WATCH === 'true') {
     let draining = false;
     const pollMs = (Number(process.env.OCRDOCS_QUEUE_POLL_SECONDS) || 30) * 1000;
     const drain = async () => {
@@ -2120,7 +2213,7 @@ async function startServer(options?: {
         const { jobIds } = await importService.finalize(id);
         console.log(`[OCRD] queue import ${id}: ${jobIds.length} job(s) enqueued`);
       } catch (err) {
-        console.error("[OCRD] queue drain error:", err);
+        console.error('[OCRD] queue drain error:', err);
       } finally {
         draining = false;
       }
@@ -2165,7 +2258,7 @@ async function startServer(options?: {
           director.recordOutcome(action.kind, await applyRescueAction(action, config.port));
         }
       } catch (err) {
-        console.error("[RESILIENCE] cycle failed:", err);
+        console.error('[RESILIENCE] cycle failed:', err);
       } finally {
         resilienceState = director.state();
         resilienceRunning = false;
@@ -2204,14 +2297,12 @@ async function startServer(options?: {
     shutdownManager.uninstall();
     exitFn(1);
     throw Object.assign(new Error(message), {
-      code: listenErr.code || "LISTEN_ERROR",
+      code: listenErr.code || 'LISTEN_ERROR',
       exitCode: 1,
     });
   }
 
-  console.log(
-    `[OCRD] High-Throughput Server running on ${config.host}:${config.port} (env=${config.nodeEnv})`,
-  );
+  console.log(`[OCRD] High-Throughput Server running on ${config.host}:${config.port} (env=${config.nodeEnv})`);
 
   return { config, httpServer };
 }
@@ -2227,14 +2318,10 @@ export {
   closeDb,
 };
 
-if (process.env.NODE_ENV !== "test") {
+if (process.env.NODE_ENV !== 'test') {
   startServer().catch((err) => {
     const code =
-      err instanceof EnvValidationError
-        ? err.exitCode
-        : typeof err?.exitCode === "number"
-          ? err.exitCode
-          : 1;
+      err instanceof EnvValidationError ? err.exitCode : typeof err?.exitCode === 'number' ? err.exitCode : 1;
     if (!process.exitCode) {
       process.exit(code);
     }

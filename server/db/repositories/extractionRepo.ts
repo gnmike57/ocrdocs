@@ -8,12 +8,7 @@
 
 import { randomUUID } from 'crypto';
 import type { Database as DatabaseType } from 'better-sqlite3';
-import type {
-  ExtractionRow,
-  FieldRow,
-  ExtractedField,
-  PersistedExtractionResult,
-} from '../contracts';
+import type { ExtractionRow, FieldRow, ExtractedField, PersistedExtractionResult } from '../contracts';
 
 function boolToInt(v: boolean): number {
   return v ? 1 : 0;
@@ -40,20 +35,14 @@ function rowToField(row: FieldRow): ExtractedField {
 }
 
 export function createExtractionRepo(db: DatabaseType) {
-  const stmtInsertExtraction = db.prepare<
-    [string, string, string | null, string | null, number]
-  >(
+  const stmtInsertExtraction = db.prepare<[string, string, string | null, string | null, number]>(
     `INSERT INTO extractions (id, document_id, raw_text, extraction_json, extraction_version)
      VALUES (?, ?, ?, ?, ?)`,
   );
 
-  const stmtGetExtractionById = db.prepare<string>(
-    `SELECT * FROM extractions WHERE id = ?`,
-  );
+  const stmtGetExtractionById = db.prepare<string>(`SELECT * FROM extractions WHERE id = ?`);
 
-  const stmtSetLatestExtraction = db.prepare(
-    `UPDATE documents SET latest_extraction_id = ? WHERE id = ?`,
-  );
+  const stmtSetLatestExtraction = db.prepare(`UPDATE documents SET latest_extraction_id = ? WHERE id = ?`);
 
   const stmtGetExtractionsByDoc = db.prepare<string>(
     `SELECT * FROM extractions WHERE document_id = ? ORDER BY created_at DESC, rowid DESC`,
@@ -96,23 +85,15 @@ export function createExtractionRepo(db: DatabaseType) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
 
-  const stmtGetFieldsByExtraction = db.prepare<string>(
-    `SELECT * FROM fields WHERE extraction_id = ?`,
-  );
+  const stmtGetFieldsByExtraction = db.prepare<string>(`SELECT * FROM fields WHERE extraction_id = ?`);
 
-  const stmtUpdateFieldCorrection = db.prepare<
-    [string | null, string, string]
-  >(
+  const stmtUpdateFieldCorrection = db.prepare<[string | null, string, string]>(
     `UPDATE fields SET corrected_value = ?, validation_status = ? WHERE id = ?`,
   );
 
-  const stmtApproveField = db.prepare<[number, string]>(
-    `UPDATE fields SET approved = ? WHERE id = ?`,
-  );
+  const stmtApproveField = db.prepare<[number, string]>(`UPDATE fields SET approved = ? WHERE id = ?`);
 
-  const stmtGetFieldById = db.prepare<string>(
-    `SELECT * FROM fields WHERE id = ?`,
-  );
+  const stmtGetFieldById = db.prepare<string>(`SELECT * FROM fields WHERE id = ?`);
 
   const stmtMaxVersionForDoc = db.prepare<string>(
     `SELECT MAX(extraction_version) AS maxVersion FROM extractions WHERE document_id = ?`,
@@ -151,13 +132,18 @@ export function createExtractionRepo(db: DatabaseType) {
      * map contains only the requested fields, so this stays bounded even when
      * the database contains hundreds of thousands of catalogue fields.
      */
-    getLatestSnapshot(fieldNames: string[]): Map<string, { extraction: Pick<ExtractionRow, 'id' | 'document_id'>; fields: FieldRow[] }> {
-      const latest = stmtGetLatestSnapshot.all() as Array<Pick<ExtractionRow, 'id' | 'document_id'> & { owner_document_id: string }>;
+    getLatestSnapshot(
+      fieldNames: string[],
+    ): Map<string, { extraction: Pick<ExtractionRow, 'id' | 'document_id'>; fields: FieldRow[] }> {
+      const latest = stmtGetLatestSnapshot.all() as Array<
+        Pick<ExtractionRow, 'id' | 'document_id'> & { owner_document_id: string }
+      >;
       const byExtraction = new Map<string, FieldRow[]>();
       if (fieldNames.length > 0) {
         const placeholders = fieldNames.map(() => '?').join(', ');
-        const rows = db.prepare(
-          `SELECT f.*
+        const rows = db
+          .prepare(
+            `SELECT f.*
            FROM fields f
            WHERE f.extraction_id IN (
              SELECT latest_extraction_id
@@ -165,7 +151,8 @@ export function createExtractionRepo(db: DatabaseType) {
              WHERE latest_extraction_id IS NOT NULL
            )
            AND f.field_name IN (${placeholders})`,
-        ).all(...fieldNames) as FieldRow[];
+          )
+          .all(...fieldNames) as FieldRow[];
         for (const row of rows) {
           const list = byExtraction.get(row.extraction_id);
           if (list) list.push(row);
@@ -253,9 +240,7 @@ export function createExtractionRepo(db: DatabaseType) {
     /**
      * Reconstruct the full PersistedExtractionResult for API responses.
      */
-    getFullResult(
-      extractionId: string,
-    ): PersistedExtractionResult | undefined {
+    getFullResult(extractionId: string): PersistedExtractionResult | undefined {
       const extraction = this.getExtractionById(extractionId);
       if (!extraction) {
         return undefined;
@@ -266,7 +251,7 @@ export function createExtractionRepo(db: DatabaseType) {
       let pages: Array<Record<string, unknown>> | undefined;
       let vlmFieldCount: number | undefined;
       let documentType: string | undefined;
-      let review: any;
+      let review: PersistedExtractionResult['metadata']['review'];
       if (extraction.extraction_json) {
         try {
           const parsed = JSON.parse(extraction.extraction_json);
@@ -275,7 +260,10 @@ export function createExtractionRepo(db: DatabaseType) {
           pages = Array.isArray(parsed.pages) && parsed.pages.length ? parsed.pages : undefined;
           vlmFieldCount = typeof parsed.vlmFieldCount === 'number' ? parsed.vlmFieldCount : undefined;
           documentType = typeof parsed.documentType === 'string' ? parsed.documentType : undefined;
-          review = parsed.review && typeof parsed.review === 'object' ? parsed.review : undefined;
+          review =
+            parsed.review && typeof parsed.review === 'object'
+              ? (parsed.review as PersistedExtractionResult['metadata']['review'])
+              : undefined;
         } catch {
           // Malformed JSON must not break result retrieval.
         }
@@ -299,11 +287,7 @@ export function createExtractionRepo(db: DatabaseType) {
       };
     },
 
-    correctField(
-      fieldId: string,
-      correctedValue: string | null,
-      validationStatus: string,
-    ): void {
+    correctField(fieldId: string, correctedValue: string | null, validationStatus: string): void {
       stmtUpdateFieldCorrection.run(correctedValue, validationStatus, fieldId);
     },
 

@@ -10,25 +10,17 @@ import type { Database as DatabaseType } from 'better-sqlite3';
 import type { DocumentRow } from '../contracts';
 
 export function createDocumentRepo(db: DatabaseType) {
-  const stmtInsert = db.prepare<
-    [string, string, string, string | null, string | null, string | null]
-  >(
+  const stmtInsert = db.prepare<[string, string, string, string | null, string | null, string | null]>(
     `INSERT INTO documents (id, filename, original_path, content_hash, mime_type, user_id)
      VALUES (?, ?, ?, ?, ?, ?)`,
   );
 
   const DOCUMENT_COLUMNS = 'id, filename, original_path, content_hash, mime_type, uploaded_at, status, user_id';
-  const stmtGetById = db.prepare<string>(
-    `SELECT ${DOCUMENT_COLUMNS} FROM documents WHERE id = ?`,
-  );
+  const stmtGetById = db.prepare<string>(`SELECT ${DOCUMENT_COLUMNS} FROM documents WHERE id = ?`);
 
-  const stmtGetAll = db.prepare(
-    `SELECT ${DOCUMENT_COLUMNS} FROM documents ORDER BY uploaded_at DESC`,
-  );
+  const stmtGetAll = db.prepare(`SELECT ${DOCUMENT_COLUMNS} FROM documents ORDER BY uploaded_at DESC`);
 
-  const stmtCount = db.prepare(
-    `SELECT COUNT(*) AS count FROM documents`,
-  );
+  const stmtCount = db.prepare(`SELECT COUNT(*) AS count FROM documents`);
 
   const stmtCountByStatus = db.prepare(
     `SELECT status, COUNT(*) AS count FROM documents GROUP BY status ORDER BY status`,
@@ -38,13 +30,9 @@ export function createDocumentRepo(db: DatabaseType) {
     `SELECT * FROM documents WHERE content_hash = ? ORDER BY uploaded_at LIMIT 1`,
   );
 
-  const stmtUpdateStatus = db.prepare<[string, string]>(
-    `UPDATE documents SET status = ? WHERE id = ?`,
-  );
+  const stmtUpdateStatus = db.prepare<[string, string]>(`UPDATE documents SET status = ? WHERE id = ?`);
 
-  const stmtDelete = db.prepare<string>(
-    `DELETE FROM documents WHERE id = ?`,
-  );
+  const stmtDelete = db.prepare<string>(`DELETE FROM documents WHERE id = ?`);
 
   return {
     insert(params: {
@@ -88,7 +76,7 @@ export function createDocumentRepo(db: DatabaseType) {
         return { document: this.insert(params), inserted: true };
       } catch (error) {
         const code = (error as { code?: string }).code;
-        if (contentHash && code === "SQLITE_CONSTRAINT_UNIQUE") {
+        if (contentHash && code === 'SQLITE_CONSTRAINT_UNIQUE') {
           const existing = this.getByContentHash(contentHash);
           if (existing) return { document: existing, inserted: false };
         }

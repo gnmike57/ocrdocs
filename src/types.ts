@@ -4,14 +4,7 @@
  */
 
 export type FieldCategory =
-  | 'identity'
-  | 'residential'
-  | 'contact'
-  | 'employment'
-  | 'income'
-  | 'expenses'
-  | 'assets_liabilities'
-  | 'facility';
+  'identity' | 'residential' | 'contact' | 'employment' | 'income' | 'expenses' | 'assets_liabilities' | 'facility';
 
 export interface AustralianAddressStructure {
   rawAddress: string;
@@ -27,7 +20,12 @@ export interface AustralianAddressStructure {
 }
 
 export interface ContextualDisambiguationMeta {
-  disambiguationStrategy: 'PROXIMITY_WEIGHTING' | 'SECTION_AFFINITY' | 'KEYWORD_PROXIMITY_HEURISTIC' | 'REGEX_EXACT' | 'REGEX_STRUCTURAL_MATCH';
+  disambiguationStrategy:
+    | 'PROXIMITY_WEIGHTING'
+    | 'SECTION_AFFINITY'
+    | 'KEYWORD_PROXIMITY_HEURISTIC'
+    | 'REGEX_EXACT'
+    | 'REGEX_STRUCTURAL_MATCH';
   sectionContext?: string;
   competingCandidatesCount?: number;
   spatialLineOffset?: number;
@@ -51,12 +49,22 @@ export interface BankFieldDefinition {
 }
 
 export interface AustralianValidationDetail {
-  ruleCode: 'AU_DOB_FORMAT' | 'AU_POSTCODE_4DIGIT' | 'AU_ABN_MOD89' | 'AU_BSB_FORMAT' | 'AU_PHONE_FORMAT' | 'AU_TFN_MOD11' | 'AU_ACN_MOD10' | 'AU_MEDICARE_MOD10' | 'AU_CARD_LUHN' | 'AU_GENERAL';
+  ruleCode:
+    | 'AU_DOB_FORMAT'
+    | 'AU_POSTCODE_4DIGIT'
+    | 'AU_ABN_MOD89'
+    | 'AU_BSB_FORMAT'
+    | 'AU_PHONE_FORMAT'
+    | 'AU_TFN_MOD11'
+    | 'AU_ACN_MOD10'
+    | 'AU_MEDICARE_MOD10'
+    | 'AU_CARD_LUHN'
+    | 'AU_GENERAL';
   ruleName: string;
   isValid: boolean;
   message: string;
   canonicalValue?: string;
-  details?: Record<string, any>;
+  details?: Record<string, unknown>;
 }
 
 export interface ExtractionResult {

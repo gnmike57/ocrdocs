@@ -172,11 +172,7 @@ test('Phase 5 — job leases and endpoint hardening', async (t) => {
     const stored = await (await fetch(`${baseUrl}/api/dgx/telemetry-report`)).json();
     assert.equal(stored.hasReport, true);
     assert.equal(stored.latest.hostname, 'gx10-d0e7');
-    assert.equal(
-      stored.latest.attackerControlledBlob,
-      undefined,
-      'unknown keys must not be spread into server memory',
-    );
+    assert.equal(stored.latest.attackerControlledBlob, undefined, 'unknown keys must not be spread into server memory');
     assert.ok(
       stored.latest.errorLog.length < 9_000,
       `errorLog should be truncated, got ${stored.latest.errorLog.length} chars`,
@@ -224,13 +220,21 @@ test('Phase 5 — job leases and endpoint hardening', async (t) => {
     const upload = await uploadImage(baseUrl, 'retry-result.png');
     const claim = await (await fetch(`${baseUrl}/api/jobs/claim`, { headers: auth })).json();
     assert.equal(claim.document.id, upload.document.id);
-    const body = { status: 'SUCCESS', rawText: 'Family Name / Surname: Retry\\nGiven Names / First Name: Case\\nDate of Birth (DOB): 01/02/1990', engineUsed: 'stub' };
+    const body = {
+      status: 'SUCCESS',
+      rawText: 'Family Name / Surname: Retry\\nGiven Names / First Name: Case\\nDate of Birth (DOB): 01/02/1990',
+      engineUsed: 'stub',
+    };
     const first = await fetch(`${baseUrl}/api/jobs/${claim.job.id}/result`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', ...auth }, body: JSON.stringify(body),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...auth },
+      body: JSON.stringify(body),
     });
     assert.equal(first.status, 201);
     const second = await fetch(`${baseUrl}/api/jobs/${claim.job.id}/result`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', ...auth }, body: JSON.stringify(body),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...auth },
+      body: JSON.stringify(body),
     });
     assert.equal(second.status, 200);
     assert.equal((await second.json()).duplicate, true);

@@ -25,7 +25,6 @@ import {
   ShieldCheck,
   ShieldAlert,
   ShieldQuestion,
-  CalendarClock,
   UserRound,
   X,
   ChevronLeft,
@@ -43,6 +42,7 @@ import type { MedicarePatient, MedicareQueryResponse, MedicareSummary } from '..
 // which value is real. Lives in src/utils because both the browser bundle and the
 // server use it. See src/utils/medicareExpiry.ts.
 import { displayExpiry, monthsUntilExpiry } from '../utils/medicareExpiry';
+import { errorMessage, isAbortError } from '../utils/errorText';
 
 const PAGE_SIZES = [25, 50, 100, 200];
 
@@ -158,14 +158,17 @@ function ExpiryCell({ row }: { row: MedicarePatient }) {
   // so a rejected value can never reach the screen -- not even as a raw fallback.
   const display = displayExpiry(row.expiry_best_date);
   if (!display) {
-    return <span className="text-slate-600" title="No expiry outside the accepted 09/2026 - 09/2031 window">—</span>;
+    return (
+      <span className="text-slate-600" title="No expiry outside the accepted 09/2026 - 09/2031 window">
+        —
+      </span>
+    );
   }
   // Measured in whole MONTHS, not days: the owner defines the expiry at month
   // granularity and the stored day is a synthetic 01, so a day count would claim false
   // precision (a "09/2026" card reading as expired on the 3rd).
   const m = monthsUntil(row.expiry_best_date);
-  const tone =
-    m === null ? 'text-slate-400' : m < 0 ? 'text-rose-400' : m <= 3 ? 'text-amber-300' : 'text-slate-300';
+  const tone = m === null ? 'text-slate-400' : m < 0 ? 'text-rose-400' : m <= 3 ? 'text-amber-300' : 'text-slate-300';
   return (
     <span className={tone} title={`${row.expiry_best_word || 'expiry'} (${row.expiry_best_precision})`}>
       {display}
@@ -237,8 +240,8 @@ export const MedicareView: React.FC = () => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setSummary(await res.json());
       setError(null);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to load Medicare index summary');
+    } catch (err) {
+      setError(errorMessage(err) || 'Failed to load Medicare index summary');
     }
   }, []);
 
@@ -256,9 +259,9 @@ export const MedicareView: React.FC = () => {
       if (requestId !== rowsRequest.current) return;
       setData(next);
       setError(null);
-    } catch (err: any) {
-      if (err?.name === 'AbortError' || requestId !== rowsRequest.current) return;
-      setError(err?.message || 'Failed to load patients');
+    } catch (err) {
+      if (isAbortError(err) || requestId !== rowsRequest.current) return;
+      setError(errorMessage(err) || 'Failed to load patients');
     } finally {
       if (requestId === rowsRequest.current) setLoading(false);
     }
@@ -302,20 +305,14 @@ export const MedicareView: React.FC = () => {
   const rows = data?.rows ?? [];
   const pageCount = Math.max(1, Math.ceil(total / limit));
   const activeFilterCount = useMemo(
-    () =>
-      Object.entries(filters).filter(
-        ([k, v]) => k !== 'q' && v !== '' && v !== 'all',
-      ).length + (filters.q ? 1 : 0),
+    () => Object.entries(filters).filter(([k, v]) => k !== 'q' && v !== '' && v !== 'all').length + (filters.q ? 1 : 0),
     [filters],
   );
 
-  const exportHref = `/api/medicare/export.csv?${buildQuery(
-    filters,
-    sort,
-    dir,
-    limit,
-    0,
-  ).replace(/&?(limit|offset)=[^&]*/g, '')}`;
+  const exportHref = `/api/medicare/export.csv?${buildQuery(filters, sort, dir, limit, 0).replace(
+    /&?(limit|offset)=[^&]*/g,
+    '',
+  )}`;
 
   const copy = async (label: string, value: string) => {
     try {
@@ -327,10 +324,7 @@ export const MedicareView: React.FC = () => {
     }
   };
 
-  const sexOptions = useMemo(
-    () => Object.keys(summary?.sexBreakdown ?? {}).filter((k) => k !== '(blank)'),
-    [summary],
-  );
+  const sexOptions = useMemo(() => Object.keys(summary?.sexBreakdown ?? {}).filter((k) => k !== '(blank)'), [summary]);
   const stateOptions = useMemo(
     () => Object.keys(summary?.stateBreakdown ?? {}).filter((k) => k !== '(blank)'),
     [summary],
@@ -341,7 +335,9 @@ export const MedicareView: React.FC = () => {
     label,
     className = '',
   }) => (
-    <th className={`px-2.5 py-2 text-left font-mono font-bold uppercase tracking-widest text-[10px] whitespace-nowrap ${className}`}>
+    <th
+      className={`px-2.5 py-2 text-left font-mono font-bold uppercase tracking-widest text-[10px] whitespace-nowrap ${className}`}
+    >
       <button
         onClick={() => toggleSort(column)}
         className={`inline-flex items-center gap-1 hover:text-matrix-400 transition-colors ${
@@ -389,8 +385,7 @@ export const MedicareView: React.FC = () => {
                   <p className="text-[11px] font-mono text-amber-300/80 mt-1 max-w-2xl">
                     {selected.full_name ? (
                       <>
-                        Raw extraction was{' '}
-                        <span className="text-slate-400">“{selected.full_name}”</span> — that is{' '}
+                        Raw extraction was <span className="text-slate-400">“{selected.full_name}”</span> — that is{' '}
                         {selected.name_status === 'form_label'
                           ? 'a form heading'
                           : selected.name_status === 'missing'
@@ -416,7 +411,14 @@ export const MedicareView: React.FC = () => {
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
               <DetailBlock title="Medicare & identifiers">
-                <DetailRow label="Medicare number" value={selected.medicare_number} mono copyable onCopy={() => copy('med', selected.medicare_number)} copied={copied === 'med'} />
+                <DetailRow
+                  label="Medicare number"
+                  value={selected.medicare_number}
+                  mono
+                  copyable
+                  onCopy={() => copy('med', selected.medicare_number)}
+                  copied={copied === 'med'}
+                />
                 <DetailRow label="Checksum" value={selected.medicare_flags || '—'} mono />
                 <DetailRow label="MRN" value={selected.mrn || '—'} mono />
                 <DetailRow label="Phone" value={selected.phone || '—'} mono />
@@ -434,7 +436,10 @@ export const MedicareView: React.FC = () => {
               <DetailBlock title="Address">
                 <DetailRow label="Street" value={selected.address_full || '—'} />
                 <DetailRow label="Suburb" value={selected.suburb || '—'} />
-                <DetailRow label="State / postcode" value={[selected.state, selected.postcode].filter(Boolean).join(' ') || '—'} />
+                <DetailRow
+                  label="State / postcode"
+                  value={[selected.state, selected.postcode].filter(Boolean).join(' ') || '—'}
+                />
               </DetailBlock>
 
               <DetailBlock title="Clinical / provenance">
@@ -493,11 +498,11 @@ export const MedicareView: React.FC = () => {
               Medicare Index
             </h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-2 max-w-3xl font-mono leading-relaxed">
-              Every deduplicated patient found across the archive, with their Medicare number, checksum verdict,
-              expiry and the source documents behind each value. Checksum failures and unverified names are flagged
-              rather than hidden. The one exception is the expiry: only an <span className="text-cyan-300">MM/YY or
-              MM/YYYY</span> date between <span className="text-cyan-300">09/2026 and 09/2031</span> is accepted, and
-              every other detected expiry is cleared as incorrect — the rejected count is shown above, the values are not.
+              Every deduplicated patient found across the archive, with their Medicare number, checksum verdict, expiry
+              and the source documents behind each value. Checksum failures and unverified names are flagged rather than
+              hidden. The one exception is the expiry: only an <span className="text-cyan-300">MM/YY or MM/YYYY</span>{' '}
+              date between <span className="text-cyan-300">09/2026 and 09/2031</span> is accepted, and every other
+              detected expiry is cleared as incorrect — the rejected count is shown above, the values are not.
             </p>
           </div>
 
@@ -531,12 +536,14 @@ export const MedicareView: React.FC = () => {
         )}
         {summary && !summary.sourceExists && (
           <div className="relative mt-4 p-3 bg-amber-950/30 border border-amber-500/30 rounded-lg text-xs font-mono text-amber-300">
-            Medicare source index is not present at the configured runtime path. The zero-row result is a data deployment warning, not an empty archive.
+            Medicare source index is not present at the configured runtime path. The zero-row result is a data
+            deployment warning, not an empty archive.
           </div>
         )}
         {summary?.sourceExists && !summary.loaded && (
           <div className="relative mt-4 p-3 bg-amber-950/30 border border-amber-500/30 rounded-lg text-xs font-mono text-amber-300">
-            Medicare source exists but has not completed a successful import. Check the service log and source permissions.
+            Medicare source exists but has not completed a successful import. Check the service log and source
+            permissions.
           </div>
         )}
 
@@ -643,9 +650,7 @@ export const MedicareView: React.FC = () => {
               tone="matrix"
               hint="Passed the Australian Medicare mod-10 checksum"
               active={filters.medicare_state === 'verified'}
-              onClick={() =>
-                setFilter({ medicare_state: filters.medicare_state === 'verified' ? 'all' : 'verified' })
-              }
+              onClick={() => setFilter({ medicare_state: filters.medicare_state === 'verified' ? 'all' : 'verified' })}
             />
             <StatCard
               label="Checksum failed"
@@ -653,18 +658,14 @@ export const MedicareView: React.FC = () => {
               tone="rose"
               hint="Digits are probably an OCR misread"
               active={filters.medicare_state === 'failed'}
-              onClick={() =>
-                setFilter({ medicare_state: filters.medicare_state === 'failed' ? 'all' : 'failed' })
-              }
+              onClick={() => setFilter({ medicare_state: filters.medicare_state === 'failed' ? 'all' : 'failed' })}
             />
             <StatCard
               label="No Medicare"
               value={summary.withoutMedicare}
               hint="Patient identified without a Medicare number"
               active={filters.medicare_state === 'absent'}
-              onClick={() =>
-                setFilter({ medicare_state: filters.medicare_state === 'absent' ? 'all' : 'absent' })
-              }
+              onClick={() => setFilter({ medicare_state: filters.medicare_state === 'absent' ? 'all' : 'absent' })}
             />
             <StatCard
               label="Expiring ≤3mo"
@@ -696,9 +697,7 @@ export const MedicareView: React.FC = () => {
               tone="fuchsia"
               hint="Unverified name or failed checksum"
               active={filters.needs_review === 'only'}
-              onClick={() =>
-                setFilter({ needs_review: filters.needs_review === 'only' ? 'all' : 'only' })
-              }
+              onClick={() => setFilter({ needs_review: filters.needs_review === 'only' ? 'all' : 'only' })}
             />
           </div>
         )}
@@ -783,18 +782,14 @@ export const MedicareView: React.FC = () => {
                   <td className="px-2.5 py-2 text-xs font-mono text-slate-300 whitespace-nowrap">
                     {row.dob_iso || '—'}
                   </td>
-                  <td className="px-2.5 py-2 text-xs font-mono text-slate-400">
-                    {row.sex || '—'}
-                  </td>
+                  <td className="px-2.5 py-2 text-xs font-mono text-slate-400">{row.sex || '—'}</td>
                   <td className="px-2.5 py-2 text-xs font-mono whitespace-nowrap">
                     <ExpiryCell row={row} />
                   </td>
                   <td className="px-2.5 py-2 text-xs font-mono text-slate-400 max-w-[160px] truncate">
                     {row.suburb || '—'}
                   </td>
-                  <td className="px-2.5 py-2 text-xs font-mono text-matrix-400 text-center">
-                    {row.record_count}
-                  </td>
+                  <td className="px-2.5 py-2 text-xs font-mono text-matrix-400 text-center">{row.record_count}</td>
                   <td className="px-2.5 py-2">
                     <div className="flex items-center gap-1" title={`${row.completeness}/6 identifying fields`}>
                       {Array.from({ length: 6 }).map((_, i) => (
@@ -856,9 +851,7 @@ const FilterSelect: React.FC<{
   options: Array<[string, string]>;
 }> = ({ label, value, onChange, options }) => (
   <label className="block">
-    <span className="block text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest mb-1">
-      {label}
-    </span>
+    <span className="block text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest mb-1">{label}</span>
     <select
       value={value}
       onChange={(e) => onChange(e.target.value)}

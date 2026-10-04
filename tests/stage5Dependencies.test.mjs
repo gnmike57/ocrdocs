@@ -10,22 +10,9 @@ import path from 'node:path';
 
 const REPO_ROOT = path.resolve('.');
 
-const APPROVED_PERMISSIVE_LICENSES = new Set([
-  'MIT',
-  'Apache-2.0',
-  'BSD-2-Clause',
-  'BSD-3-Clause',
-  'ISC',
-  'HPND',
-]);
+const APPROVED_PERMISSIVE_LICENSES = new Set(['MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'HPND']);
 
-const PROHIBITED_PRODUCTION_LICENSES = new Set([
-  'GPL-2.0',
-  'GPL-3.0',
-  'AGPL-3.0',
-  'SSPL',
-  'CC-BY-NC-4.0',
-]);
+const PROHIBITED_PRODUCTION_LICENSES = new Set(['GPL-2.0', 'GPL-3.0', 'AGPL-3.0', 'SSPL', 'CC-BY-NC-4.0']);
 
 export function validateNodePackageJson(pkgContent) {
   const pkg = typeof pkgContent === 'string' ? JSON.parse(pkgContent) : pkgContent;
@@ -128,7 +115,9 @@ export function validateLicenseManifest(manifestData) {
   for (const dep of screenedDeps) {
     if (PROHIBITED_PRODUCTION_LICENSES.has(dep.license)) {
       if (dep.commercialUseAllowed === true) {
-        errors.push(`Screened dependency "${dep.name}" has copyleft license "${dep.license}" but commercialUseAllowed: true`);
+        errors.push(
+          `Screened dependency "${dep.name}" has copyleft license "${dep.license}" but commercialUseAllowed: true`,
+        );
       }
       if (dep.copyleft !== true) {
         errors.push(`Screened dependency "${dep.name}" has copyleft license "${dep.license}" but copyleft is not true`);
@@ -183,21 +172,41 @@ describe('Stage 5 — Reproducible Dependencies & License Screening', () => {
     // install (cu124 on aarch64 / cu121 on x86_64) with a CPU-only wheel. Guard the
     // *decision*, not just its absence, so a careless re-pin here doesn't silently
     // break GPU OCR — and confirm dgx_setup.sh still actually installs it correctly.
-    assert.equal(pkgMap.has('torch'), false, 'torch must not be pinned in requirements.txt (breaks the DGX CUDA install — see dgx_setup.sh Phase 5)');
-    assert.match(content, /torch is intentionally NOT pinned here/, 'requirements.txt must document why torch is absent, not silently omit it');
+    assert.equal(
+      pkgMap.has('torch'),
+      false,
+      'torch must not be pinned in requirements.txt (breaks the DGX CUDA install — see dgx_setup.sh Phase 5)',
+    );
+    assert.match(
+      content,
+      /torch is intentionally NOT pinned here/,
+      'requirements.txt must document why torch is absent, not silently omit it',
+    );
 
     const setupPath = path.join(REPO_ROOT, 'scripts', 'dgx_setup.sh');
     assert.ok(fs.existsSync(setupPath), 'scripts/dgx_setup.sh must exist');
     const setupContent = fs.readFileSync(setupPath, 'utf8');
-    assert.match(setupContent, /torch torchvision[\s\S]*?--index-url https:\/\/download\.pytorch\.org\/whl\/cu130/, 'dgx_setup.sh must install the CUDA 13.0 torch build for aarch64 (Grace Blackwell)');
-    assert.match(setupContent, /torch torchvision --index-url https:\/\/download\.pytorch\.org\/whl\/cu121/, 'dgx_setup.sh must install the CUDA 12.1 torch build for x86_64');
+    assert.match(
+      setupContent,
+      /torch torchvision[\s\S]*?--index-url https:\/\/download\.pytorch\.org\/whl\/cu130/,
+      'dgx_setup.sh must install the CUDA 13.0 torch build for aarch64 (Grace Blackwell)',
+    );
+    assert.match(
+      setupContent,
+      /torch torchvision --index-url https:\/\/download\.pytorch\.org\/whl\/cu121/,
+      'dgx_setup.sh must install the CUDA 12.1 torch build for x86_64',
+    );
 
     // Verify scripts/pyproject.toml also exists
     const pyprojectPath = path.join(REPO_ROOT, 'scripts', 'pyproject.toml');
     assert.ok(fs.existsSync(pyprojectPath), 'scripts/pyproject.toml must exist');
     const pyprojectContent = fs.readFileSync(pyprojectPath, 'utf8');
     assert.ok(pyprojectContent.includes('requires-python = ">=3.10'), 'pyproject.toml must specify requires-python');
-    assert.equal(/^torch==/m.test(pyprojectContent), false, 'torch must not be pinned in pyproject.toml either, for the same reason as requirements.txt');
+    assert.equal(
+      /^torch==/m.test(pyprojectContent),
+      false,
+      'torch must not be pinned in pyproject.toml either, for the same reason as requirements.txt',
+    );
   });
 
   it('Fact 2: Production Node dependencies are strictly locked to exact versions without loose ranges', () => {
@@ -209,7 +218,16 @@ describe('Stage 5 — Reproducible Dependencies & License Screening', () => {
 
     const pkg = JSON.parse(content);
     // Ensure critical production packages exist and have zero loose symbols
-    const criticalDeps = ['express', 'react', 'react-dom', 'dotenv', 'better-sqlite3', 'jsonwebtoken', 'multer', 'pdf-parse'];
+    const criticalDeps = [
+      'express',
+      'react',
+      'react-dom',
+      'dotenv',
+      'better-sqlite3',
+      'jsonwebtoken',
+      'multer',
+      'pdf-parse',
+    ];
     for (const dep of criticalDeps) {
       const version = pkg.dependencies[dep];
       assert.ok(version, `Critical dependency "${dep}" must be present`);
@@ -230,11 +248,11 @@ describe('Stage 5 — Reproducible Dependencies & License Screening', () => {
     assert.strictEqual(
       manifest.licenseSummary.copyleftCountInProduction,
       0,
-      'Production scope must have 0 copyleft dependencies'
+      'Production scope must have 0 copyleft dependencies',
     );
     assert.ok(
       manifest.licenseSummary.commercialPermissiveCount >= 20,
-      'Must audit at least 20 commercial permissive packages'
+      'Must audit at least 20 commercial permissive packages',
     );
   });
 
@@ -243,12 +261,15 @@ describe('Stage 5 — Reproducible Dependencies & License Screening', () => {
     assert.ok(fs.existsSync(policyPath), 'docs/stage5/dependency-policy.md must exist');
 
     const content = fs.readFileSync(policyPath, 'utf8');
-    assert.ok(content.includes('Clean Target Installation Protocol'), 'Must document clean target installation protocol');
+    assert.ok(
+      content.includes('Clean Target Installation Protocol'),
+      'Must document clean target installation protocol',
+    );
     assert.ok(content.includes('--no-cache-dir'), 'Python install instructions must use --no-cache-dir');
     assert.ok(content.includes('npm ci'), 'Node install instructions must use npm ci');
     assert.ok(
       content.includes('New Engine Choice Verification Protocol'),
-      'Must document protocol for repeating checks on new engine choices'
+      'Must document protocol for repeating checks on new engine choices',
     );
   });
 });
@@ -262,10 +283,7 @@ describe('Stage 5 — Negative Mutation Tests (Proof that Guards Bite)', () => {
       engines: { node: '>=20.0.0' },
     };
 
-    assert.throws(
-      () => validateNodePackageJson(badPkg),
-      /Dependency "express" is not pinned to exact semver/
-    );
+    assert.throws(() => validateNodePackageJson(badPkg), /Dependency "express" is not pinned to exact semver/);
   });
 
   it('unpinned loose version (tilde) in package.json dependencies throws validation error', () => {
@@ -276,26 +294,17 @@ describe('Stage 5 — Negative Mutation Tests (Proof that Guards Bite)', () => {
       engines: { node: '>=20.0.0' },
     };
 
-    assert.throws(
-      () => validateNodePackageJson(badPkg),
-      /Dependency "react" is not pinned to exact semver/
-    );
+    assert.throws(() => validateNodePackageJson(badPkg), /Dependency "react" is not pinned to exact semver/);
   });
 
   it('unpinned package in Python requirements throws validation error', () => {
     const badReq = 'numpy\npandas==2.2.3\n';
-    assert.throws(
-      () => parsePythonRequirements(badReq),
-      /Package specification "numpy" must use exact pinning/
-    );
+    assert.throws(() => parsePythonRequirements(badReq), /Package specification "numpy" must use exact pinning/);
   });
 
   it('greater-than-or-equal package version in Python requirements throws validation error', () => {
     const badReq = 'torch>=2.4.0\npandas==2.2.3\n';
-    assert.throws(
-      () => parsePythonRequirements(badReq),
-      /Package specification "torch>=2.4.0" must use exact pinning/
-    );
+    assert.throws(() => parsePythonRequirements(badReq), /Package specification "torch>=2.4.0" must use exact pinning/);
   });
 
   it('introducing copyleft (AGPL-3.0) into production scope throws license violation', () => {
@@ -327,7 +336,7 @@ describe('Stage 5 — Negative Mutation Tests (Proof that Guards Bite)', () => {
 
     assert.throws(
       () => validateLicenseManifest(badManifest),
-      /Node dependency "bad-package" has unapproved license: "AGPL-3.0"/
+      /Node dependency "bad-package" has unapproved license: "AGPL-3.0"/,
     );
   });
 
@@ -358,9 +367,6 @@ describe('Stage 5 — Negative Mutation Tests (Proof that Guards Bite)', () => {
       },
     };
 
-    assert.throws(
-      () => validateLicenseManifest(badManifest),
-      /Node dependency "unknown-lib" has unapproved license/
-    );
+    assert.throws(() => validateLicenseManifest(badManifest), /Node dependency "unknown-lib" has unapproved license/);
   });
 });

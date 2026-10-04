@@ -31,9 +31,7 @@ fs.mkdirSync(tempDir, { recursive: true });
  * layer, so pdf-parse extracts genuine text rather than us mocking it.
  */
 function buildTextPdf(lines) {
-  const contentStream = lines
-    .map((line, i) => `1 0 0 1 50 ${750 - i * 20} Tm (${line}) Tj`)
-    .join('\n');
+  const contentStream = lines.map((line, i) => `1 0 0 1 50 ${750 - i * 20} Tm (${line}) Tj`).join('\n');
   const content = `BT /F1 12 Tf\n${contentStream}\nET`;
 
   const objects = [
@@ -307,10 +305,7 @@ test('Phase 4 — human review loop over a real native-text PDF', async (t) => {
     assert.ok(rows.length >= 1, 'every document should get a row');
 
     // The formula must be neutralised, not passed through raw.
-    assert.ok(
-      !csv.includes('"=cmd'),
-      'a value starting with = must not be emitted as a live formula',
-    );
+    assert.ok(!csv.includes('"=cmd'), 'a value starting with = must not be emitted as a live formula');
     assert.ok(csv.includes(`"'=cmd|""/c calc""!A1"`), 'the value should still be readable, just inert');
 
     // Check the ABN column specifically. A blanket "the old value is absent"

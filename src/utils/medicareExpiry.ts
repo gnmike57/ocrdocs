@@ -196,7 +196,12 @@ export function expiresWithinMonths(
 /** Tally a set of raw expiry values against the rule. */
 export function censusExpiries(values: Array<string | number | null | undefined>): ExpiryCensus {
   const census: ExpiryCensus = {
-    valid: 0, absent: 0, malformed: 0, beforeWindow: 0, afterWindow: 0, rejected: 0,
+    valid: 0,
+    absent: 0,
+    malformed: 0,
+    beforeWindow: 0,
+    afterWindow: 0,
+    rejected: 0,
   };
   for (const value of values) {
     const { valid, rejection } = classifyExpiry(value);

@@ -1,5 +1,5 @@
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&family=Orbitron:wght@400..900&display=swap');
-@import "tailwindcss";
+@import 'tailwindcss';
 
 @theme {
   --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
@@ -58,8 +58,12 @@ body {
 /* --- Decorative primitives (never bound to app data — purely cosmetic) --- */
 
 @keyframes scanline-drift {
-  0% { background-position: 0 0; }
-  100% { background-position: 0 100%; }
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 0 100%;
+  }
 }
 
 .crt-scanlines {
@@ -77,18 +81,37 @@ body {
 }
 
 @keyframes glow-pulse {
-  0%, 100% { opacity: 0.55; }
-  50% { opacity: 1; }
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 .glow-pulse {
   animation: glow-pulse 2.4s ease-in-out infinite;
 }
 
 @keyframes glitch-skew {
-  0%, 92%, 100% { transform: translate(0, 0); opacity: 1; }
-  93% { transform: translate(-1px, 0.5px); opacity: 0.85; }
-  94% { transform: translate(1px, -0.5px); opacity: 1; }
-  95% { transform: translate(-0.5px, 0); opacity: 0.9; }
+  0%,
+  92%,
+  100% {
+    transform: translate(0, 0);
+    opacity: 1;
+  }
+  93% {
+    transform: translate(-1px, 0.5px);
+    opacity: 0.85;
+  }
+  94% {
+    transform: translate(1px, -0.5px);
+    opacity: 1;
+  }
+  95% {
+    transform: translate(-0.5px, 0);
+    opacity: 0.9;
+  }
 }
 
 .glitch-heading {

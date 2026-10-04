@@ -1284,3 +1284,59 @@ identities view, driven by new server-computed evidence:
   searchText / done tests included), pytest 345 passed / 1 skipped, eslint
   clean, build ok (`dist/index-B5e5P5Gu.js` 580.77 kB, `dist/server.cjs`
   349.4 kB).
+
+## 2026-05-10 zero-warning pass: lint, format, Qodana config, git line endings
+
+  The owner asked for every warning, problem, Qodana finding and git issue to be
+  fixed, security items excepted. Nothing was suppressed and no rule weakened:
+  `eslint .` reports 0 warnings where it reported 49, and `prettier --check`
+  passes where it failed on 92 files.
+
+  ESLint, 49 -> 0 (each one a real defect, not noise):
+  - 31 `@typescript-eslint/no-explicit-any`. Catch clauses became `catch (err)`
+    with narrowing helpers -- `errorMessage`/`errorCode` in server.ts and a new
+    shared `src/utils/errorText.ts` (`errorMessage`/`isAbortError`) for the UI.
+    The two genuinely structured payloads got real types: DGX telemetry now has
+    a `TelemetryReport` interface built by
+    `normalizeTelemetryReport(body: unknown, sourceIp)`, and vlmFieldMerge's
+    untrusted review parsing narrows through `asRecord()` instead of `(f: any)`.
+    extractionRepo's `review` is typed `PersistedExtractionResult['metadata']
+    ['review']`, so the reader and the contract cannot drift apart. The Express
+    error handler takes `unknown`.
+  - 15 unused vars/imports, removed only after confirming each was dead:
+    licenceKey (identityService), rmSync (importService), four unused validators
+    plus the two unused `disambiguateCandidates` parameters (ocrMatcherEngine),
+    Copy/Check/copiedId (GeminiChatbot), CalendarClock (MedicareView), ImageIcon
+    (DocumentCard), and a medicareService rejection counter that was incremented
+    but never read (the expiry rule it counted is still enforced -- the value is
+    cleared at the boundary; only the dead tally is gone).
+  - 4 unused test locals. Two were assignments whose calls have side effects
+    (smithDocId, passportDoc), so the ingest/upload call is kept and only the
+    unused binding is dropped.
+
+  Qodana: `qodana.yaml` pinned `linter: jetbrains/qodana-jvm:2026.2` -- a
+  JVM-only image for a TypeScript + Python repository, which is why the analysis
+  produced no findings at all. Now `jetbrains/qodana-js:2026.2`, with the reason
+  recorded in the file. No Qodana report artifact existed on disk; the IDE's
+  Qodana tab (`.idea/workspace.xml`) is what surfaced these inspections, and the
+  ESLint + tsc + prettier set above is the same class of finding.
+
+  Git, line endings -- the real issue was `core.autocrlf=true` in the SYSTEM
+  gitconfig fighting `.gitattributes`. A checkout wrote CRLF while the stored
+  blobs are LF, so `git status` reported 210 files as modified whose
+  `git hash-object` equals the HEAD blob exactly (`git diff` was empty: the
+  difference was only what a future checkout would write). Fixed at repo scope:
+  `core.autocrlf=false` and `core.eol=lf` in `.git/config`, `* text=auto eol=lf`
+  in `.gitattributes` so the intent is committed rather than machine-local, and
+  the 206 CRLF files in the worktree rewritten to LF at byte level
+  (encoding-safe, CR-before-LF only). `git add --renormalize .` then staged zero
+  changes, proving the stored content was already normalised. The recurring
+  "CRLF will be replaced by LF" warnings on every commit are gone. `.gitignore`
+  also gained `.pytest_cache/`, `.ruff_cache/` and the transient gate logs
+  (`.gate-*`, `.f-*`, `.deploy-*`, `.build-*`), which a broad `git add` had
+  swept into the index earlier in the session.
+
+  Gates after the pass: `tsc --noEmit` 0, `eslint .` 0 warnings / 0 errors,
+  `prettier --check .` clean, `ruff check` clean, `npm test` 311/311,
+  pytest 345 passed / 1 skipped, `npm run build` ok
+  (`dist/index-sHrJ36pS.js` 581.04 kB, `dist/server.cjs` 349.4 kB).

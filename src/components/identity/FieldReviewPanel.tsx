@@ -11,6 +11,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ListChecks, X } from 'lucide-react';
 import type { ReviewField } from '../../types';
+import { errorMessage } from '../../utils/errorText';
 
 interface FieldReviewPanelProps {
   extractionId: string;
@@ -31,8 +32,8 @@ export const FieldReviewPanel: React.FC<FieldReviewPanelProps> = ({ extractionId
       if (!res.ok) throw new Error(`Failed to load fields (${res.status})`);
       const body = await res.json();
       setFields(body.fields as ReviewField[]);
-    } catch (e: any) {
-      setError(e?.message || 'Failed to load review fields');
+    } catch (e) {
+      setError(errorMessage(e) || 'Failed to load review fields');
     }
   }, [extractionId]);
 
@@ -57,8 +58,8 @@ export const FieldReviewPanel: React.FC<FieldReviewPanelProps> = ({ extractionId
       setFields((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
       setEditingFieldId(null);
       onChanged?.();
-    } catch (e: any) {
-      setError(e?.message || 'Correction failed');
+    } catch (e) {
+      setError(errorMessage(e) || 'Correction failed');
     } finally {
       setSavingFieldId(null);
     }
@@ -79,8 +80,8 @@ export const FieldReviewPanel: React.FC<FieldReviewPanelProps> = ({ extractionId
       const updated = (await res.json()).field as ReviewField;
       setFields((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
       onChanged?.();
-    } catch (e: any) {
-      setError(e?.message || 'Approval failed');
+    } catch (e) {
+      setError(errorMessage(e) || 'Approval failed');
     } finally {
       setSavingFieldId(null);
     }
@@ -104,7 +105,11 @@ export const FieldReviewPanel: React.FC<FieldReviewPanelProps> = ({ extractionId
         </button>
       </div>
 
-      {error && <div className="mb-2 p-2 bg-rose-950/30 border border-rose-500/30 rounded text-[11px] font-mono text-rose-300">{error}</div>}
+      {error && (
+        <div className="mb-2 p-2 bg-rose-950/30 border border-rose-500/30 rounded text-[11px] font-mono text-rose-300">
+          {error}
+        </div>
+      )}
 
       <div className="space-y-1.5 max-h-96 overflow-y-auto">
         {visibleFields.map((f) => {
@@ -175,10 +180,14 @@ export const FieldReviewPanel: React.FC<FieldReviewPanelProps> = ({ extractionId
                   {f.corrected_value !== null ? (
                     <div className="flex flex-col gap-0.5">
                       <span className="text-amber-300 truncate">{f.corrected_value}</span>
-                      <span className="text-[10px] text-slate-600 line-through truncate">was: {f.field_value ?? '(empty)'}</span>
+                      <span className="text-[10px] text-slate-600 line-through truncate">
+                        was: {f.field_value ?? '(empty)'}
+                      </span>
                     </div>
                   ) : (
-                    <span className={f.field_value ? 'text-matrix-300' : 'text-slate-600 italic'}>{f.field_value ?? '(empty)'}</span>
+                    <span className={f.field_value ? 'text-matrix-300' : 'text-slate-600 italic'}>
+                      {f.field_value ?? '(empty)'}
+                    </span>
                   )}
                 </div>
               )}

@@ -60,7 +60,7 @@ test('field-inventory.json matches the live catalogue (100 fields: 91 app + 9 co
 
   const mod = await loadBankFields();
   const source = [...mod.BANK_FIELD_DEFINITIONS, ...mod.CORE_IDENTIFIER_DEFINITIONS].sort(
-    (a, b) => a.number - b.number
+    (a, b) => a.number - b.number,
   );
 
   const inventory = readJson(ARTIFACTS.inventory);
@@ -78,18 +78,22 @@ test('field-inventory.json matches the live catalogue (100 fields: 91 app + 9 co
     assert.deepEqual(
       { id: row.id, name: row.name, label: row.label, category: row.category, targetDataType: row.targetDataType },
       { id: def.id, name: def.name, label: def.label, category: def.category, targetDataType: def.targetDataType },
-      `field #${def.number} (${def.id}) metadata drifts from source`
+      `field #${def.number} (${def.id}) metadata drifts from source`,
     );
     // Criticality must place the 9 structural identifiers (>=101) above all app fields.
     assert.equal(
       row.criticality,
       def.number >= 101 ? 'critical' : 'standard',
-      `field #${def.number} criticality mismatch`
+      `field #${def.number} criticality mismatch`,
     );
   }
 
   const nums = inventory.fields.map((f) => f.number).sort((a, b) => a - b);
-  assert.deepEqual(nums.slice(0, 91), Array.from({ length: 91 }, (_, i) => i + 1), 'app field numbers contiguous 1..91');
+  assert.deepEqual(
+    nums.slice(0, 91),
+    Array.from({ length: 91 }, (_, i) => i + 1),
+    'app field numbers contiguous 1..91',
+  );
   assert.deepEqual(nums.slice(91), [101, 102, 103, 104, 105, 106, 107, 108, 109], 'core numbers 101..109');
 });
 
@@ -110,7 +114,11 @@ test('format-matrix.json covers all formats x applicants within declared limits'
   }
 
   assert.equal(new Set(matrix.entries.map((e) => e.format)).size, SUPPORTED_FORMATS.length, 'all formats covered');
-  assert.equal(new Set(matrix.entries.map((e) => e.applicantSupport)).size, APPLICANT_SUPPORTS.length, 'all applicants covered');
+  assert.equal(
+    new Set(matrix.entries.map((e) => e.applicantSupport)).size,
+    APPLICANT_SUPPORTS.length,
+    'all applicants covered',
+  );
 
   assert.ok(matrix.unsupportedInputs && matrix.unsupportedInputs.length >= 5, '>=5 unsupported-input cases');
   for (const u of matrix.unsupportedInputs) {
@@ -123,18 +131,29 @@ test('format-matrix.json covers all formats x applicants within declared limits'
 test('workflow-outcomes.json defines the outcome tree, rejection codes and applicant rules', () => {
   const outcomes = readJson(ARTIFACTS.outcomes);
 
-  assert.deepEqual(Object.keys(outcomes.outcomes), ['extract', 'review_required', 'reject_unsupported'], 'three outcomes');
+  assert.deepEqual(
+    Object.keys(outcomes.outcomes),
+    ['extract', 'review_required', 'reject_unsupported'],
+    'three outcomes',
+  );
   assert.equal(outcomes.outcomes.extract.requiresHumanReview, false, 'extract requires no human review');
   assert.equal(outcomes.outcomes.review_required.requiresHumanReview, true, 'review requires human review');
   assert.equal(outcomes.outcomes.reject_unsupported.requiresHumanReview, true, 'reject requires human review');
 
   assert.deepEqual(outcomes.rejectionCodes, REJECTION_CODES, 'six rejection codes');
-  assert.deepEqual(Object.keys(outcomes.applicantAssociation), ['single', 'joint', 'guarantor'], 'three applicant associations');
+  assert.deepEqual(
+    Object.keys(outcomes.applicantAssociation),
+    ['single', 'joint', 'guarantor'],
+    'three applicant associations',
+  );
   assert.equal(outcomes.applicantAssociation.single.outcome, 'extract', 'single -> extract');
   assert.equal(outcomes.applicantAssociation.joint.outcome, 'extract', 'joint -> extract');
   assert.equal(outcomes.applicantAssociation.guarantor.outcome, 'review_required', 'guarantor -> review_required');
 
-  assert.ok(Array.isArray(outcomes.reviewTriggerReasons) && outcomes.reviewTriggerReasons.length >= 5, 'review triggers enumerated');
+  assert.ok(
+    Array.isArray(outcomes.reviewTriggerReasons) && outcomes.reviewTriggerReasons.length >= 5,
+    'review triggers enumerated',
+  );
 });
 
 test('Stage 2 artifacts contain no secrets, API keys, or Windows user paths', () => {

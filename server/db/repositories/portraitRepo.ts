@@ -20,9 +20,7 @@ export function createPortraitRepo(db: DatabaseType) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
 
-  const stmtGetById = db.prepare<string>(
-    `SELECT * FROM portraits WHERE id = ?`,
-  );
+  const stmtGetById = db.prepare<string>(`SELECT * FROM portraits WHERE id = ?`);
 
   const stmtGetByDocumentId = db.prepare<string>(
     `SELECT * FROM portraits WHERE document_id = ? ORDER BY quality_score DESC`,
@@ -32,13 +30,9 @@ export function createPortraitRepo(db: DatabaseType) {
     `SELECT * FROM portraits WHERE document_id IN (SELECT value FROM json_each(?)) ORDER BY quality_score DESC`,
   );
 
-  const stmtDeleteByDocumentId = db.prepare<string>(
-    `DELETE FROM portraits WHERE document_id = ?`,
-  );
+  const stmtDeleteByDocumentId = db.prepare<string>(`DELETE FROM portraits WHERE document_id = ?`);
 
-  const stmtExistsForDocument = db.prepare<string>(
-    `SELECT COUNT(*) as cnt FROM portraits WHERE document_id = ?`,
-  );
+  const stmtExistsForDocument = db.prepare<string>(`SELECT COUNT(*) as cnt FROM portraits WHERE document_id = ?`);
 
   return {
     insert(params: {

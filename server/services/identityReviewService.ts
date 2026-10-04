@@ -11,8 +11,8 @@
  * a profile reached through a merged-away exact id still reports done.
  */
 
-import fs from "node:fs";
-import path from "node:path";
+import fs from 'node:fs';
+import path from 'node:path';
 
 export interface IdentityReviewEntry {
   done: boolean;
@@ -46,14 +46,14 @@ export function createIdentityReviewService(filePath: string): IdentityReviewSer
     const states = new Map<string, IdentityReviewEntry>();
     if (mtimeMs >= 0) {
       try {
-        const parsed: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
-        if (parsed && typeof parsed === "object") {
+        const parsed: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        if (parsed && typeof parsed === 'object') {
           for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
             if (!id) continue;
             const entry = value as { done?: unknown; doneAt?: unknown };
             states.set(id, {
               done: entry.done === true,
-              doneAt: typeof entry.doneAt === "string" ? entry.doneAt : null,
+              doneAt: typeof entry.doneAt === 'string' ? entry.doneAt : null,
             });
           }
         }

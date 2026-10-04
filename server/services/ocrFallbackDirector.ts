@@ -114,7 +114,10 @@ export function directorConfigFromEnv(source: NodeJS.ProcessEnv = process.env): 
     reviewAfterSeconds: num(source.OCRDOCS_RESCUE_REVIEW_AFTER_SECONDS, DEFAULT_DIRECTOR_CONFIG.reviewAfterSeconds),
     maxJobsPerCycle: num(source.OCRDOCS_RESCUE_MAX_JOBS_PER_CYCLE, DEFAULT_DIRECTOR_CONFIG.maxJobsPerCycle),
     breakerThreshold: num(source.OCRDOCS_RESCUE_BREAKER_THRESHOLD, DEFAULT_DIRECTOR_CONFIG.breakerThreshold),
-    breakerCooldownSeconds: num(source.OCRDOCS_RESCUE_BREAKER_COOLDOWN_SECONDS, DEFAULT_DIRECTOR_CONFIG.breakerCooldownSeconds),
+    breakerCooldownSeconds: num(
+      source.OCRDOCS_RESCUE_BREAKER_COOLDOWN_SECONDS,
+      DEFAULT_DIRECTOR_CONFIG.breakerCooldownSeconds,
+    ),
   };
 }
 
@@ -160,9 +163,10 @@ export function createOcrFallbackDirector(
     }
 
     const actions: DirectorAction[] = [];
-    const silence = snapshot.workerPollAgeSeconds === null
-      ? 'no worker poll has ever been seen'
-      : `worker silent for ${Math.round(snapshot.workerPollAgeSeconds)}s`;
+    const silence =
+      snapshot.workerPollAgeSeconds === null
+        ? 'no worker poll has ever been seen'
+        : `worker silent for ${Math.round(snapshot.workerPollAgeSeconds)}s`;
 
     if (breakerAllows('ensure-worker', snapshot.now)) {
       actions.push({

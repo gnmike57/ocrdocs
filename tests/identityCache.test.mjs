@@ -17,28 +17,45 @@
  * extractionRepo.getLatestSnapshot), which makes each measurable contract above
  * directly observable without timing assertions.
  */
-import test from "node:test";
-import assert from "node:assert/strict";
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import * as esbuild from "esbuild";
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import * as esbuild from 'esbuild';
 
-const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const out = path.join(project, "node_modules", ".cache", "identity-cache", "ic.mjs");
+const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const out = path.join(project, 'node_modules', '.cache', 'identity-cache', 'ic.mjs');
 await esbuild.build({
-  entryPoints: [path.join(project, "server/services/identityService.ts")],
-  bundle: true, outfile: out, format: "esm", platform: "node", packages: "external", logLevel: "warning",
+  entryPoints: [path.join(project, 'server/services/identityService.ts')],
+  bundle: true,
+  outfile: out,
+  format: 'esm',
+  platform: 'node',
+  packages: 'external',
+  logLevel: 'warning',
 });
 const { createIdentityService } = await import(pathToFileURL(out).href);
 
 const DOCS = [
-  { id: "doc-a", filename: "a.pdf", mime_type: "application/pdf", status: "extracted", uploaded_at: "2026-01-01T00:00:00Z" },
-  { id: "doc-b", filename: "b.pdf", mime_type: "application/pdf", status: "extracted", uploaded_at: "2026-01-02T00:00:00Z" },
+  {
+    id: 'doc-a',
+    filename: 'a.pdf',
+    mime_type: 'application/pdf',
+    status: 'extracted',
+    uploaded_at: '2026-01-01T00:00:00Z',
+  },
+  {
+    id: 'doc-b',
+    filename: 'b.pdf',
+    mime_type: 'application/pdf',
+    status: 'extracted',
+    uploaded_at: '2026-01-02T00:00:00Z',
+  },
 ];
 const FIELD_ROWS = [
-  { field_name: "Given Names / First Name", field_value: "John", corrected_value: null },
-  { field_name: "Family Name / Surname", field_value: "Doe", corrected_value: null },
-  { field_name: "Date of Birth (DOB)", field_value: "14/08/1988", corrected_value: null },
+  { field_name: 'Given Names / First Name', field_value: 'John', corrected_value: null },
+  { field_name: 'Family Name / Surname', field_value: 'Doe', corrected_value: null },
+  { field_name: 'Date of Birth (DOB)', field_value: '14/08/1988', corrected_value: null },
 ];
 
 function makeService() {
@@ -51,11 +68,9 @@ function makeService() {
   };
   const extractionRepo = {
     getLatestSnapshot: (fieldNames) => {
-      const fields = (docId) =>
-        fieldNames.map((name) => FIELD_ROWS.find((r) => r.field_name === name))
-          .filter(Boolean);
+      const fields = () => fieldNames.map((name) => FIELD_ROWS.find((r) => r.field_name === name)).filter(Boolean);
       const m = new Map();
-      for (const d of DOCS) m.set(d.id, { extraction: { id: `ext-${d.id}`, document_id: d.id }, fields: fields(d.id) });
+      for (const d of DOCS) m.set(d.id, { extraction: { id: `ext-${d.id}`, document_id: d.id }, fields: fields() });
       return m;
     },
     getAllFieldRowsForDocumentIds: (documentIds) => {
@@ -71,18 +86,25 @@ function makeService() {
     photosForDocument: () => [],
     photosForIdentity: () => [],
   };
-  return { service: createIdentityService(documentRepo, extractionRepo, headshotService), stats: () => ({ getAllCalls }) };
+  return {
+    service: createIdentityService(documentRepo, extractionRepo, headshotService),
+    stats: () => ({ getAllCalls }),
+  };
 }
 
-test("listIdentities builds the snapshot exactly once (groups AND flags share the build)", () => {
+test('listIdentities builds the snapshot exactly once (groups AND flags share the build)', () => {
   const { service, stats } = makeService();
   const list = service.listIdentities();
   assert.equal(list.length, 1);
   assert.equal(list[0].documentCount, 2);
-  assert.equal(stats().getAllCalls, 1, `expected 1 document scan per listIdentities() call, got ${stats().getAllCalls}`);
+  assert.equal(
+    stats().getAllCalls,
+    1,
+    `expected 1 document scan per listIdentities() call, got ${stats().getAllCalls}`,
+  );
 });
 
-test("repeated reads reuse the cached snapshot until invalidation", () => {
+test('repeated reads reuse the cached snapshot until invalidation', () => {
   const { service, stats } = makeService();
   service.listIdentities();
   service.listIdentities();
@@ -92,33 +114,47 @@ test("repeated reads reuse the cached snapshot until invalidation", () => {
 
   service.invalidateGroups();
   service.listIdentities();
-  assert.equal(stats().getAllCalls, 2, "invalidateGroups must force exactly one rebuild on the next read");
+  assert.equal(stats().getAllCalls, 2, 'invalidateGroups must force exactly one rebuild on the next read');
 });
 
-test("different readers (list + detail + unassigned) share one consistent snapshot", () => {
+test('different readers (list + detail + unassigned) share one consistent snapshot', () => {
   const { service } = makeService();
   const summary = service.listIdentities()[0];
   const detail = service.getIdentityDetail(summary.identityId);
-  assert.ok(detail, "detail must resolve the identity the list produced");
+  assert.ok(detail, 'detail must resolve the identity the list produced');
   assert.equal(detail.documents.length, 2);
   assert.deepEqual(
     detail.documents.map((d) => d.document.id).sort(),
-    ["doc-a", "doc-b"],
-    "detail and list must agree on the documents, from the same snapshot",
+    ['doc-a', 'doc-b'],
+    'detail and list must agree on the documents, from the same snapshot',
   );
 });
 
-test("field catalogue pins the ids the service derives display names from", async () => {
-  const modulePath = path.join(project, "node_modules", ".cache", "identity-cache", "bankFields.mjs");
+test('field catalogue pins the ids the service derives display names from', async () => {
+  const modulePath = path.join(project, 'node_modules', '.cache', 'identity-cache', 'bankFields.mjs');
   await esbuild.build({
-    entryPoints: [path.join(project, "src/data/bankFields.ts")],
-    bundle: true, outfile: modulePath, format: "esm", platform: "node", packages: "external", logLevel: "warning",
+    entryPoints: [path.join(project, 'src/data/bankFields.ts')],
+    bundle: true,
+    outfile: modulePath,
+    format: 'esm',
+    platform: 'node',
+    packages: 'external',
+    logLevel: 'warning',
   });
   const { BANK_FIELD_DEFINITIONS, CORE_IDENTIFIER_DEFINITIONS } = await import(pathToFileURL(modulePath).href);
   const ids = new Set([...BANK_FIELD_DEFINITIONS, ...CORE_IDENTIFIER_DEFINITIONS].map((d) => d.id));
   // identityService resolves these ids to display names at module load and
   // throws if one is missing; pin the set the module depends on.
-  for (const id of ["given_names", "family_name", "date_of_birth", "drivers_licence", "licence_expiry", "residential_address", "passport_details", "credit_score"]) {
+  for (const id of [
+    'given_names',
+    'family_name',
+    'date_of_birth',
+    'drivers_licence',
+    'licence_expiry',
+    'residential_address',
+    'passport_details',
+    'credit_score',
+  ]) {
     assert.ok(ids.has(id), `field catalogue must retain "${id}" (identityService depends on it)`);
   }
 });

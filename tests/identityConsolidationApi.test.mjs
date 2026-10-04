@@ -35,7 +35,13 @@ async function loadServer() {
   const outfile = path.join(tempDir, 'server.mjs');
   await esbuild.build({
     entryPoints: [path.join(project, 'server.ts')],
-    bundle: true, write: true, outfile, format: 'esm', platform: 'node', packages: 'external', logLevel: 'warning',
+    bundle: true,
+    write: true,
+    outfile,
+    format: 'esm',
+    platform: 'node',
+    packages: 'external',
+    logLevel: 'warning',
   });
   return import(pathToFileURL(outfile).href);
 }
@@ -74,21 +80,33 @@ test('consolidated identities, document kinds and rear placement', async (t) => 
   t.after(async () => {
     if (server) await new Promise((resolve) => server.close(resolve));
     serverModule?.closeDb?.();
-    try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* Windows file lock */ }
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {
+      /* Windows file lock */
+    }
   });
 
   let licenceDoc;
-  let passportDoc;
   let rearOnlyDoc;
   let otherPersonDoc;
 
   await t.test('three spellings of one person become one profile; a different person does not join', async () => {
-    licenceDoc = await ingest(baseUrl, 'thomas-licence.png',
-      'Licence No: 038608335\nGiven Name: THOMAS\nFamily Name: CHAI\nDOB: 07 APR 1965\nLicence Expiry: 01-11-2027\nDriver licence Victoria');
-    passportDoc = await ingest(baseUrl, 'thomas-passport.png',
-      'PASSPORT AUSTRALIA\nGiven Name: THOMAS BUI KIUN\nFamily Name: CHAI\nDOB: 07-04-1965\nPassport No: PA6912928\nDate of expiry 2030');
-    otherPersonDoc = await ingest(baseUrl, 'kevin-statement.png',
-      'Given Name: KEVIN\nFamily Name: CHAI\nDOB: 07-04-1965\nOpening balance 100 Closing balance 90 Statement period');
+    licenceDoc = await ingest(
+      baseUrl,
+      'thomas-licence.png',
+      'Licence No: 038608335\nGiven Name: THOMAS\nFamily Name: CHAI\nDOB: 07 APR 1965\nLicence Expiry: 01-11-2027\nDriver licence Victoria',
+    );
+    await ingest(
+      baseUrl,
+      'thomas-passport.png',
+      'PASSPORT AUSTRALIA\nGiven Name: THOMAS BUI KIUN\nFamily Name: CHAI\nDOB: 07-04-1965\nPassport No: PA6912928\nDate of expiry 2030',
+    );
+    otherPersonDoc = await ingest(
+      baseUrl,
+      'kevin-statement.png',
+      'Given Name: KEVIN\nFamily Name: CHAI\nDOB: 07-04-1965\nOpening balance 100 Closing balance 90 Statement period',
+    );
 
     const body = await (await fetch(`${baseUrl}/api/identities`)).json();
     const chais = body.identities.filter((i) => i.familyName === 'Chai');
@@ -100,45 +118,72 @@ test('consolidated identities, document kinds and rear placement', async (t) => 
     assert.equal(body.diagnostics.consolidatedIdentities, 2);
   });
 
-  await t.test('a merged-away exact id still opens the consolidated profile, with documents sorted by kind', async () => {
-    const body = await (await fetch(`${baseUrl}/api/identities`)).json();
-    const thomas = body.identities.find((i) => i.givenNames.startsWith('Thomas'));
-    const mergedAway = thomas.mergedIdentityIds.find((id) => id !== thomas.identityId);
-    const res = await fetch(`${baseUrl}/api/identities/${mergedAway}`);
-    assert.equal(res.status, 200);
-    const detail = await res.json();
-    assert.equal(detail.identityId, thomas.identityId);
-    const kinds = Object.fromEntries(detail.documents.map((d) => [d.document.filename, d.documentKind]));
-    assert.deepEqual(kinds, { 'thomas-licence.png': 'drivers_licence', 'thomas-passport.png': 'passport' });
-  });
+  await t.test(
+    'a merged-away exact id still opens the consolidated profile, with documents sorted by kind',
+    async () => {
+      const body = await (await fetch(`${baseUrl}/api/identities`)).json();
+      const thomas = body.identities.find((i) => i.givenNames.startsWith('Thomas'));
+      const mergedAway = thomas.mergedIdentityIds.find((id) => id !== thomas.identityId);
+      const res = await fetch(`${baseUrl}/api/identities/${mergedAway}`);
+      assert.equal(res.status, 200);
+      const detail = await res.json();
+      assert.equal(detail.identityId, thomas.identityId);
+      const kinds = Object.fromEntries(detail.documents.map((d) => [d.document.filename, d.documentKind]));
+      assert.deepEqual(kinds, { 'thomas-licence.png': 'drivers_licence', 'thomas-passport.png': 'passport' });
+    },
+  );
 
-  await t.test('rear rows are placed live: by document, by stale stored id, and by the rear scan\'s own licence number', async () => {
-    // A rear-only scan: no name, but its OCR carries the same licence number.
-    rearOnlyDoc = await ingest(baseUrl, 'rear-scan.png', 'Licence No: 038608335\nCONDITIONS NIL');
-    const staleExact = exactId('chai', 'thomas bui kiun', '07041965'); // the merged-away passport bucket
-    const row = (key, documentId, identityId = null) => JSON.stringify({
-      occurrenceKey: key, documentId, identityId, modelDecision: 'confirmed', verificationState: 'verified',
-      document: `${key}.png`, page: 1, cardAsset: `cards/${key}.jpg`, pageAsset: `pages/${key}.jpg`,
-    });
-    fs.writeFileSync(path.join(rearDir, 'index.jsonl'), [
-      row('by-document', licenceDoc),
-      row('by-stale-id', null, staleExact),
-      row('by-licence-number', rearOnlyDoc),
-      row('other-person', otherPersonDoc),
-      row('orphan', null, 'ffffffffffffffff'),
-    ].join('\n') + '\n');
+  await t.test(
+    "rear rows are placed live: by document, by stale stored id, and by the rear scan's own licence number",
+    async () => {
+      // A rear-only scan: no name, but its OCR carries the same licence number.
+      rearOnlyDoc = await ingest(baseUrl, 'rear-scan.png', 'Licence No: 038608335\nCONDITIONS NIL');
+      const staleExact = exactId('chai', 'thomas bui kiun', '07041965'); // the merged-away passport bucket
+      const row = (key, documentId, identityId = null) =>
+        JSON.stringify({
+          occurrenceKey: key,
+          documentId,
+          identityId,
+          modelDecision: 'confirmed',
+          verificationState: 'verified',
+          document: `${key}.png`,
+          page: 1,
+          cardAsset: `cards/${key}.jpg`,
+          pageAsset: `pages/${key}.jpg`,
+        });
+      fs.writeFileSync(
+        path.join(rearDir, 'index.jsonl'),
+        [
+          row('by-document', licenceDoc),
+          row('by-stale-id', null, staleExact),
+          row('by-licence-number', rearOnlyDoc),
+          row('other-person', otherPersonDoc),
+          row('orphan', null, 'ffffffffffffffff'),
+        ].join('\n') + '\n',
+      );
 
-    const ids = await (await fetch(`${baseUrl}/api/identities`)).json();
-    const thomas = ids.identities.find((i) => i.givenNames.startsWith('Thomas'));
-    const kevin = ids.identities.find((i) => i.givenNames === 'Kevin');
-    const detail = await (await fetch(`${baseUrl}/api/identities/${thomas.identityId}`)).json();
-    const placed = Object.fromEntries(detail.rearLicences.map((r) => [r.occurrenceKey, r.assignmentBasis]));
-    assert.deepEqual(placed, { 'by-document': 'document', 'by-stale-id': 'stored_identity', 'by-licence-number': 'licence_number' });
+      const ids = await (await fetch(`${baseUrl}/api/identities`)).json();
+      const thomas = ids.identities.find((i) => i.givenNames.startsWith('Thomas'));
+      const kevin = ids.identities.find((i) => i.givenNames === 'Kevin');
+      const detail = await (await fetch(`${baseUrl}/api/identities/${thomas.identityId}`)).json();
+      const placed = Object.fromEntries(detail.rearLicences.map((r) => [r.occurrenceKey, r.assignmentBasis]));
+      assert.deepEqual(placed, {
+        'by-document': 'document',
+        'by-stale-id': 'stored_identity',
+        'by-licence-number': 'licence_number',
+      });
 
-    const kevinDetail = await (await fetch(`${baseUrl}/api/identities/${kevin.identityId}`)).json();
-    assert.deepEqual(kevinDetail.rearLicences.map((r) => r.occurrenceKey), ['other-person']);
+      const kevinDetail = await (await fetch(`${baseUrl}/api/identities/${kevin.identityId}`)).json();
+      assert.deepEqual(
+        kevinDetail.rearLicences.map((r) => r.occurrenceKey),
+        ['other-person'],
+      );
 
-    const queue = await (await fetch(`${baseUrl}/api/unassigned/evidence?kind=rear_licence&state=unassigned`)).json();
-    assert.deepEqual(queue.items.map((i) => i.evidenceId), ['rear:orphan']);
-  });
+      const queue = await (await fetch(`${baseUrl}/api/unassigned/evidence?kind=rear_licence&state=unassigned`)).json();
+      assert.deepEqual(
+        queue.items.map((i) => i.evidenceId),
+        ['rear:orphan'],
+      );
+    },
+  );
 });

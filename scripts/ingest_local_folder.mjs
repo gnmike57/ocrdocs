@@ -16,8 +16,19 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, extname, join, relative } from 'node:path';
 
 const ALLOWED_EXTENSIONS = new Set([
-  '.pdf', '.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.webp',
-  '.docx', '.rtf', '.xml', '.txt', '.json',
+  '.pdf',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.tif',
+  '.tiff',
+  '.bmp',
+  '.webp',
+  '.docx',
+  '.rtf',
+  '.xml',
+  '.txt',
+  '.json',
 ]);
 const MIME_BY_EXT = {
   '.pdf': 'application/pdf',
@@ -71,7 +82,11 @@ async function uploadBatch(serverUrl, root, files) {
     if (bytes.length > MAX_FILE_BYTES) {
       throw new Error(`file exceeds the 50 MB upload limit: ${file.relativePath}`);
     }
-    form.append('files', new Blob([bytes], { type: MIME_BY_EXT[ext] || 'application/octet-stream' }), basename(file.path));
+    form.append(
+      'files',
+      new Blob([bytes], { type: MIME_BY_EXT[ext] || 'application/octet-stream' }),
+      basename(file.path),
+    );
     paths.push(file.relativePath);
   }
   form.append('paths', JSON.stringify(paths));
@@ -121,7 +136,9 @@ async function main() {
     batches += 1;
     accepted += Number(result.acceptedFiles || current.length);
     queuedJobs += Number(result.queuedJobs || 0);
-    console.log(`[+] batch ${batches}: accepted ${result.acceptedFiles ?? current.length}, queued ${result.queuedJobs ?? 0}`);
+    console.log(
+      `[+] batch ${batches}: accepted ${result.acceptedFiles ?? current.length}, queued ${result.queuedJobs ?? 0}`,
+    );
     current = [];
     currentBytes = 0;
   };

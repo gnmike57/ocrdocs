@@ -1,47 +1,47 @@
 tools:
-    shell:
-        allow:
-            - curl *
-            - bash
-            - curl.exe *
-            - bash *
-            - git *
-            - echo *
-            - rm *
-            - which pool
-            - head *
-            - winget search pool *
-            - scoop search *
-            - powershell *
-            - ls *
-            - tar *
-            - sha256sum *
-            - tr *
-            - which *
-            - mkdir *
-            - cp *
-            - cmd.exe *
-            - powershell.exe *
-            - /mnt/c/Users/lnxzf/AppData/Local/Programs/pool/bin/pool.exe *
-            - grep *
-            - reg query "HKCU\Environment" *
-            - findstr *
-            - cd *
-            - cat *
-            - find *
-            - gh auth *
-            - env
-            - sed *
-            - /mnt/c/Program\ Files/GitHub\ CLI/gh.exe auth *
-            - Set-ExecutionPolicy *
-            - python *
-            - Remove-Item *
-            - Write-Output *
-            - '? { $_ *'
-            - '% { "  $_" *'
-            - Select-Object *
-            - Write-Output "(end importers)"
+  shell:
+    allow:
+      - curl *
+      - bash
+      - curl.exe *
+      - bash *
+      - git *
+      - echo *
+      - rm *
+      - which pool
+      - head *
+      - winget search pool *
+      - scoop search *
+      - powershell *
+      - ls *
+      - tar *
+      - sha256sum *
+      - tr *
+      - which *
+      - mkdir *
+      - cp *
+      - cmd.exe *
+      - powershell.exe *
+      - /mnt/c/Users/lnxzf/AppData/Local/Programs/pool/bin/pool.exe *
+      - grep *
+      - reg query "HKCU\Environment" *
+      - findstr *
+      - cd *
+      - cat *
+      - find *
+      - gh auth *
+      - env
+      - sed *
+      - /mnt/c/Program\ Files/GitHub\ CLI/gh.exe auth *
+      - Set-ExecutionPolicy *
+      - python *
+      - Remove-Item *
+      - Write-Output *
+      - '? { $_ *'
+      - '% { "  $_" *'
+      - Select-Object *
+      - Write-Output "(end importers)"
 mcp_servers:
-    poolside__agent__idea:
-        allow:
-            - read_file
+  poolside__agent__idea:
+    allow:
+      - read_file

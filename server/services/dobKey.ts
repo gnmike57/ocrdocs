@@ -26,18 +26,30 @@
  */
 
 const MONTHS: ReadonlyMap<string, number> = new Map<string, number>([
-  ['january', 1], ['jan', 1],
-  ['february', 2], ['feb', 2],
-  ['march', 3], ['mar', 3],
-  ['april', 4], ['apr', 4],
+  ['january', 1],
+  ['jan', 1],
+  ['february', 2],
+  ['feb', 2],
+  ['march', 3],
+  ['mar', 3],
+  ['april', 4],
+  ['apr', 4],
   ['may', 5],
-  ['june', 6], ['jun', 6],
-  ['july', 7], ['jul', 7],
-  ['august', 8], ['aug', 8],
-  ['september', 9], ['sep', 9], ['sept', 9],
-  ['october', 10], ['oct', 10],
-  ['november', 11], ['nov', 11],
-  ['december', 12], ['dec', 12],
+  ['june', 6],
+  ['jun', 6],
+  ['july', 7],
+  ['jul', 7],
+  ['august', 8],
+  ['aug', 8],
+  ['september', 9],
+  ['sep', 9],
+  ['sept', 9],
+  ['october', 10],
+  ['oct', 10],
+  ['november', 11],
+  ['nov', 11],
+  ['december', 12],
+  ['dec', 12],
 ]);
 
 function monthNumber(token: string): number | undefined {
@@ -79,9 +91,18 @@ export function isReliableDob(value: string): boolean {
 
   const dmy = raw.match(/^(\d{1,2})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(\d{4})$/);
   if (dmy) {
-    const day = Number(dmy[1]); const month = Number(dmy[2]); const year = Number(dmy[3]);
-    return (day >= 1 && day <= 31 && month >= 1 && month <= 12 && year >= 1900 && year <= 2100)
-      && (day > 12 ? isRealDate(year, month, day) : (isRealDate(year, month, day) || isRealDate(year, day, month)));
+    const day = Number(dmy[1]);
+    const month = Number(dmy[2]);
+    const year = Number(dmy[3]);
+    return (
+      day >= 1 &&
+      day <= 31 &&
+      month >= 1 &&
+      month <= 12 &&
+      year >= 1900 &&
+      year <= 2100 &&
+      (day > 12 ? isRealDate(year, month, day) : isRealDate(year, month, day) || isRealDate(year, day, month))
+    );
   }
   const ymd = raw.match(/^(\d{4})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(\d{1,2})$/);
   if (ymd) return isRealDate(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
@@ -95,11 +116,24 @@ export function isReliableDob(value: string): boolean {
 
   const shortYear = raw.match(/^(\d{1,2})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(\d{2})$/);
   if (shortYear) {
-    const day = Number(shortYear[1]); const month = Number(shortYear[2]); const year = expandTwoDigitYear(shortYear[3]);
-    return day >= 1 && day <= 31 && month >= 1 && month <= 12 && (day > 12 ? isRealDate(year, month, day) : (isRealDate(year, month, day) || isRealDate(year, day, month)));
+    const day = Number(shortYear[1]);
+    const month = Number(shortYear[2]);
+    const year = expandTwoDigitYear(shortYear[3]);
+    return (
+      day >= 1 &&
+      day <= 31 &&
+      month >= 1 &&
+      month <= 12 &&
+      (day > 12 ? isRealDate(year, month, day) : isRealDate(year, month, day) || isRealDate(year, day, month))
+    );
   }
   const shortNameYear = raw.match(/^(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?\s+(\d{2})$/);
-  if (shortNameYear) return isRealDate(expandTwoDigitYear(shortNameYear[3]), monthNumber(shortNameYear[2]) ?? 0, Number(shortNameYear[1]));
+  if (shortNameYear)
+    return isRealDate(
+      expandTwoDigitYear(shortNameYear[3]),
+      monthNumber(shortNameYear[2]) ?? 0,
+      Number(shortNameYear[1]),
+    );
 
   return false;
 }

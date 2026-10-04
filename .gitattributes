@@ -1,7 +1,9 @@
 # Normalise line endings so Windows and CI checkouts produce identical diffs.
-# Text files are stored with LF in the repository; Git converts on checkout
-# according to core.autocrlf / eol settings below.
-* text=auto
+# Text files are stored with LF in the repository AND checked out as LF, which
+# is what core.eol would otherwise override on Windows (its default is native,
+# i.e. CRLF). The explicit rules below repeat this per extension so the intent
+# is readable and so tools that ignore the catch-all still see it.
+* text=auto eol=lf
 
 # Files that must keep LF even on Windows (shell scripts, lockfiles, configs
 # consumed by POSIX tooling).

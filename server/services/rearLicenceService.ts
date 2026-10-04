@@ -10,11 +10,11 @@
  * gallery. The service never infers identity from a filename or a visual match.
  */
 
-import fs from "node:fs";
-import path from "node:path";
+import fs from 'node:fs';
+import path from 'node:path';
 
-export type RearAssignmentState = "assigned" | "unassigned" | "needs_review";
-export type RearVerificationState = "verified" | "needs_review";
+export type RearAssignmentState = 'assigned' | 'unassigned' | 'needs_review';
+export type RearVerificationState = 'verified' | 'needs_review';
 
 export interface RearLicenceEvidence {
   occurrenceKey: string;
@@ -49,23 +49,20 @@ export interface RearLicenceService {
  * the browser does not request `/assets/assets/...`.
  */
 function safeAssetUrl(asset: string): string | null {
-  const normalized = asset.replace(/\\/g, "/");
-  const relative = normalized.startsWith("assets/")
-    ? normalized.slice("assets/".length)
-    : normalized;
-  if (
-    !relative ||
-    relative.startsWith("/") ||
-    relative.split("/").some((part) => part === ".." || part === ".")
-  ) {
+  const normalized = asset.replace(/\\/g, '/');
+  const relative = normalized.startsWith('assets/') ? normalized.slice('assets/'.length) : normalized;
+  if (!relative || relative.startsWith('/') || relative.split('/').some((part) => part === '..' || part === '.')) {
     return null;
   }
-  const encoded = relative.split("/").map((part) => encodeURIComponent(part)).join("/");
+  const encoded = relative
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/');
   return `/rear-licences/assets/${encoded}`;
 }
 
 function asString(value: unknown): string {
-  return typeof value === "string" ? value : "";
+  return typeof value === 'string' ? value : '';
 }
 
 function asNullableString(value: unknown): string | null {
@@ -74,22 +71,22 @@ function asNullableString(value: unknown): string | null {
 }
 
 function asNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 function asAssignmentState(value: unknown, identityId: string | null, decision: string): RearAssignmentState {
-  if (value === "assigned" || value === "unassigned" || value === "needs_review") return value;
-  if (identityId) return "assigned";
-  return decision === "review" ? "needs_review" : "unassigned";
+  if (value === 'assigned' || value === 'unassigned' || value === 'needs_review') return value;
+  if (identityId) return 'assigned';
+  return decision === 'review' ? 'needs_review' : 'unassigned';
 }
 
 function asVerificationState(value: unknown, decision: string): RearVerificationState {
-  if (value === "verified" || value === "needs_review") return value;
-  return decision === "confirmed" ? "verified" : "needs_review";
+  if (value === 'verified' || value === 'needs_review') return value;
+  return decision === 'confirmed' ? 'verified' : 'needs_review';
 }
 
 export function createRearLicenceService(root: string): RearLicenceService {
-  const indexFile = path.join(root, "index.jsonl");
+  const indexFile = path.join(root, 'index.jsonl');
   let cache: {
     mtimeMs: number;
     all: RearLicenceEvidence[];
@@ -110,8 +107,8 @@ export function createRearLicenceService(root: string): RearLicenceService {
     const byIdentity = new Map<string, RearLicenceEvidence[]>();
     const byDocument = new Map<string, RearLicenceEvidence[]>();
     if (mtimeMs >= 0) {
-      const text = fs.readFileSync(indexFile, "utf8");
-      for (const line of text.split("\n")) {
+      const text = fs.readFileSync(indexFile, 'utf8');
+      for (const line of text.split('\n')) {
         if (!line.trim()) continue;
         let raw: Record<string, unknown>;
         try {
@@ -129,7 +126,7 @@ export function createRearLicenceService(root: string): RearLicenceService {
         if (!occurrenceKey || !cardUrl || !pageUrl) continue;
         const modelDecision = asString(raw.modelDecision);
         const bbox = Array.isArray(raw.bbox)
-          ? raw.bbox.filter((value): value is number => typeof value === "number" && Number.isFinite(value))
+          ? raw.bbox.filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
           : [];
         const evidence: RearLicenceEvidence = {
           occurrenceKey,
@@ -138,7 +135,7 @@ export function createRearLicenceService(root: string): RearLicenceService {
           assignmentState: asAssignmentState(raw.assignmentState, identityId, modelDecision),
           verificationState: asVerificationState(raw.verificationState, modelDecision),
           document: asString(raw.document),
-          page: typeof raw.page === "number" && Number.isFinite(raw.page) ? raw.page : 0,
+          page: typeof raw.page === 'number' && Number.isFinite(raw.page) ? raw.page : 0,
           part: asString(raw.part),
           cardUrl,
           pageUrl,
@@ -162,9 +159,15 @@ export function createRearLicenceService(root: string): RearLicenceService {
       }
     }
 
-    all.sort((a, b) => a.document.localeCompare(b.document) || a.page - b.page || a.occurrenceKey.localeCompare(b.occurrenceKey));
+    all.sort(
+      (a, b) =>
+        a.document.localeCompare(b.document) || a.page - b.page || a.occurrenceKey.localeCompare(b.occurrenceKey),
+    );
     for (const values of [...byIdentity.values(), ...byDocument.values()]) {
-      values.sort((a, b) => a.document.localeCompare(b.document) || a.page - b.page || a.occurrenceKey.localeCompare(b.occurrenceKey));
+      values.sort(
+        (a, b) =>
+          a.document.localeCompare(b.document) || a.page - b.page || a.occurrenceKey.localeCompare(b.occurrenceKey),
+      );
     }
     cache = { mtimeMs, all, byIdentity, byDocument };
     return cache;
@@ -181,7 +184,9 @@ export function createRearLicenceService(root: string): RearLicenceService {
       return load().all.filter((item) => !item.identityId);
     },
     forReview(): RearLicenceEvidence[] {
-      return load().all.filter((item) => item.verificationState === "needs_review" || item.assignmentState === "needs_review");
+      return load().all.filter(
+        (item) => item.verificationState === 'needs_review' || item.assignmentState === 'needs_review',
+      );
     },
     all(): RearLicenceEvidence[] {
       return load().all;

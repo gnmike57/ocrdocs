@@ -28,7 +28,8 @@ const SLOT_OPACITY = [1, 0.9, 0.75, 0.55];
 function extIcon(filename: string) {
   const ext = filename.split('.').pop()?.toLowerCase() || '';
   if (ext === 'pdf') return <FileText className="w-6 h-6 text-rose-400" />;
-  if (['png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'webp'].includes(ext)) return <FileImage className="w-6 h-6 text-amber-400" />;
+  if (['png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'webp'].includes(ext))
+    return <FileImage className="w-6 h-6 text-amber-400" />;
   return <FileQuestion className="w-6 h-6 text-slate-400" />;
 }
 

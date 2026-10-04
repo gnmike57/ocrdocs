@@ -10,11 +10,33 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Download, User, Calendar, FileStack, CheckCircle2, Clock, XCircle, Images, ExternalLink, ShieldCheck, FileText, IdCard } from 'lucide-react';
-import type { IdentityDetail, IdentityDocumentDetail, IdentityPhoto, KeyIdentifier, LocalJob, RearLicenceEvidence } from '../types';
+import {
+  ArrowLeft,
+  Download,
+  User,
+  Calendar,
+  FileStack,
+  CheckCircle2,
+  Clock,
+  XCircle,
+  Images,
+  ExternalLink,
+  ShieldCheck,
+  FileText,
+  IdCard,
+} from 'lucide-react';
+import type {
+  IdentityDetail,
+  IdentityDocumentDetail,
+  IdentityPhoto,
+  KeyIdentifier,
+  LocalJob,
+  RearLicenceEvidence,
+} from '../types';
 import { DocumentCard } from './identity/DocumentCard';
 import { FaceThumb } from './identity/FaceThumb';
 import { ZoomableImage } from './identity/Lightbox';
+import { errorMessage } from '../utils/errorText';
 
 export type DetailSelection = { type: 'identity'; id: string } | { type: 'document'; id: string };
 
@@ -63,13 +85,16 @@ function TierBadge({ identifier }: { identifier: KeyIdentifier }) {
  * because these are the details a reviewer looks up first, and every value is traceable
  * back to the exact source file(s) it was read from.
  */
-const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifier }) => {  return (
+const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifier }) => {
+  return (
     <div className="neon-card rounded-xl p-5">
       <div className="flex items-center justify-between gap-3 mb-2">
         <h3 className="text-[11px] font-mono font-bold uppercase tracking-widest text-slate-300">{identifier.label}</h3>
         <TierBadge identifier={identifier} />
       </div>
-      <div className="font-mono font-bold text-2xl sm:text-3xl tracking-wider text-matrix-300 text-glow-green break-all">{identifier.value}</div>
+      <div className="font-mono font-bold text-2xl sm:text-3xl tracking-wider text-matrix-300 text-glow-green break-all">
+        {identifier.value}
+      </div>
       <div className="text-[10px] font-mono text-slate-500 mt-1">{identifier.explanation}</div>
       {identifier.sources.length > 0 && (
         <div className="mt-3 pt-3 border-t border-white/5">
@@ -126,9 +151,13 @@ function HeadPhotoGrid({ photos }: { photos: IdentityPhoto[] }) {
           <span className="absolute bottom-1 left-1 right-1 flex items-center justify-between gap-1 px-1.5 py-0.5 bg-black/70 rounded text-[9px] font-mono text-slate-300 truncate">
             <span className="truncate">{p.document.split(/[\\/]/).pop()}</span>
             {p.verified ? (
-              <span className="shrink-0 text-matrix-400 font-bold" title="Face re-detected in crop">✓</span>
+              <span className="shrink-0 text-matrix-400 font-bold" title="Face re-detected in crop">
+                ✓
+              </span>
             ) : (
-              <span className="shrink-0 text-amber-400" title="Unverified crop — flagged by the detector QA pass">?</span>
+              <span className="shrink-0 text-amber-400" title="Unverified crop — flagged by the detector QA pass">
+                ?
+              </span>
             )}
           </span>
         </div>
@@ -160,8 +189,12 @@ function RearLicenceGrid({ items }: { items: RearLicenceEvidence[] }) {
             imgClassName="w-full aspect-[1.586] object-cover group-hover:scale-[1.02]"
           />
           <div className="p-2 text-[10px] font-mono text-slate-400 flex items-center justify-between gap-2">
-            <span className="truncate">{item.document} · p{item.page}</span>
-            <span className="shrink-0 text-amber-300">{item.assignmentState === 'assigned' ? 'Open source' : 'Review only'}</span>
+            <span className="truncate">
+              {item.document} · p{item.page}
+            </span>
+            <span className="shrink-0 text-amber-300">
+              {item.assignmentState === 'assigned' ? 'Open source' : 'Review only'}
+            </span>
           </div>
         </div>
       ))}
@@ -203,8 +236,8 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
       } else {
         await loadDocument(selection.id);
       }
-    } catch (e: any) {
-      setError(e?.message || 'Failed to load');
+    } catch (e) {
+      setError(errorMessage(e) || 'Failed to load');
     } finally {
       setLoading(false);
     }
@@ -269,7 +302,9 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
     return (
       <div className="space-y-4">
         <BackButton onBack={onBack} />
-        <div className="p-4 bg-rose-950/30 border border-rose-500/30 rounded-lg text-xs font-mono text-rose-300">{error}</div>
+        <div className="p-4 bg-rose-950/30 border border-rose-500/30 rounded-lg text-xs font-mono text-rose-300">
+          {error}
+        </div>
       </div>
     );
   }
@@ -282,14 +317,22 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
         <div className="neon-card rounded-xl p-5">
           <div className="flex items-center justify-between gap-3 mb-3">
             <div>
-              <div className="text-[10px] font-mono font-bold text-amber-300 uppercase tracking-widest mb-1">Unassigned Document</div>
+              <div className="text-[10px] font-mono font-bold text-amber-300 uppercase tracking-widest mb-1">
+                Unassigned Document
+              </div>
               <p className="text-xs font-mono text-slate-500">
-                No family name + date of birth could be matched yet, so this document isn't grouped under a person. Once it's extracted (or
-                corrected below), re-uploading a related document will group them together automatically.
+                No family name + date of birth could be matched yet, so this document isn't grouped under a person. Once
+                it's extracted (or corrected below), re-uploading a related document will group them together
+                automatically.
               </p>
             </div>
             {singleDoc && (
-              <FaceThumb url={singleDocPhotos[0]?.url ?? null} name={singleDoc.document.filename} size={64} rounded={false} />
+              <FaceThumb
+                url={singleDocPhotos[0]?.url ?? null}
+                name={singleDoc.document.filename}
+                size={64}
+                rounded={false}
+              />
             )}
           </div>
         </div>
@@ -329,7 +372,9 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
           type="button"
           data-testid="detail-done-toggle"
           onClick={() => void toggleDone()}
-          title={identity.done ? 'Review of this identity is marked done — click to unmark' : 'Mark this identity as done'}
+          title={
+            identity.done ? 'Review of this identity is marked done — click to unmark' : 'Mark this identity as done'
+          }
           className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-mono font-bold uppercase tracking-wider rounded-lg border transition-colors ${
             identity.done
               ? 'text-emerald-300 bg-emerald-950/40 border-emerald-500/40 hover:border-emerald-400'
@@ -352,13 +397,22 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {/* Name */}
             <div className="flex items-start gap-4 min-w-0">
-              <FaceThumb url={identity.thumbnailUrl} name={identity.fullName} size={96} rounded={false} zoomable className="hidden sm:flex" />
+              <FaceThumb
+                url={identity.thumbnailUrl}
+                name={identity.fullName}
+                size={96}
+                rounded={false}
+                zoomable
+                className="hidden sm:flex"
+              />
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-matrix-400 mb-2">
                   <User className="w-5 h-5" />
                   <h1 className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">Name</h1>
                 </div>
-                <div className="glitch-heading text-xl sm:text-2xl font-bold tracking-wide uppercase text-matrix-400 break-words">{identity.fullName}</div>
+                <div className="glitch-heading text-xl sm:text-2xl font-bold tracking-wide uppercase text-matrix-400 break-words">
+                  {identity.fullName}
+                </div>
                 {identity.licencesRead?.licence && identity.licencesRead?.card && (
                   <span
                     className="inline-flex items-center gap-1.5 mt-2 text-[10px] font-mono font-bold text-emerald-300 bg-emerald-950/40 border border-emerald-500/30 rounded px-2 py-0.5"
@@ -391,7 +445,10 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
                     </span>
                   )}
                   {identity.photoCount > 0 && (
-                    <a href="#head-photos" className="flex items-center gap-1.5 text-cyan-300 hover:text-cyan-200 transition-colors underline underline-offset-2">
+                    <a
+                      href="#head-photos"
+                      className="flex items-center gap-1.5 text-cyan-300 hover:text-cyan-200 transition-colors underline underline-offset-2"
+                    >
                       <Images className="w-3 h-3" />
                       {identity.photoCount} photo{identity.photoCount === 1 ? '' : 's'}
                     </a>
@@ -416,7 +473,9 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
               </div>
               {score ? (
                 <>
-                  <div className="font-mono font-bold text-xl sm:text-2xl text-matrix-300 text-glow-green">{score.value}</div>
+                  <div className="font-mono font-bold text-xl sm:text-2xl text-matrix-300 text-glow-green">
+                    {score.value}
+                  </div>
                   <a
                     href={`/api/documents/${score.documentId}/file`}
                     target="_blank"
@@ -500,11 +559,16 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
           Consolidated Breakdown // {identity.fieldBreakdown.length} fields
         </h2>
         {identity.fieldBreakdown.length === 0 ? (
-          <div className="text-xs font-mono text-slate-500">No fields extracted across this person's documents yet.</div>
+          <div className="text-xs font-mono text-slate-500">
+            No fields extracted across this person's documents yet.
+          </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
             {identity.fieldBreakdown.map((f) => (
-              <div key={f.name} className={`p-2.5 rounded border text-xs ${f.approved ? 'bg-matrix-950/30 border-matrix-500/40' : 'bg-black/40 border-white/5'}`}>
+              <div
+                key={f.name}
+                className={`p-2.5 rounded border text-xs ${f.approved ? 'bg-matrix-950/30 border-matrix-500/40' : 'bg-black/40 border-white/5'}`}
+              >
                 <div className="text-[10px] font-mono text-slate-500 truncate">{f.name}</div>
                 <div className="font-mono font-semibold text-matrix-300 truncate">{f.value}</div>
                 <div className="text-[9px] font-mono text-slate-600 mt-0.5 truncate">

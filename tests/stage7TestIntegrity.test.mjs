@@ -24,7 +24,8 @@ test('categorized npm commands are explicit, discoverable, and included in test:
     assert.match(packageJson.scripts[name], /node --test/, `${name} must invoke Node's visible test runner`);
   }
   assert.equal(typeof packageJson.scripts['test:all'], 'string', 'test:all must be declared');
-  for (const name of required.slice(0, -1)) assert.match(packageJson.scripts['test:all'], new RegExp(`test:${name.slice(5)}`));
+  for (const name of required.slice(0, -1))
+    assert.match(packageJson.scripts['test:all'], new RegExp(`test:${name.slice(5)}`));
   assert.doesNotMatch(packageJson.scripts['test:all'], /\|\||catch|true\s*$/i, 'test:all must not swallow failures');
 });
 
@@ -60,7 +61,10 @@ test('successful worker output remains visible and secrets are redacted', async 
 });
 
 test('worker script adapter passes the script path and captures its result', async (t) => {
-  const file = await fixture(t, "console.log(process.argv[1].replaceAll('\\\\', '/').endsWith('/fixture.mjs') ? 'SCRIPT_ADAPTER_OK' : 'SCRIPT_ADAPTER_BAD');\n");
+  const file = await fixture(
+    t,
+    "console.log(process.argv[1].replaceAll('\\\\', '/').endsWith('/fixture.mjs') ? 'SCRIPT_ADAPTER_OK' : 'SCRIPT_ADAPTER_BAD');\n",
+  );
   const result = await runWorkerScript(file, [], { pythonCommand: process.execPath, timeoutMs: 5_000 });
   assert.equal(result.exitCode, 0);
   assert.match(result.stdout, /SCRIPT_ADAPTER_OK/);

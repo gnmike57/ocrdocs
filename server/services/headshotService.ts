@@ -18,10 +18,10 @@
  * the extractor while the server is up is visible on the next request.
  */
 
-import fs from "node:fs";
-import path from "node:path";
+import fs from 'node:fs';
+import path from 'node:path';
 
-export type PhotoAssignmentState = "assigned" | "unassigned" | "needs_review";
+export type PhotoAssignmentState = 'assigned' | 'unassigned' | 'needs_review';
 
 /** A single extracted head photo, as surfaced through /api/identities. */
 export interface IdentityPhoto {
@@ -53,18 +53,19 @@ export interface HeadshotService {
 }
 
 function photoUrl(subdir: string | undefined, crop: string): string {
-  const segs = [subdir || "_unassigned", crop].filter(Boolean)
-    .map((s) => s.split("/").map(encodeURIComponent).join("/"));
-  return `/headshots/${segs.join("/")}`;
+  const segs = [subdir || '_unassigned', crop]
+    .filter(Boolean)
+    .map((s) => s.split('/').map(encodeURIComponent).join('/'));
+  return `/headshots/${segs.join('/')}`;
 }
 
 function assignmentState(identityId: string, verified: boolean): PhotoAssignmentState {
-  if (!identityId) return "unassigned";
-  return verified ? "assigned" : "needs_review";
+  if (!identityId) return 'unassigned';
+  return verified ? 'assigned' : 'needs_review';
 }
 
 export function createHeadshotService(headshotsRoot: string): HeadshotService {
-  const indexFile = path.join(headshotsRoot, "index.jsonl");
+  const indexFile = path.join(headshotsRoot, 'index.jsonl');
   let cache: {
     mtimeMs: number;
     all: IdentityPhoto[];
@@ -86,8 +87,8 @@ export function createHeadshotService(headshotsRoot: string): HeadshotService {
     const byIdentity = new Map<string, IdentityPhoto[]>();
     const byDocument = new Map<string, IdentityPhoto[]>();
     if (mtimeMs >= 0) {
-      const text = fs.readFileSync(indexFile, "utf8");
-      for (const line of text.split("\n")) {
+      const text = fs.readFileSync(indexFile, 'utf8');
+      for (const line of text.split('\n')) {
         if (!line.trim()) continue;
         let rec: Record<string, unknown>;
         try {
@@ -95,13 +96,13 @@ export function createHeadshotService(headshotsRoot: string): HeadshotService {
         } catch {
           continue; // tolerate a trailing partial line from an interrupted run
         }
-        const docId = String(rec.docId ?? "");
-        const identityId = String(rec.identityId ?? "");
+        const docId = String(rec.docId ?? '');
+        const identityId = String(rec.identityId ?? '');
         const subdir = rec.subdir ? String(rec.subdir) : undefined;
         const faces = Array.isArray(rec.headshots) ? rec.headshots : [];
         for (const f of faces) {
-          if (!f || typeof f !== "object") continue;
-          const crop = String((f as { crop?: unknown }).crop ?? "");
+          if (!f || typeof f !== 'object') continue;
+          const crop = String((f as { crop?: unknown }).crop ?? '');
           if (!crop) continue;
           const verified = Boolean((f as { verified?: unknown }).verified);
           const photo: IdentityPhoto = {
@@ -109,15 +110,15 @@ export function createHeadshotService(headshotsRoot: string): HeadshotService {
             url: photoUrl(subdir, crop),
             relPath: (f as { relPath?: unknown }).relPath
               ? String((f as { relPath?: unknown }).relPath)
-              : path.posix.join(subdir || "_unassigned", crop),
+              : path.posix.join(subdir || '_unassigned', crop),
             documentId: docId,
             identityId: identityId || null,
             assignmentState: assignmentState(identityId, verified),
-            document: String(rec.doc ?? ""),
+            document: String(rec.doc ?? ''),
             page: Number(rec.page ?? 0) || 0,
             bbox: Array.isArray((f as { bbox?: unknown }).bbox) ? (f as { bbox: number[] }).bbox : [],
             verified,
-            source: String(rec.source ?? ""),
+            source: String(rec.source ?? ''),
           };
           all.push(photo);
           // An identity gallery is deliberately limited to a verified crop
@@ -137,7 +138,9 @@ export function createHeadshotService(headshotsRoot: string): HeadshotService {
       }
     }
     for (const arr of [all, ...byIdentity.values(), ...byDocument.values()]) {
-      arr.sort((a, b) => Number(b.verified) - Number(a.verified) || a.document.localeCompare(b.document) || a.page - b.page);
+      arr.sort(
+        (a, b) => Number(b.verified) - Number(a.verified) || a.document.localeCompare(b.document) || a.page - b.page,
+      );
     }
     cache = { mtimeMs, all, byIdentity, byDocument };
     return cache;
@@ -151,7 +154,7 @@ export function createHeadshotService(headshotsRoot: string): HeadshotService {
       return load().byDocument.get(documentId) ?? [];
     },
     reviewPhotos(): IdentityPhoto[] {
-      return load().all.filter((photo) => photo.assignmentState !== "assigned");
+      return load().all.filter((photo) => photo.assignmentState !== 'assigned');
     },
     allPhotos(): IdentityPhoto[] {
       return load().all;
