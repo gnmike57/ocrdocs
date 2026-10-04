@@ -149,6 +149,8 @@ export interface IdentitySummary {
   /** Number of extracted head photos attached to this identity. */
   photoCount: number;
   previewDocuments: DocumentPreview[];
+  /** Exact-key ids merged into this group (the group's own id first). */
+  mergedIdentityIds: string[];
   /**
    * What has been READ for this one person: a format-valid driver's licence
    * number attributed to exactly this identity, and the licence card number

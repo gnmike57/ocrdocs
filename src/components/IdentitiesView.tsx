@@ -654,7 +654,9 @@ export const IdentitiesView: React.FC = () => {
                       <div className="flex items-center gap-1">
                         <span className="text-xs font-mono font-semibold text-slate-200 truncate">{id.fullName}</span>
                         {id.licencesRead?.licence && id.licencesRead?.card && (
-                          <IdCard className="w-3 h-3 shrink-0 text-emerald-300" title="Licence number read and licence card number read off the card" />
+                          <span title="Licence number read and licence card number read off the card" className="shrink-0 inline-flex">
+                            <IdCard className="w-3 h-3 text-emerald-300" />
+                          </span>
                         )}
                       </div>
                       <div className="text-[10px] font-mono text-slate-500 mt-0.5">DOB {id.dob}</div>

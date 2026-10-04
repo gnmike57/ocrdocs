@@ -137,18 +137,6 @@ function storeThumbnail(documentId: string, thumbnail: unknown): string | null {
   }
 }
 
-// The identity service caches its derived document-grouping snapshot between
-// mutations (see server/services/identityService.ts). Any successful mutating
-// request -- uploads, worker results, field corrections/approvals -- can change
-// what the next read must say, so it bumps the cache version.
-app.use((req, res, next) => {
-  if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
-    res.on("finish", () => {
-      if (res.statusCode < 400) identityService.invalidateGroups();
-    });
-  }
-  next();
-});
 
 // Face-match PROPOSALS written by scripts/face_match_proposals.py. They are
 // advisory only â€” the identity policy requires a human to confirm every
