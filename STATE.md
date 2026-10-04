@@ -1155,3 +1155,132 @@ purge/garbage suites passing; `npm test` 290/290; lint + build clean.
   mtimes 2026-10-03). Review: docs/IMAGE_DUPLICATES_REVIEW.md; full report
   data/duplicate_images_report.json (local-only).
 
+
+## 2026-05-10 identity search: ID-type filters, full-detail search, reviewer done-marks
+
+Added the identity-search filter chips and the full-detail search to the
+identities view, driven by new server-computed evidence:
+
+- `server/services/identityService.ts` aggregates per-profile `idFacts` after
+  the identifier-based attachment pass and composes an `idEvidence` block on
+  every `IdentitySummary`: `licenceFrontOrNumber` (licence scan or number),
+  `licenceBackOrCard` (placed rear card, a rear/back-named licence scan, or the
+  card number read), `passportAus` / `passportIntl` (AUS-prefix or AU-citizenship
+  signal wins; a bare passport with no origin signal reads overseas — corpus
+  prior: passports are supplied by overseas-born applicants), `medicare`
+  (field or filename) and `financials` (statement/payslip/tax/bill/loan
+  filenames or BSB/bank-account/credit-score fields). Filename kind hints are
+  exported from `documentKind.ts` (`filenameKindHints`) so the list endpoint
+  stays cheap — no per-document full-extraction reads.
+- `readFlags` now also returns `rearRoots` (every profile a rear occurrence was
+  placed on), which is the back-scan evidence even when the card's own OCR
+  failed. Snapshot field list extended with medicare / residency /
+  country-of-birth / BSB / account / credit-score display names (one extra
+  bounded read inside the same set-based snapshot query).
+- Full-detail search: `extractionRepo.getAllFieldRowsForDocumentIds` reads every
+  field row of the grouped documents in one set-based query; each profile gets a
+  lowercase `searchText` haystack (names, DOB, filenames, every extracted field
+  value, canonical licence keys so `038608335` and `38608335` both match, capped
+  at 4,000 chars). `src/utils/identitySearch.ts` matches every whitespace token
+  of the query against it.
+- Reviewer done-marks: new `server/services/identityReviewService.ts` (JSON
+  sidecar `data/identity_review_states.json`, mtime-cached like the rear-licence
+  root), `PUT /api/identities/:identityId/done` (canonicalises merged-away ids,
+  400 on a non-boolean body, 404 when the id matches no live profile — an
+  unknown id is never silently written), and `done` stamped onto
+  `/api/identities` and the detail endpoint (root id or any merged alias
+  marked counts).
+- UI (`IdentitiesView.tsx`): ID-type chips with live counts — Licence (ONE chip
+  requiring BOTH sides), Passport AUS, Passport INT, Medicare, Financials/Credit
+  — combined with AND, plus a "Hide done" toggle excluding marked identities;
+  done toggles on gallery rows and the detail page (optimistic, revert on
+  failure); PASS AUS / PASS INT / MEDICARE / FIN/CREDIT badges on rows; the
+  search box now searches any detail, not just the name.
+- Tests: `tests/identityIdEvidence.test.mjs` (14 tests: both-sides licence rule,
+  rear placement, passport region rules incl. citizenship/PR verdicts, medicare/
+  financials, searchText coverage incl. leading-zero licence keys, review
+  service persistence/alias/clear, token matcher) and an API sub-test in
+  `tests/identities.test.mjs` (PUT done → reflected in list + detail, 400 on a
+  bad body, haystack present). `identityCache.test.mjs` stub extended with
+  `getAllFieldRowsForDocumentIds`.
+- Verified: `tsc --noEmit` clean; `npm test` 311/311; live sanity over
+  `data/app.db` (86 identities): Licence 1 (Zhongjie Wang: front evidence + DL
+  back scan), Passport AUS 23, Passport INT 30, Medicare 2, Financials 30;
+  searches `038608335`, `eh9692611` and a free field word (`equifax`) all hit
+  the right profile.
+- Live end-to-end (real `dist/server.cjs`, real `data/app.db`, port 5199):
+  `/api/health` ok; 86 identities each carrying `idEvidence` (all six keys),
+  `searchText` and `done`; `PUT .../done {done:true}` -> 200 and reflected in
+  the list and the detail; `{}` body -> 400; unknown id -> 404; `{done:false}`
+  -> unmarked; `/` served the app and the live modules carried the chip
+  templates, labels and `matchesIdentitySearch`. Server stdout/stderr were
+  clean (0 error/exception/500 hits) and the run left no sidecar or process
+  behind. Residual risk: passport region is signal-based (prefix, citizenship,
+  country of birth, PR wording) — an unmarked passport defaults to INT,
+  documented in the chip tooltip.
+
+
+## 2026-05-10 fix-plan close-out: real React types, latent type bugs, hygiene
+
+  The fix plan is executed end-to-end except the security items (out of
+  scope by instruction). This pass closed H3, H4, H7 and H8, and in doing so
+  surfaced two latent bugs that had been invisible to the type checker.
+
+  H4 - React types. `@types/react` and `@types/react-dom` (^19) were not
+  installed, so every `.tsx` component was structurally `any` to tsc:
+  `IntrinsicElements` was untyped and props on third-party components were
+  never checked. Installing them turned on real checking over the whole UI.
+  Two errors fell out immediately and both were real defects, not noise:
+
+  - `src/types.ts` `IdentitySummary` was missing `mergedIdentityIds`. The
+    server has sent that field since the consolidation work
+    (`identityService.ts` builds it as `[...group.memberIds]`, and
+    `tests/identityConsolidationApi.test.mjs` asserts on it), and
+    `IdentitiesView.tsx` reads it to resolve a face suggestion's bucket id
+    back to a profile. With no type declaration the field was silently
+    `any`, so a future rename on the server would have broken face-match
+    suggestion labels at runtime with no compile error. Declared it.
+  - `IdentitiesView.tsx` passed `title=` to a lucide `IdCard` icon. Lucide
+    accepts no `title` prop, so the tooltip ("Licence number read and
+    licence card number read off the card") was never rendered. Wrapped the
+    icon in a `<span title=...>` so the explanation actually shows.
+
+  Also in `ErrorBoundary.tsx`: the `declare props` field and the
+  `setState` cast were React-legacy workarounds that only existed because
+  `React.Component` was untyped; both removed once real types landed.
+
+  H3 - hygiene. Removed all scratch: 30+ root `.tmp-*` files, `.tmp-sh/`
+  (16 files), `.tmp-bulktest/` (103 files, 559 MB of bulk-test exports that
+  contained extracted PII), `probe.sh`, `.ui-verify.mjs`, the two
+  `.tmp-eslint-report*.json` dumps and `.pytest_cache/`. Everything deleted
+  was git-ignored or untracked (verified with `git check-ignore` and
+  `git ls-files --error-unmatch` before removal), so the tree is clean and
+  no tracked file was touched.
+
+  H7 - docs. `docs/OCR_COVERAGE_REPORT.md` described the pipeline as
+  starting at `server/queue/eventBus.ts`, a module that no longer exists;
+  the queue flow is the `GET /api/jobs/claim` long-poll now. Dropped the
+  dead path reference.
+
+  H8 - server.ts already carried the comment documenting that field
+  extraction runs ~99 regexes synchronously on the request thread and that
+  input is capped before matching (the 2 MB bound). Nothing further needed;
+  recorded here so the item is not re-opened.
+
+  Gates, all re-run on this host after the change:
+  `npx tsc --noEmit` exit 0 (now with real React types in scope),
+  `npm test` **296/296**, `pytest tests/python` **345 passed / 1 skipped**,
+  `npx eslint . --quiet` exit 0, `npm run build` ok
+  (`dist/index-CkH-T23I.js` 575.41 kB / gzip 155.26 kB,
+  `dist/server.cjs` 346.6 kB). Note: the Python suite takes ~35 s and the
+  Node suite ~8.5 s, so both are run detached to a log file rather than
+  inline, since the shell tool kills a command at 30 s.
+
+  This pass shipped as one coordinated commit together with the concurrent
+  agent's identity-search feature (## 2026-05-10 identity search, above):
+  both workstreams edited server.ts, identityService.ts, src/types.ts and
+  IdentitiesView.tsx, so the tree was only coherent as a whole. Gates on the
+  merged tree: `tsc --noEmit` 0, `npm test` 311/311 (their idEvidence /
+  searchText / done tests included), pytest 345 passed / 1 skipped, eslint
+  clean, build ok (`dist/index-B5e5P5Gu.js` 580.77 kB, `dist/server.cjs`
+  349.4 kB).

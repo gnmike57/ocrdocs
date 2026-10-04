@@ -361,4 +361,54 @@ test('Identities — grouping, breakdown, file serving, and zip export', async (
     const res = await fetch(`${baseUrl}/api/identities/0000000000000000/export.zip`);
     assert.equal(res.status, 404);
   });
+
+  await t.test('PUT /api/identities/:id/done marks the profile and GET reflects it', async () => {
+    const before = await (await fetch(`${baseUrl}/api/identities`)).json();
+    const some = before.identities.find((i) => i.fullName === 'John Doe');
+    assert.ok(some, 'the John Doe identity exists by this point');
+    assert.equal(some.done, false, 'nothing is marked done initially');
+
+    const put = await fetch(`${baseUrl}/api/identities/${some.identityId}/done`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ done: true }),
+    });
+    assert.equal(put.status, 200);
+    assert.deepEqual(await put.json(), { identityId: some.identityId, done: true });
+
+    const after = await (await fetch(`${baseUrl}/api/identities`)).json();
+    assert.equal(after.identities.find((i) => i.identityId === some.identityId).done, true);
+
+    const detail = await (await fetch(`${baseUrl}/api/identities/${some.identityId}`)).json();
+    assert.equal(detail.done, true, 'the detail endpoint reports the mark too');
+
+    // The search haystack rides on every summary: a licence number or any
+    // field value must be findable, not just the name.
+    assert.ok(typeof some.searchText === 'string');
+    assert.ok(some.searchText.length > 0, 'searchText must not be empty');
+    assert.match(some.searchText, /john/, 'the given name is in the haystack');
+
+    const bad = await fetch(`${baseUrl}/api/identities/${some.identityId}/done`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(bad.status, 400, 'a body without a boolean done is rejected');
+
+    const unknown = await fetch(`${baseUrl}/api/identities/0000000000000000/done`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ done: true }),
+    });
+    assert.equal(unknown.status, 404, 'an id matching no live profile is not silently written');
+
+    const unmark = await fetch(`${baseUrl}/api/identities/${some.identityId}/done`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ done: false }),
+    });
+    assert.equal(unmark.status, 200);
+    const cleared = await (await fetch(`${baseUrl}/api/identities`)).json();
+    assert.equal(cleared.identities.find((i) => i.identityId === some.identityId).done, false);
+  });
 });

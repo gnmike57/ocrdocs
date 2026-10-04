@@ -1,12 +1,24 @@
 #!/usr/bin/env python3
 """Audit all unassigned docs: junk vs correlatable identities."""
-import json, sqlite3, sys
-from collections import defaultdict
+import argparse
+import json
+import os
+import sqlite3
 from pathlib import Path
 
-DB = "/home/flak3dd/ocrdocs/data/app.db"
-HEADSHOTS = Path("/home/flak3dd/ocrdocs/data/headshots")
-REARS = Path("/home/flak3dd/ocrdocs/data/rear_licences")
+_ap = argparse.ArgumentParser(description="Audit all unassigned docs: junk vs correlatable identities.")
+_ap.add_argument("--db", default=os.environ.get("OCRDOCS_DB_PATH", "/home/flak3dd/ocrdocs/data/app.db"),
+                 help="app database (default: $OCRDOCS_DB_PATH)")
+_ap.add_argument("--data-root", default=os.environ.get("OCRDOCS_DATA_ROOT", ""),
+                 help="data dir containing headshots/ and rear_licences/ (default: dir of --db)")
+_args = _ap.parse_args()
+DB = _args.db
+_data_root = Path(_args.data_root) if _args.data_root else Path(DB).resolve().parent
+HEADSHOTS = _data_root / "headshots"
+REARS = _data_root / "rear_licences"
+
+if not Path(DB).is_file():
+    raise SystemExit(f"app database not found: {DB} (pass --db or set $OCRDOCS_DB_PATH)")
 
 def norm(s): return (s or "").strip().lower()
 def nname(s): return "".join(c for c in (s or "").lower() if c.isalpha())
@@ -62,7 +74,7 @@ if props:
     strong = [r for r in props if r.get("tier") == "strong"]
     suggested = [r for r in props if r.get("tier") == "suggested"]
     print(f"  strong: {len(strong)} | suggested: {len(suggested)}")
-    print(f"  Strong unassigned detail:")
+    print("  Strong unassigned detail:")
     for r_ in strong:
         print(f"    crop={r_.get('crop_id','?')[:20]} -> {r_.get('profile_display_name','?')} sim={r_.get('best_similarity',0):.3f}")
 

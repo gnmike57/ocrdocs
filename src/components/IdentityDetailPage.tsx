@@ -219,14 +219,47 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
     load();
   }, [load]);
 
+  /**
+   * Mark (or clear) this identity's reviewer "done" state. Optimistic: the
+   * button flips immediately and reverts if the server rejects or drops the
+   * call, mirroring the toggle in the identities list.
+   */
+  const toggleDone = useCallback(async () => {
+    if (selection.type !== 'identity' || !identity) return;
+    const next = !(identity.done === true);
+    setIdentity((prev) => (prev ? { ...prev, done: next } : prev));
+    try {
+      const res = await fetch(`/api/identities/${selection.id}/done`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ done: next }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+    } catch {
+      setIdentity((prev) => (prev ? { ...prev, done: !next } : prev));
+    }
+  }, [identity, selection]);
+
   // While a lone document is still queued/processing, poll so the reviewer
   // doesn't have to manually refresh to see OCR land.
   useEffect(() => {
     if (selection.type !== 'document') return;
     const latestJob = singleDocJobs[0];
     if (!latestJob || (latestJob.status !== 'queued' && latestJob.status !== 'processing')) return;
-    const interval = setInterval(load, 4000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      // No point polling the OCR state while the tab can't be seen; the
+      // unhide handler below re-syncs immediately on return.
+      if (document.visibilityState === 'hidden') return;
+      load();
+    }, 4000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [selection, singleDocJobs, load]);
 
   if (loading) {
@@ -290,7 +323,23 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
 
   return (
     <div className="space-y-6">
-      <BackButton onBack={onBack} />
+      <div className="flex items-center justify-between gap-3">
+        <BackButton onBack={onBack} />
+        <button
+          type="button"
+          data-testid="detail-done-toggle"
+          onClick={() => void toggleDone()}
+          title={identity.done ? 'Review of this identity is marked done — click to unmark' : 'Mark this identity as done'}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-mono font-bold uppercase tracking-wider rounded-lg border transition-colors ${
+            identity.done
+              ? 'text-emerald-300 bg-emerald-950/40 border-emerald-500/40 hover:border-emerald-400'
+              : 'text-slate-400 bg-black/40 border-white/10 hover:border-emerald-500/40 hover:text-emerald-300'
+          }`}
+        >
+          <CheckCircle2 className="w-3.5 h-3.5" />
+          {identity.done ? 'Done' : 'Mark as done'}
+        </button>
+      </div>
 
       {/* ---- The three real headings: Name, Date of Birth, Credit Score ----
            These are peers, so they are laid out as three equal cells at the same type

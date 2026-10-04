@@ -14,13 +14,13 @@
 import { createHash } from 'crypto';
 import type { DocumentRepo } from '../db/repositories/documentRepo';
 import type { ExtractionRepo } from '../db/repositories/extractionRepo';
-import type { DocumentRow } from '../db/contracts';
+import type { DocumentRow, FieldRow } from '../db/contracts';
 import type { HeadshotService, IdentityPhoto } from './headshotService';
 import { BANK_FIELD_DEFINITIONS, CORE_IDENTIFIER_DEFINITIONS } from '../../src/data/bankFields';
 import { canonicalDob, isPlausibleIdentityDob, isReliableDob } from './dobKey';
 import { addressKey, consolidateBuckets, licenceKey, licenceKeysOf, looseDobKey, nameTokens } from './identityConsolidation';
 import type { RearLicenceEvidence } from './rearLicenceService';
-import { classifyDocument, type DocumentKind } from './documentKind';
+import { classifyDocument, filenameKindHints, type DocumentKind } from './documentKind';
 import { canonicaliseIdentifier, isValidIdentifier, tierExplanation, verificationTier } from './identifierKey';
 
 /**
@@ -44,6 +44,19 @@ const DATE_OF_BIRTH_FIELD = displayNameFor('date_of_birth');
 const LICENCE_NUMBER_FIELD = displayNameFor('drivers_licence');
 const LICENCE_EXPIRY_FIELD = displayNameFor('licence_expiry');
 const ADDRESS_FIELD = displayNameFor('residential_address');
+// ID-type filter evidence (the identity search chips): what each document
+// carries beyond the grouping fields above. Resolved from the catalogue like
+// the grouping fields, so a rename in bankFields.ts cannot silently break it.
+const MEDICARE_FIELD = displayNameFor('medicare_number');
+const RESIDENCY_FIELD = displayNameFor('residency_status');
+const COUNTRY_OF_BIRTH_FIELD = displayNameFor('country_of_birth');
+const BSB_FIELD = displayNameFor('bsb');
+const BANK_ACCOUNT_FIELD = displayNameFor('account_number');
+// Identifier display names, resolved from the catalogue like the grouping
+// fields above, so a rename in bankFields.ts cannot silently break this.
+const PASSPORT_FIELD = displayNameFor('passport_details');
+const LICENCE_FIELD = displayNameFor('drivers_licence');
+const CREDIT_SCORE_FIELD = displayNameFor('credit_score');
 
 /**
  * The field catalogue's logical order (title â†’ given â†’ middle â†’ family â†’ dob â†’
@@ -106,6 +119,39 @@ export interface IdentitySummary {
    * OCR carries the card's number.
    */
   licencesRead: { licence: boolean; card: boolean };
+  /**
+   * ID-type evidence behind the identity-search filters (IdentitiesView chips).
+   * Computed from this profile's documents: filename kind hints, the fields the
+   * snapshot carries, and where the rear-licence cards were placed.
+   */
+  idEvidence: IdentityIdEvidence;
+  /**
+   * Lowercase haystack of every detail this profile features (names, DOB,
+   * filenames, every extracted field value, identifier keys). The identity
+   * search matches any token of the query against it.
+   */
+  searchText: string;
+}
+
+/** The licence requirement is BOTH sides: (front scan or number) AND (back scan or card number). */
+export interface IdentityIdEvidence {
+  /** A licence front scan or a licence number read for this person. */
+  licenceFrontOrNumber: boolean;
+  /** A licence back scan (a placed rear card) or the card number read off it. */
+  licenceBackOrCard: boolean;
+  /** Passport evidence positively identified as Australian. */
+  passportAus: boolean;
+  /**
+   * Passport evidence that is overseas, or whose origin cannot be confirmed as
+   * Australian (a bare passport number with no nationality signal). The corpus
+   * is Australian credit applications, where a submitted passport overwhelmingly
+   * belongs to an overseas-born applicant, so an unmarked passport reads overseas.
+   */
+  passportIntl: boolean;
+  /** A Medicare card scan or a Medicare number read. */
+  medicare: boolean;
+  /** Financial or credit documents: statements, payslips, tax, bills, loans, BSB/account/credit score. */
+  financials: boolean;
 }
 
 /** A rear-licence row as currently placed; `assignmentBasis` says why. */
@@ -262,6 +308,131 @@ interface IdentityGroup {
   /** Exact-key ids merged into this group (the group's own id first). */
   memberIds: string[];
   documents: DocumentRow[];
+  /**
+   * Aggregated ID-type evidence over this profile's FINAL documents (after
+   * identifier-based attachment), for the identity-search filters.
+   */
+  idFacts: IdentityIdFacts;
+  /**
+   * Lowercase haystack of every detail this profile's documents feature:
+   * names, DOB, filenames, every extracted field value, plus the canonical
+   * licence/passport keys. The identity search matches against this so a
+   * reviewer can find a person by any detail, not just the name.
+   */
+  searchText: string;
+}
+
+/**
+ * Raw per-profile facts the ID-type filter composition reads. Kept separate
+ * from the flags so the region rules (a nationality word list) stay testable
+ * against the exact values the documents carry.
+ */
+interface IdentityIdFacts {
+  /** A document is a licence scan (filename) or carries a licence number. */
+  hasLicenceDoc: boolean;
+  /** A licence-named scan whose filename says rear/back — a BACK side scan. */
+  hasLicenceBackDoc: boolean;
+  /** A document is a passport scan (filename) or carries a passport value. */
+  hasPassportDoc: boolean;
+  /** Raw passport cell values; may carry an issuing-country prefix (CHN, AUS). */
+  passportValues: string[];
+  /** Residency/citizenship and country-of-birth values across the profile. */
+  originValues: string[];
+  hasMedicareDoc: boolean;
+  hasFinancialDoc: boolean;
+}
+
+/** A passport cell that starts with a 3-letter issuing-country code ("CHN EH9692611"). */
+const PASSPORT_COUNTRY_PREFIX_RE = /^([A-Z]{3})\s/;
+
+/**
+ * Region a passport value claims via its own country prefix. `AUS` is the
+ * Australian passport; any other issuing country (CHN, NZL, GBR, ...) is
+ * overseas. Values without a prefix say nothing here.
+ */
+function passportRegionFromValue(value: string): 'aus' | 'intl' | null {
+  const match = PASSPORT_COUNTRY_PREFIX_RE.exec((value || '').trim().toUpperCase());
+  if (!match) return null;
+  return match[1] === 'AUS' ? 'aus' : 'intl';
+}
+
+/**
+ * Values that say the person is an AUSTRALIAN CITIZEN, which is what an
+ * Australian passport holder is. Measured against the real corpus values
+ * ("AUSTRALIAN", "Australian citizen", "Aust. Citizen", "AUSTRALIA",
+ * "Citizen"). Bare "resident"/PR wording is deliberately NOT a citizen
+ * signal: a permanent resident keeps their overseas passport.
+ */
+const AU_CITIZEN_RE = /australian citizen|aust\.?\s*citizen|^australian$|^australia$|^citizen$|australian by (birth|descent)/i;
+
+/** Country names/origins seen in the corpus's citizenship and country-of-birth values. */
+const OVERSEAS_ORIGIN_RE =
+  /\b(china|chinese|peoples? republic|new zealand|nz|malaysia|malaysian|korea|korean|vietnam|vietnamese|philippines?|filipino|india|indian|hong ?kong|taiwan|taiwanese|japan|japanese|singapore|indonesia|thailand|nepal(?:ese)?|sri ?lanka|pakistan(?:i)?|bangladesh(?:i)?|fiji(?:an)?|samoa(?:n)?|tonga(?:n)?|england|scotland|wales|ireland|britain|british|united kingdom|germany|german|france|french|italy|italian|spain|spanish|greece|greek|portugal|portuguese|poland|polish|russia|ukraine|netherlands|dutch|holland|belgium|sweden|norway|denmark|finland|switzerland|hungary|romania|czech|turkey|turkish|lebanon(?:ese)?|iraq(?:i)?|iran|israel|saudi|egypt(?:ian)?|nigeria|ghana|kenya(?:n)?|south africa|zimbabwe|ethiopia|somali|sudan|colombia|venezuela|ecuador|peru(?:vian)?|bolivia|brazil|argentin|chile|uruguay|mexico|guatemala|cambodia|laos|myanmar|burma|mongolia|uzbekistan|kazakhstan|afghan(?:istan)?)\b/i;
+
+/**
+ * Residency wording that says the person is a NON-citizen resident (a
+ * permanent/temporary visa holder), whose passport is therefore an overseas
+ * one: "Permanent resident", "permanent visa", "PR 155", "visa holder".
+ */
+const RESIDENT_NOT_CITIZEN_RE = /\bpermanent resident\b|\bpermanent visa\b|\bvisa holder\b|\bpr\s*\d{2,3}\b/i;
+
+function looksAustralianCitizenship(value: string): boolean {
+  return AU_CITIZEN_RE.test(value.trim());
+}
+
+function looksOverseasOrigin(value: string): boolean {
+  const v = value.trim();
+  return OVERSEAS_ORIGIN_RE.test(v) || RESIDENT_NOT_CITIZEN_RE.test(v);
+}
+
+/** A fresh no-evidence fact set, used as the pre-aggregation placeholder. */
+function emptyIdFacts(): IdentityIdFacts {
+  return { hasLicenceDoc: false, hasLicenceBackDoc: false, hasPassportDoc: false, passportValues: [], originValues: [], hasMedicareDoc: false, hasFinancialDoc: false };
+}
+
+/** A licence-named file whose filename says rear/back is a BACK side scan. */
+const LICENCE_BACK_FILENAME_RE = /\brear\b|\bback\b/i;
+
+/** Hard cap so one pathological field value cannot blow up the list payload. */
+const SEARCH_TEXT_MAX_CHARS = 4000;
+
+/**
+ * One lowercase haystack per profile covering EVERY detail the profile
+ * features: names, DOB, document filenames, every extracted field value
+ * (corrected value wins, like the breakdown shows), plus the canonical
+ * licence keys and passport number so zero-padded/bare variants both match.
+ */
+function identitySearchText(
+  group: { givenNames: string; familyName: string; dob: string; documents: DocumentRow[] },
+  fieldRowsByDoc: Map<string, FieldRow[]>,
+  linkFields: Map<string, { licence: string }>,
+): string {
+  const parts = new Set<string>();
+  for (const piece of [group.givenNames, group.familyName, group.dob]) {
+    if (piece && piece.trim()) parts.add(piece.trim());
+  }
+  for (const doc of group.documents) {
+    if (doc.filename) parts.add(doc.filename);
+    for (const row of fieldRowsByDoc.get(doc.id) ?? []) {
+      const value = (row.corrected_value ?? row.field_value ?? '').trim();
+      if (value) parts.add(value);
+    }
+    // Identifier keys: `038608335` and `38608335` must both find the person,
+    // whatever form the corpus happened to store.
+    const licenceCell = linkFields.get(doc.id)?.licence ?? '';
+    for (const key of licenceKeysOf(licenceCell)) parts.add(key);
+    const passportCanonical = canonicaliseIdentifier(fieldValueOf(fieldRowsByDoc.get(doc.id) ?? [], PASSPORT_FIELD));
+    if (passportCanonical) parts.add(passportCanonical);
+  }
+  let text = [...parts].join(' ').toLowerCase();
+  if (text.length > SEARCH_TEXT_MAX_CHARS) text = text.slice(0, SEARCH_TEXT_MAX_CHARS);
+  return text;
+}
+
+/** The effective value of one field row list (corrected value wins), like fieldValue over rows. */
+function fieldValueOf(rows: FieldRow[], name: string): string {
+  const row = rows.find((f) => f.field_name === name && (f.corrected_value ?? f.field_value));
+  return row ? (row.corrected_value ?? row.field_value ?? '').trim() : '';
 }
 
 export function createIdentityService(documentRepo: DocumentRepo, extractionRepo: ExtractionRepo, headshotService: HeadshotService) {
@@ -280,12 +451,9 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
     return value.trim();
   }
 
-  // Display names of the identifier fields, resolved from the catalogue like the
-  // grouping fields above, so a rename in bankFields.ts cannot silently break this.
-  const PASSPORT_FIELD = displayNameFor('passport_details');
-  const LICENCE_FIELD = displayNameFor('drivers_licence');
-  const CREDIT_SCORE_FIELD = displayNameFor('credit_score');
-
+  // Display names of the identifier fields now live at module scope with the
+  // grouping fields above, so the module-level search-haystack builder and the
+  // in-service identifier readers share one resolution.
   /**
    * Gather the passport and licence values across every document in a group and attach
    * the evidence.
@@ -419,6 +587,34 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
   }
 
 
+  /**
+   * Derived-group cache. buildGroups() scans every document plus its latest
+   * extraction snapshot on every call (cheap per row, but the queue DB has
+   * >14k documents, so rebuilding on each identity read made the app take
+   * seconds per page). All readers share one cached build until the next
+   * successful mutating request bumps the version -- see the invalidation
+   * middleware in server.ts (uploads, worker results, field corrections and
+   * approvals all land there). Invalidation is explicit rather than TTL-based
+   * so a freshly corrected field is never masked by a stale snapshot.
+   */
+  let derivedGroupsVersion = 0;
+  let cachedDerivedGroups: GroupSnapshot | null = null;
+  let cachedDerivedGroupsVersion = -1;
+
+  function builtGroups(): GroupSnapshot {
+    if (cachedDerivedGroups && cachedDerivedGroupsVersion === derivedGroupsVersion) {
+      return cachedDerivedGroups;
+    }
+    cachedDerivedGroups = buildGroups();
+    cachedDerivedGroupsVersion = derivedGroupsVersion;
+    return cachedDerivedGroups;
+  }
+
+  /** Called by the server on every successful mutating request (see server.ts). */
+  function invalidateGroups() {
+    derivedGroupsVersion += 1;
+  }
+
   function buildGroups(): GroupSnapshot {
     const exact = new Map<string, IdentityGroup>();
     const unassigned: UnassignedDocument[] = [];
@@ -435,6 +631,14 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       LICENCE_NUMBER_FIELD,
       ADDRESS_FIELD,
       PASSPORT_FIELD,
+      // ID-type filter evidence: medicare / origin / financial fields. One
+      // extra bounded read inside the same set-based snapshot query.
+      MEDICARE_FIELD,
+      RESIDENCY_FIELD,
+      COUNTRY_OF_BIRTH_FIELD,
+      BSB_FIELD,
+      BANK_ACCOUNT_FIELD,
+      CREDIT_SCORE_FIELD,
     ]);
 
     const park = (doc: DocumentRow, photos: ReturnType<HeadshotService['photosForDocument']>) => {
@@ -488,7 +692,10 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       if (existing) {
         existing.documents.push(doc);
       } else {
-        exact.set(identityId, { givenNames, familyName, dob, memberIds: [identityId], documents: [doc] });
+        // idFacts/searchText are placeholders until the post-attachment
+        // aggregation runs; both are replaced for every final group before
+        // the snapshot is returned.
+        exact.set(identityId, { givenNames, familyName, dob, memberIds: [identityId], documents: [doc], idFacts: emptyIdFacts(), searchText: '' });
       }
     }
 
@@ -590,7 +797,70 @@ export function createIdentityService(documentRepo: DocumentRepo, extractionRepo
       }
     }
 
+    // ID-type evidence and the search haystack over each profile's FINAL
+    // documents (identifier-based attachment above may have added dob-less
+    // scans), so the identity-search filters see exactly what the profile
+    // actually holds. One set-based read of every grouped document's full
+    // field rows feeds the haystack.
+    const groupedDocIds: string[] = [];
+    for (const group of groups.values()) {
+      for (const doc of group.documents) groupedDocIds.push(doc.id);
+    }
+    const fieldRowsByDoc = extractionRepo.getAllFieldRowsForDocumentIds(groupedDocIds);
+    for (const group of groups.values()) {
+      group.idFacts = idFactsFor(group.documents, linkFields, latest);
+      group.searchText = identitySearchText(group, fieldRowsByDoc, linkFields);
+    }
+
     return { groups, unassigned: stillUnassigned, alias, documentIdentity, linkFields, attachedDocumentIds, clusterIdentifiers };
+  }
+
+  /**
+   * Aggregate the ID-type facts of one profile from its documents: filename
+   * kind hints (one source of truth in documentKind.ts) plus the snapshot's
+   * medicare/origin/financial fields, and the raw passport cells for the
+   * region rules.
+   */
+  function idFactsFor(
+    documents: DocumentRow[],
+    linkFields: GroupSnapshot['linkFields'],
+    latest: ReturnType<ExtractionRepo['getLatestSnapshot']>,
+  ): IdentityIdFacts {
+    const facts: IdentityIdFacts = {
+      hasLicenceDoc: false,
+      hasLicenceBackDoc: false,
+      hasPassportDoc: false,
+      passportValues: [],
+      originValues: [],
+      hasMedicareDoc: false,
+      hasFinancialDoc: false,
+    };
+    for (const doc of documents) {
+      const hints = filenameKindHints(doc.filename);
+      const fields = latest.get(doc.id)?.fields ?? [];
+      const licence = linkFields.get(doc.id)?.licence ?? fieldValue(fields, LICENCE_NUMBER_FIELD);
+      const passportValue = fieldValue(fields, PASSPORT_FIELD);
+      const medicare = fieldValue(fields, MEDICARE_FIELD);
+      const residency = fieldValue(fields, RESIDENCY_FIELD);
+      const countryOfBirth = fieldValue(fields, COUNTRY_OF_BIRTH_FIELD);
+      const bsb = fieldValue(fields, BSB_FIELD);
+      const account = fieldValue(fields, BANK_ACCOUNT_FIELD);
+      const creditScore = fieldValue(fields, CREDIT_SCORE_FIELD);
+      if (hints.has('drivers_licence') || licence.trim() !== '') facts.hasLicenceDoc = true;
+      if (hints.has('drivers_licence') && LICENCE_BACK_FILENAME_RE.test(doc.filename)) facts.hasLicenceBackDoc = true;
+      if (hints.has('passport') || passportValue.trim() !== '') {
+        facts.hasPassportDoc = true;
+        if (passportValue.trim() !== '') facts.passportValues.push(passportValue);
+      }
+      for (const origin of [residency, countryOfBirth]) {
+        if (origin.trim() !== '') facts.originValues.push(origin);
+      }
+      if (hints.has('medicare_card') || medicare.trim() !== '') facts.hasMedicareDoc = true;
+      if (hints.has('financial') || bsb.trim() !== '' || account.trim() !== '' || creditScore.trim() !== '') {
+        facts.hasFinancialDoc = true;
+      }
+    }
+    return facts;
   }
 
   /** Verified photos for every exact bucket folded into a profile, de-duplicated. */
@@ -803,11 +1073,15 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
    * flag means the licence CARD's own number was read off a card scan: a
    * rear occurrence placed on this profile whose document OCR carries the
    * card's number.
+   *
+   * Also returns every root a rear occurrence was placed on at all — the
+   * "licence BACK scan" evidence the identity-search filter needs, which
+   * stands even when the card's own number failed its OCR check.
    */
   function readFlags(
     snapshot: GroupSnapshot,
     rears: RearLicenceEvidence[],
-  ): Map<string, { licence: boolean; card: boolean }> {
+  ): { flags: Map<string, { licence: boolean; card: boolean }>; rearRoots: Set<string> } {
     const normLicence = (key: string) => key.replace(/^0+/, '') || '0';
     const clusterLicences = new Map<string, Set<string>>();
     const owners = new Map<string, Set<string>>();
@@ -836,9 +1110,11 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
     const placements = placeRears(snapshot, rears);
 
     const cardRoots = new Set<string>();
+    const rearRoots = new Set<string>();
     for (const rear of rears) {
       const placed = placements.get(rear.occurrenceKey);
       if (!placed?.identityId) continue;
+      rearRoots.add(placed.identityId);
       const ownLicence = rear.documentId ? snapshot.linkFields.get(rear.documentId)?.licence ?? '' : '';
       if (licenceKeysOf(ownLicence).length > 0) cardRoots.add(placed.identityId);
     }
@@ -856,10 +1132,57 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
       if (licence || cardRoots.has(root)) flags.set(root, { licence, card: cardRoots.has(root) });
     }
     for (const root of cardRoots) if (!flags.has(root)) flags.set(root, { licence: false, card: true });
-    return flags;
+    return { flags, rearRoots };
   }
 
-  function toSummary(identityId: string, group: IdentityGroup, read: { licence: boolean; card: boolean } = { licence: false, card: false }): IdentitySummary {
+  /**
+   * Compose the identity-search filter flags from a profile's raw facts: the
+   * aggregated document evidence, what the licence/card numbers read, and
+   * whether a rear (back) card was placed on the profile.
+   */
+  function idEvidenceFor(group: IdentityGroup, read: { licence: boolean; card: boolean }, rearPlaced: boolean): IdentityIdEvidence {
+    const facts = group.idFacts ?? emptyIdFacts();
+    let passportAus = false;
+    let passportIntl = false;
+    if (facts.hasPassportDoc) {
+      let au = false;
+      let overseas = false;
+      for (const value of facts.passportValues) {
+        const region = passportRegionFromValue(value);
+        if (region === 'aus') au = true;
+        else if (region === 'intl') overseas = true;
+      }
+      for (const origin of facts.originValues) {
+        if (looksAustralianCitizenship(origin)) au = true;
+        else if (looksOverseasOrigin(origin)) overseas = true;
+      }
+      passportAus = au;
+      // A passport with no country prefix and no citizenship/origin signal is
+      // treated as overseas: in this Australian corpus a submitted passport
+      // overwhelmingly belongs to an applicant whose passport is not
+      // Australian (an Australian citizen is normally evidenced by a licence
+      // and Medicare instead). An explicit AU signal always wins.
+      passportIntl = overseas || !au;
+    }
+    return {
+      // BOTH sides must be evidenced, each by either the scan or the number:
+      // front scan or licence number, back scan (placed rear card, a
+      // rear/back-named licence scan) or the licence card number read off it.
+      licenceFrontOrNumber: facts.hasLicenceDoc || read.licence,
+      licenceBackOrCard: rearPlaced || read.card || facts.hasLicenceBackDoc,
+      passportAus,
+      passportIntl,
+      medicare: facts.hasMedicareDoc,
+      financials: facts.hasFinancialDoc,
+    };
+  }
+
+  function toSummary(
+    identityId: string,
+    group: IdentityGroup,
+    read: { licence: boolean; card: boolean } = { licence: false, card: false },
+    rearPlaced = false,
+  ): IdentitySummary {
     const { extractedCount, pendingCount, failedCount } = statusCounts(group.documents);
     const givenNames = titleCase(group.givenNames);
     const familyName = titleCase(group.familyName);
@@ -882,14 +1205,19 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
         .map((d) => ({ id: d.id, filename: d.filename, mimeType: d.mime_type, status: d.status })),
       mergedIdentityIds: [...group.memberIds],
       licencesRead: read,
+      idEvidence: idEvidenceFor(group, read, rearPlaced),
+      searchText: group.searchText ?? '',
     };
   }
 
   function identitySummaries(
     groups: Map<string, IdentityGroup>,
-    read: Map<string, { licence: boolean; card: boolean }> = new Map(),
+    flags: Map<string, { licence: boolean; card: boolean }> = new Map(),
+    rearRoots: Set<string> = new Set(),
   ): IdentitySummary[] {
-    const summaries = Array.from(groups.entries()).map(([id, group]) => toSummary(id, group, read.get(id)));
+    const summaries = Array.from(groups.entries()).map(([id, group]) =>
+      toSummary(id, group, flags.get(id), rearRoots.has(id)),
+    );
     summaries.sort(
       (a, b) =>
         a.familyName.localeCompare(b.familyName) ||
@@ -910,9 +1238,9 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
    * twice and briefly expose mismatched counts while the second scan ran.
    */
   function listIdentitiesAndUnassigned(unassignedLimit = 200, unassignedOffset = 0, rears: RearLicenceEvidence[] = []) {
-    const built = buildGroups();
+    const built = builtGroups();
     const { groups, unassigned, clusterIdentifiers, attachedDocumentIds } = built;
-    const read = readFlags(built, rears);
+    const { flags, rearRoots } = readFlags(built, rears);
     const allUnassigned = sortedUnassigned(unassigned);
     const start = Math.max(0, unassignedOffset);
     const limit = Math.max(0, unassignedLimit);
@@ -945,7 +1273,7 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
     }
     const identifierConflicts = [...identifierToClusters.values()].filter((set) => set.size > 1).length;
     return {
-      identities: identitySummaries(groups, read),
+      identities: identitySummaries(groups, flags, rearRoots),
       unassigned: allUnassigned.slice(start, start + limit),
       unassignedTotal: allUnassigned.length,
       unassignedByStatus,
@@ -963,18 +1291,22 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
   }
 
   function listIdentities(): IdentitySummary[] {
-    return identitySummaries(buildGroups().groups, readFlags(buildGroups(), []));
+    // One build for the groups AND the read-flags: rebuilding between the two
+    // used to double the scan cost and could disagree under a concurrent write.
+    const built = builtGroups();
+    const { flags, rearRoots } = readFlags(built, []);
+    return identitySummaries(built.groups, flags, rearRoots);
   }
 
   function listUnassigned(): UnassignedDocument[] {
-    return sortedUnassigned(buildGroups().unassigned);
+    return sortedUnassigned(builtGroups().unassigned);
   }
 
   function getIdentityDetail(
     requestedId: string,
     rears: RearLicenceEvidence[] = [],
   ): (IdentityDetail & { rearLicences: PlacedRearLicence[] }) | undefined {
-    const snapshot = buildGroups();
+    const snapshot = builtGroups();
     const { groups, alias } = snapshot;
     // A merged-away exact id (old bookmark, sidecar row) resolves to its profile.
     const identityId = alias.get(requestedId) ?? requestedId;
@@ -1022,9 +1354,14 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
     }
 
     const placements = placeRears(snapshot, rears);
-    const read = readFlags(snapshot, rears);
+    const { flags, rearRoots } = readFlags(snapshot, rears);
     return {
-      ...toSummary(identityId, group, read.get(identityId) ?? { licence: false, card: false }),
+      ...toSummary(
+        identityId,
+        group,
+        flags.get(identityId) ?? { licence: false, card: false },
+        rearRoots.has(identityId),
+      ),
       documents,
       fieldBreakdown: Array.from(bestByField.values()).sort(byCatalogueOrder),
       photos: photosForGroup(group),
@@ -1036,10 +1373,10 @@ function placeRears(snapshot: GroupSnapshot, rears: RearLicenceEvidence[]): Map<
 
   /** Every rear-licence row with its current, live placement (see placeRears). */
   function placeRearLicences(rears: RearLicenceEvidence[]): PlacedRearLicence[] {
-    return applyPlacements(rears, placeRears(buildGroups(), rears));
+    return applyPlacements(rears, placeRears(builtGroups(), rears));
   }
 
-  return { listIdentities, listUnassigned, listIdentitiesAndUnassigned, getIdentityDetail, placeRearLicences };
+  return { listIdentities, listUnassigned, listIdentitiesAndUnassigned, getIdentityDetail, placeRearLicences, invalidateGroups };
 }
 
 export type IdentityService = ReturnType<typeof createIdentityService>;

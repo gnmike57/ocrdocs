@@ -43,13 +43,18 @@ export const GeminiChatbot: React.FC = () => {
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        // The persona/system instruction is owned by the server's /api/chat
+        // endpoint (server.ts) -- keeping a copy here would silently fork the
+        // two prompts, so the client sends messages only.
         body: JSON.stringify({
           messages: updatedMessages.map(m => ({ role: m.role, content: m.content })),
-          systemInstruction: 'You are the Senior Australian Banking OCR Systems Architect operating inside a secure, classified terminal. Be highly technical, concise, and provide production-grade Regex/OCR code snippets.',
         }),
       });
 
       const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || `Server responded ${response.status}`);
+      }
       setMessages(prev => [...prev, {
         id: `model-${Date.now()}`,
         role: 'model',

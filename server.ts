@@ -37,6 +37,7 @@ import { upload, bulkUpload, skippedUploads } from "./server/middleware/upload";
 import { createIdentityService } from "./server/services/identityService";
 import { createHeadshotService } from "./server/services/headshotService";
 import { createRearLicenceService } from "./server/services/rearLicenceService";
+import { createIdentityReviewService } from "./server/services/identityReviewService";
 import { createImportService, type PreparseShell, type UploadedFile } from "./server/services/importService";
 import { spawn } from "node:child_process";
 import {
@@ -83,6 +84,12 @@ const REAR_LICENCES_ROOT =
   path.join(path.dirname(path.resolve(process.env.DATABASE_PATH || "data/app.db")), "rear_licences");
 const rearLicenceService = createRearLicenceService(REAR_LICENCES_ROOT);
 const identityService = createIdentityService(documentRepo, extractionRepo, headshotService);
+// Reviewer "done" marks for identities (the search's exclude-done filter):
+// a small JSON sidecar next to the database, like the rear-licence root.
+const IDENTITY_REVIEW_FILE =
+  process.env.OCRDOCS_IDENTITY_REVIEW_FILE ||
+  path.join(path.dirname(path.resolve(process.env.DATABASE_PATH || "data/app.db")), "identity_review_states.json");
+const identityReviewService = createIdentityReviewService(IDENTITY_REVIEW_FILE);
 // Small preview images live next to the database too (data/thumbs by default).
 // They are produced by the OCR worker -- which already holds the decoded
 // pixels -- and posted back with the result, so the server never needs an
@@ -138,6 +145,18 @@ function storeThumbnail(documentId: string, thumbnail: unknown): string | null {
 }
 
 
+// The identity service caches its derived document-grouping snapshot between
+// mutations (see server/services/identityService.ts). Any successful mutating
+// request -- uploads, worker results, field corrections/approvals -- can change
+// what the next read must say, so it bumps the cache version.
+app.use((req, res, next) => {
+  if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
+    res.on("finish", () => {
+      if (res.statusCode < 400) identityService.invalidateGroups();
+    });
+  }
+  next();
+});
 // Face-match PROPOSALS written by scripts/face_match_proposals.py. They are
 // advisory only â€” the identity policy requires a human to confirm every
 // assignment â€” so the evidence queue shows them as suggestions, never states.
@@ -1225,6 +1244,18 @@ app.get("/api/unassigned/evidence", (req, res) => {
 // + date_of_birth (see server/services/identityService.ts). No separate
 // identities table -- the grouping is derived live from real extraction
 // data, so it can never disagree with what the fields table actually says.
+
+/**
+ * The reviewer "done" mark for one profile: true when its root id or any
+ * merged-away alias id carries the mark, so a profile reached through a
+ * stale exact id still reports its state.
+ */
+function identityDoneFlag(identity: { identityId: string; mergedIdentityIds: string[] }): boolean {
+  return identityReviewService.isDoneFor(
+    identity.mergedIdentityIds.length > 0 ? identity.mergedIdentityIds : [identity.identityId],
+  );
+}
+
 app.get("/api/identities", (req, res) => {
   const rawLimit = Array.isArray(req.query.unassigned_limit)
     ? req.query.unassigned_limit[0]
@@ -1239,6 +1270,8 @@ app.get("/api/identities", (req, res) => {
   const snapshot = identityService.listIdentitiesAndUnassigned(unassignedLimit, unassignedOffset, rearLicenceService.all());
   return res.json({
     ...snapshot,
+    // done flags feed the identity search's "exclude IDs marked as done" filter.
+    identities: snapshot.identities.map((identity) => ({ ...identity, done: identityDoneFlag(identity) })),
     unassigned: snapshot.unassigned.map((document) => ({
       ...document,
       photos: document.photos.map(publicPhoto),
@@ -1253,8 +1286,32 @@ app.get("/api/identities/:identityId", (req: express.Request<{ identityId: strin
   }
   return res.json({
     ...identity,
+    done: identityDoneFlag(identity),
     photos: identity.photos.map(publicPhoto),
   });
+});
+
+// Mark or clear the reviewer "done" state for one identity profile. The state
+// is review-workflow data, not derived data: it lives in a JSON sidecar next
+// to the database and a merged-away exact id is canonicalised to its live
+// profile root, so the sidecar holds one entry per profile. An id that matches
+// no live profile (root or merged alias) is a client error, not a silent write.
+app.put("/api/identities/:identityId/done", (req: express.Request<{ identityId: string }>, res) => {
+  const body = (req.body ?? {}) as { done?: unknown };
+  if (typeof body.done !== "boolean") {
+    return res.status(400).json({ error: 'Body must be JSON: {"done": true|false}' });
+  }
+  const summary = identityService
+    .listIdentities()
+    .find(
+      (candidate) =>
+        candidate.identityId === req.params.identityId || candidate.mergedIdentityIds.includes(req.params.identityId),
+    );
+  if (!summary) {
+    return res.status(404).json({ error: "Identity not found" });
+  }
+  identityReviewService.markDone(summary.identityId, body.done);
+  return res.json({ identityId: summary.identityId, done: body.done });
 });
 
 // ---------------------------------------------------------------------------

@@ -39,6 +39,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--headshots-root", required=True)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--force", action="store_true",
+                        help="re-apply proposals whose relPath is already in face_applied.jsonl (bypasses the idempotency guard)")
     args = parser.parse_args()
     root = Path(os.path.abspath(args.headshots_root))
     proposals_file = root / "face_proposals.jsonl"
@@ -78,9 +80,28 @@ def main() -> int:
             rel_lookup[rel] = {"rec": rec, "face": face, "subdir": subdir or "_unassigned", "crop": crop}
     print(f"index rows: {len(rel_lookup)}")
 
+    # Idempotency: face_applied.jsonl is the durable apply ledger -- a relPath
+    # listed there has already landed, so re-running --apply must not re-write
+    # the same rows or double-log them.
+    already_applied: set[str] = set()
+    ledger = root / "face_applied.jsonl"
+    if not args.force and ledger.is_file():
+        for line in ledger.read_text(encoding="utf-8").split("\n"):
+            if not line.strip():
+                continue
+            try:
+                already_applied.add(str(json.loads(line).get("relPath") or "").replace("\\", "/"))
+            except ValueError:
+                continue
+    already_applied.discard("")
+
     applied = []
+    skipped_applied = 0
     for row in strong:
-        rel = str(row.get("relPath") or "")
+        rel = str(row.get("relPath") or "").replace("\\", "/")
+        if rel in already_applied:
+            skipped_applied += 1
+            continue
         entry = rel_lookup.get(rel)
         if not entry:
             print(f"  SKIP (not in index): {rel}")
@@ -88,6 +109,10 @@ def main() -> int:
         if entry["rec"].get("identityId"):
             continue  # already assigned
         applied.append(row)
+        already_applied.add(rel)
+
+    if skipped_applied:
+        print(f"  skip (already applied): {skipped_applied}")
 
     print(f"to apply: {len(applied)}")
     if not applied:

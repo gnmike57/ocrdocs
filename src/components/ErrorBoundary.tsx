@@ -22,12 +22,6 @@ interface ErrorBoundaryState {
 }
 
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
-  // This project has no @types/react installed (every other component is a
-  // function component, so it's never come up) -- React.Component resolves
-  // as untyped, so inherited members like `props`/`setState` don't type-check
-  // unless redeclared here. `declare` emits no runtime code; React's own
-  // constructor still assigns the real `this.props`.
-  declare readonly props: Readonly<ErrorBoundaryProps>;
   state: ErrorBoundaryState = { error: null };
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
@@ -40,8 +34,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   componentDidUpdate(prevProps: ErrorBoundaryProps) {
     if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
-      // setState is inherited from the (untyped, see above) React.Component base.
-      (this as unknown as { setState: (s: ErrorBoundaryState) => void }).setState({ error: null });
+      this.setState({ error: null });
     }
   }
 

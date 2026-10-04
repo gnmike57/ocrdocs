@@ -6,7 +6,7 @@ Coverage is measured against the 60 `BANK_FIELD_PATTERNS` in `scripts/ocr_spark_
 
 ## Pipeline shape
 
-`server/queue/eventBus.ts` → DGX worker claims a `queued` job (`GET /api/jobs/claim`,
+DGX worker claims a `queued` job (`GET /api/jobs/claim`,
 `204` = idle), downloads bytes (`GET /api/jobs/:id/file`, 120 s), runs the real multi-pass
 engine, posts `POST /api/jobs/:id/result` with payload `{status, rawText, passes, engineUsed}`.
 

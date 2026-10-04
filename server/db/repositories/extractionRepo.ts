@@ -184,6 +184,31 @@ export function createExtractionRepo(db: DatabaseType) {
     },
 
     /**
+     * All field rows of the LATEST extraction of the given documents, in one
+     * set-based read, grouped by document id. The identity search composes a
+     * per-profile haystack from this, so a reviewer can find a person by any
+     * detail their documents carry, not just the grouping fields.
+     */
+    getAllFieldRowsForDocumentIds(documentIds: string[]): Map<string, FieldRow[]> {
+      const result = new Map<string, FieldRow[]>();
+      if (documentIds.length === 0) return result;
+      const rows = db
+        .prepare(
+          `SELECT d.id AS document_id, f.*
+           FROM fields f
+           JOIN documents d ON d.latest_extraction_id = f.extraction_id
+           WHERE d.id IN (SELECT value FROM json_each(?))`,
+        )
+        .all(JSON.stringify(documentIds)) as Array<FieldRow & { document_id: string }>;
+      for (const row of rows) {
+        const list = result.get(row.document_id);
+        if (list) list.push(row);
+        else result.set(row.document_id, [row]);
+      }
+      return result;
+    },
+
+    /**
      * Version numbers are per document: re-processing a document yields
      * version 2, 3, ... so prior extractions stay distinguishable instead of
      * every row claiming to be version 1.

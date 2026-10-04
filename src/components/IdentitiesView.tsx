@@ -31,6 +31,7 @@ import {
   IdCard,
 } from 'lucide-react';
 import type { IdentitySummary, UnassignedDocument, UnassignedEvidenceItem } from '../types';
+import { matchesIdentitySearch } from '../utils/identitySearch';
 import { FlipStack } from './identity/FlipStack';
 import { FaceThumb } from './identity/FaceThumb';
 import { ZoomableImage } from './identity/Lightbox';
@@ -45,6 +46,51 @@ const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const BATCH_MAX_FILES = 100;
 const BATCH_MAX_BYTES = 200 * 1024 * 1024;
 const UNASSIGNED_PAGE_SIZE = 200;
+
+/** Keys of the ID-type filter chips (see the ID_TYPE_FILTERS row in the sidebar). */
+type IdTypeFilterKey = 'licence' | 'passport_aus' | 'passport_intl' | 'medicare' | 'financials';
+
+/**
+ * The ID-type filter chips for the identity search. The licence chip is ONE
+ * filter: an identity matches only when BOTH sides are evidenced, each by
+ * either the scan or the number — (licence front scan OR licence number read)
+ * AND (licence back scan OR licence card number read).
+ */
+const ID_TYPE_FILTERS: Array<{ key: IdTypeFilterKey; label: string; title: string }> = [
+  {
+    key: 'licence',
+    label: 'Licence',
+    title: 'Has BOTH: a licence front scan or a licence number read, AND a licence back scan or a licence card number read',
+  },
+  {
+    key: 'passport_aus',
+    label: 'Passport AUS',
+    title: 'Has an Australian passport (an AUS-issued number or Australian citizenship evidence)',
+  },
+  {
+    key: 'passport_intl',
+    label: 'Passport INT',
+    title: 'Has an overseas passport (or a passport whose origin is not confirmed Australian)',
+  },
+  {
+    key: 'medicare',
+    label: 'Medicare',
+    title: 'Has a Medicare card scan or a Medicare number',
+  },
+  {
+    key: 'financials',
+    label: 'Financials/Credit',
+    title: 'Has financial or credit documents: statements, payslips, tax, bills, loans, or BSB/bank account/credit score',
+  },
+];
+
+/** Whether one identity satisfies one ID-type chip (active chips combine with AND). */
+function matchesIdTypeFilter(identity: IdentitySummary, key: IdTypeFilterKey): boolean {
+  const evidence = identity.idEvidence;
+  if (!evidence) return false;
+  if (key === 'licence') return evidence.licenceFrontOrNumber && evidence.licenceBackOrCard;
+  return evidence[key];
+}
 
 /**
  * The "add to cart" selection box that sits under the identities header. Reviewers tick
@@ -136,6 +182,9 @@ export const IdentitiesView: React.FC = () => {
   const unassignedLengthRef = useRef(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
+  // ID-type filter chips plus the "exclude done" toggle for the identity search.
+  const [typeFilters, setTypeFilters] = useState<Set<IdTypeFilterKey>>(new Set());
+  const [hideDone, setHideDone] = useState(false);
   const [selection, setSelection] = useState<DetailSelection | null>(null);
   // "Add to cart": identities ticked for a bulk CSV export.
   const [cart, setCart] = useState<Set<string>>(new Set());
@@ -417,11 +466,68 @@ export const IdentitiesView: React.FC = () => {
   const clearCart = () => setCart(new Set());
   const selectAllVisible = () => setCart(new Set(filteredIdentities.map((i) => i.identityId)));
 
+  /**
+   * Mark (or clear) an identity's reviewer "done" state. Optimistic: the row
+   * updates immediately and reverts if the server rejects or drops the call.
+   */
+  const toggleDone = useCallback(async (identityId: string, done: boolean) => {
+    setIdentities((prev) => prev.map((i) => (i.identityId === identityId ? { ...i, done } : i)));
+    try {
+      const res = await fetch(`/api/identities/${identityId}/done`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ done }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch {
+      setIdentities((prev) => prev.map((i) => (i.identityId === identityId ? { ...i, done: !done } : i)));
+    }
+  }, []);
+
+  const toggleTypeFilter = (key: IdTypeFilterKey) => {
+    setTypeFilters((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  // Live counts behind each chip, so the reviewer can see what each filter
+  // would narrow the list to before clicking it.
+  const chipCounts = useMemo(() => {
+    const counts: Record<IdTypeFilterKey | 'done', number> = {
+      licence: 0,
+      passport_aus: 0,
+      passport_intl: 0,
+      medicare: 0,
+      financials: 0,
+      done: 0,
+    };
+    for (const identity of identities) {
+      for (const { key } of ID_TYPE_FILTERS) {
+        if (matchesIdTypeFilter(identity, key)) counts[key] += 1;
+      }
+      if (identity.done === true) counts.done += 1;
+    }
+    return counts;
+  }, [identities]);
+
   const filteredIdentities = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    if (!q) return identities;
-    return identities.filter((i) => i.fullName.toLowerCase().includes(q));
-  }, [identities, filter]);
+    return identities.filter((i) => {
+      // Full-detail search: every query token must appear in any detail the
+      // identity features (name, DOB, licence/passport/medicare numbers,
+      // addresses, employers, filenames…), not just the name.
+      if (!matchesIdentitySearch(i, filter)) return false;
+      // Active ID-type chips narrow the list: an identity must satisfy every
+      // selected type (e.g. Licence + Medicare shows only fully-evidenced profiles).
+      for (const key of typeFilters) {
+        if (!matchesIdTypeFilter(i, key)) return false;
+      }
+      if (hideDone && i.done === true) return false;
+      return true;
+    });
+  }, [identities, filter, typeFilters, hideDone]);
 
   // Status-aware totals. Awaiting OCR only counts documents genuinely waiting
   // on a worker (needs_ocr / queued / processing, plus not-yet-extracted docs
@@ -619,15 +725,70 @@ export const IdentitiesView: React.FC = () => {
               <input
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
-                placeholder="Filter by name…"
+                placeholder="Search any detail — name, DOB, licence, passport, address…"
+                title="Matches every word against anything featured on a profile: name, DOB, licence/passport/medicare numbers, addresses, employers, filenames…"
                 className="w-full pl-8 pr-2 py-1.5 bg-black/50 border border-matrix-500/20 rounded text-xs font-mono text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-matrix-500/50"
               />
+            </div>
+            {/* ID-type chips: clicking narrows the list to identities with that
+                evidence (multiple chips combine with AND); "hide done" excludes
+                identities marked as done. Counts show what each chip matches. */}
+            <div className="flex flex-wrap items-center gap-1.5 mt-2" data-testid="identity-type-filters">
+              {ID_TYPE_FILTERS.map(({ key, label, title }) => {
+                const active = typeFilters.has(key);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    data-testid={`filter-chip-${key}`}
+                    onClick={() => toggleTypeFilter(key)}
+                    title={`${title} — matches ${chipCounts[key]} identit${chipCounts[key] === 1 ? 'y' : 'ies'}`}
+                    className={`px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-wider rounded border transition-colors ${
+                      active
+                        ? 'text-black bg-matrix-400 border-matrix-300'
+                        : 'text-slate-400 bg-black/40 border-white/10 hover:border-matrix-500/50 hover:text-matrix-300'
+                    }`}
+                  >
+                    {label} · {chipCounts[key]}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                data-testid="filter-chip-hide-done"
+                onClick={() => setHideDone((v) => !v)}
+                title={`Exclude identities marked as done — ${chipCounts.done} marked`}
+                className={`px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-wider rounded border transition-colors ${
+                  hideDone
+                    ? 'text-black bg-cyan-400 border-cyan-300'
+                    : 'text-cyan-300 bg-black/40 border-cyan-500/30 hover:border-cyan-400'
+                }`}
+              >
+                Hide done · {chipCounts.done}
+              </button>
+              {(typeFilters.size > 0 || hideDone) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTypeFilters(new Set());
+                    setHideDone(false);
+                  }}
+                  title="Clear the ID-type and done filters"
+                  className="px-1.5 py-0.5 text-[10px] font-mono text-slate-500 hover:text-slate-300 transition-colors"
+                >
+                  clear
+                </button>
+              )}
             </div>
           </div>
           <div className="divide-y divide-matrix-500/10 flex-1 overflow-y-auto max-h-[640px]">
             {filteredIdentities.length === 0 && (
               <div className="p-6 text-center text-xs font-mono text-slate-500">
-                {identities.length === 0 ? 'No identified people yet.' : 'No match for that filter.'}
+                {identities.length === 0
+                  ? 'No identified people yet.'
+                  : typeFilters.size > 0 || hideDone
+                    ? 'No identities match the current ID-type / done filters.'
+                    : 'No match for that filter.'}
               </div>
             )}
             {filteredIdentities.map((id) => (
@@ -656,6 +817,11 @@ export const IdentitiesView: React.FC = () => {
                         {id.licencesRead?.licence && id.licencesRead?.card && (
                           <span title="Licence number read and licence card number read off the card" className="shrink-0 inline-flex">
                             <IdCard className="w-3 h-3 text-emerald-300" />
+                          </span>
+                        )}
+                        {id.done && (
+                          <span title="Marked as done" className="shrink-0 inline-flex">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-400" />
                           </span>
                         )}
                       </div>
@@ -796,14 +962,14 @@ export const IdentitiesView: React.FC = () => {
           {filteredIdentities.length === 0 && unassigned.length === 0 && (
             <div className="p-10 neon-card rounded-xl text-center text-xs font-mono text-slate-500 flex flex-col items-center gap-2">
               <Terminal className="w-5 h-5 text-matrix-600" />
-              Upload a document above to get started.
+              {identities.length > 0 ? 'No identities match the current ID-type / done filters.' : 'Upload a document above to get started.'}
             </div>
           )}
 
           {filteredIdentities.map((id) => (
             <div
               key={id.identityId}
-              className={`w-full neon-card rounded-xl flex items-stretch transition-colors ${cart.has(id.identityId) ? 'border-cyan-500/60' : 'hover:border-matrix-500/40'}`}
+              className={`w-full neon-card rounded-xl flex items-stretch transition-colors ${cart.has(id.identityId) ? 'border-cyan-500/60' : 'hover:border-matrix-500/40'} ${id.done ? 'opacity-70' : ''}`}
             >
               <label
                 className="flex items-center pl-4 pr-1 cursor-pointer shrink-0"
@@ -817,6 +983,16 @@ export const IdentitiesView: React.FC = () => {
                   aria-label={`Select ${id.fullName} for CSV export`}
                 />
               </label>
+              <button
+                type="button"
+                data-testid="identity-done-toggle"
+                onClick={() => void toggleDone(id.identityId, id.done !== true)}
+                title={id.done ? 'Review of this identity is marked done — click to unmark' : 'Mark this identity as done'}
+                className="flex items-center pl-1 pr-2 shrink-0 cursor-pointer"
+                aria-label={id.done ? `Unmark ${id.fullName} as done` : `Mark ${id.fullName} as done`}
+              >
+                <CheckCircle2 className={`w-4 h-4 transition-colors ${id.done ? 'text-emerald-400' : 'text-slate-600 hover:text-emerald-300'}`} />
+              </button>
               <button
                 onClick={() => setSelection({ type: 'identity', id: id.identityId })}
                 className="flex-1 p-4 flex items-center gap-4 text-left min-w-0"
@@ -834,6 +1010,47 @@ export const IdentitiesView: React.FC = () => {
                       >
                         <IdCard className="w-3 h-3" />
                         LICENCE+CARD
+                      </span>
+                    )}
+                    {id.idEvidence?.passportAus && (
+                      <span
+                        className="shrink-0 text-[9px] font-mono font-bold text-cyan-300 bg-cyan-950/40 border border-cyan-500/30 rounded px-1.5 py-0.5"
+                        title="Australian passport evidence"
+                      >
+                        PASS AUS
+                      </span>
+                    )}
+                    {id.idEvidence?.passportIntl && (
+                      <span
+                        className="shrink-0 text-[9px] font-mono font-bold text-violet-300 bg-violet-950/40 border border-violet-500/30 rounded px-1.5 py-0.5"
+                        title="Overseas passport evidence (or origin not confirmed Australian)"
+                      >
+                        PASS INT
+                      </span>
+                    )}
+                    {id.idEvidence?.medicare && (
+                      <span
+                        className="shrink-0 text-[9px] font-mono font-bold text-rose-300 bg-rose-950/40 border border-rose-500/30 rounded px-1.5 py-0.5"
+                        title="Medicare card evidence"
+                      >
+                        MEDICARE
+                      </span>
+                    )}
+                    {id.idEvidence?.financials && (
+                      <span
+                        className="shrink-0 text-[9px] font-mono font-bold text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded px-1.5 py-0.5"
+                        title="Financial or credit document evidence"
+                      >
+                        FIN/CREDIT
+                      </span>
+                    )}
+                    {id.done && (
+                      <span
+                        className="shrink-0 inline-flex items-center gap-1 text-[10px] font-mono font-bold text-emerald-300 bg-emerald-950/40 border border-emerald-500/30 rounded px-1.5 py-0.5"
+                        title="Review of this identity is marked done"
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        DONE
                       </span>
                     )}
                     {id.photoCount > 0 && (

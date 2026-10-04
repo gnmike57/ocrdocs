@@ -127,3 +127,29 @@ export function classifyDocument(input: {
   }
   return best;
 }
+
+/** Kinds the identity-search ID-type filters care about (filename-only hints). */
+export type FilenameKindHint = 'passport' | 'drivers_licence' | 'medicare_card' | 'financial';
+
+/**
+ * Which ID-relevant kinds a FILENAME alone hints at. The identity list cannot
+ * afford a full per-document classifyDocument (raw text + every field), so the
+ * filter evidence reuses the same filename regexes the full classifier uses --
+ * one source of truth, and the same excludes apply (a credit report whose
+ * filename says "driver licence" must not hint at a licence).
+ */
+export function filenameKindHints(filename: string): Set<FilenameKindHint> {
+  const out = new Set<FilenameKindHint>();
+  for (const rule of RULES) {
+    if (!rule.filename.test(filename)) continue;
+    if (rule.exclude && rule.exclude.test(filename)) continue;
+    if (rule.kind === 'passport' || rule.kind === 'drivers_licence' || rule.kind === 'medicare_card') {
+      out.add(rule.kind);
+    } else if (rule.kind !== 'employment_contract') {
+      // Statements, payslips, tax, bills and loan documents are the
+      // "Financials/Credit" bucket for the identity search.
+      out.add('financial');
+    }
+  }
+  return out;
+}

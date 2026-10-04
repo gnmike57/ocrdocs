@@ -158,6 +158,36 @@ export interface IdentitySummary {
    * carries the card's number).
    */
   licencesRead?: { licence: boolean; card: boolean };
+  /**
+   * ID-type evidence behind the identity-search filter chips (IdentitiesView).
+   * The licence requirement is BOTH sides: (front scan or number read) AND
+   * (back scan or card number read).
+   */
+  idEvidence?: IdentityIdEvidence;
+  /** Reviewer workflow flag: this identity's review is finished. */
+  done?: boolean;
+  /**
+   * Lowercase haystack of every detail this identity features (name, DOB,
+   * filenames, all extracted field values, identifier keys) — the identity
+   * search matches every query token against it.
+   */
+  searchText?: string;
+}
+
+/** Server-computed ID-type evidence for the identity search filters. */
+export interface IdentityIdEvidence {
+  /** A licence front scan or a licence number read for this person. */
+  licenceFrontOrNumber: boolean;
+  /** A licence back scan (a placed rear card) or the card number read off it. */
+  licenceBackOrCard: boolean;
+  /** Passport evidence positively identified as Australian. */
+  passportAus: boolean;
+  /** Passport evidence that is overseas (or of unconfirmed origin). */
+  passportIntl: boolean;
+  /** A Medicare card scan or a Medicare number read. */
+  medicare: boolean;
+  /** Financial or credit documents (statements, payslips, tax, bills, loans, BSB/account/credit score). */
+  financials: boolean;
 }
 
 /** One extracted head photo (face crop) attributed to an identity or document. */
