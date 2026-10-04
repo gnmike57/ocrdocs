@@ -1340,3 +1340,57 @@ identities view, driven by new server-computed evidence:
   `prettier --check .` clean, `ruff check` clean, `npm test` 311/311,
   pytest 345 passed / 1 skipped, `npm run build` ok
   (`dist/index-sHrJ36pS.js` 581.04 kB, `dist/server.cjs` 349.4 kB).
+
+## 2026-05-10 delete Scott Browne, and the branch/merge audit that came with it
+
+  Owner request: sync everything, merge all branches, confirm ocr.local serves the
+  latest, and delete the Scott Browne identity.
+
+  Branch audit first, because "merge all branches" turned out to be a no-op:
+  - one real branch exists (`main`), locally and on the host bare repo
+    (`gx10:/home/nick/ocrdocs-push.git` has only `refs/heads/main`); there are no
+    stashes, and `git log main..origin/main` is empty, so GitHub holds nothing
+    that main lacks (main is 46 commits ahead of origin/main, and pushing there is
+    still denied by the credential situation recorded above).
+  - the 34 `refs/cline/checkpoints/<session>/<run>` refs that show up in
+    `git log --all --graph` are Cline's own session snapshots -- each is an
+    "index on main" commit plus an "untracked files" commit, i.e. a stash, not a
+    line of work. Merging them would inject scratch and untracked snapshots into
+    main, so they were deliberately left alone. Nothing was merged because there
+    was nothing to merge.
+
+  Deleting a person: the identities API derives people live from `documents` +
+  `fields`, so a person is deleted by deleting their documents. No such tool
+  existed (the corpus tooling, `corpus_quarantine.py`, is explicitly reversible
+  and survey-driven), so `scripts/delete_identity_documents.py` was written to the
+  repo's conventions: dry run by default, `--apply` takes a consistent SQLite
+  backup through the online backup API and refuses to continue unless
+  `integrity_check` passes, then deletes fields -> extractions -> jobs ->
+  corpus_reconciliation -> documents in one transaction. Rear-licence assets are
+  content-hash named and legitimately shared, so an asset is unlinked only when no
+  surviving occurrence references it, and the matching `index.jsonl` /
+  `provenance.jsonl` lines are dropped atomically. Covered by
+  `tests/python/test_delete_identity_documents.py` (dry run writes nothing; full
+  apply removes rows/files/sidecar lines and keeps shared assets; a missing
+  document id is refused before anything is written).
+
+  Applied on the live host as `flak3dd`. Scott Browne is identity
+  `4d8761e14a07b398` (merged `80d6decd5fe231f9`, DOB 27-03-1991) and held exactly
+  two documents (`pdf_989882dbe7c3.pdf`, `jpg_89cbead6eeab.jpg`). Removed: 2
+  documents, 2 extractions, 111 fields, 2 jobs, 2 reconciliation rows; 6 files
+  (2 originals, 2 thumbnails, 1 card asset, 1 page asset); 1 line from each
+  rear-licence sidecar. Backup:
+  `data/backups/delete-identity-20261005-071751.db` (integrity ok, 599,007,232
+  bytes). documents 14,683 -> 14,681; `/api/identities` now reports 107 profiles
+  and no Browne. `ocrdocs-server` was restarted so its in-process derived-group
+  cache rebuilt, and the generated `data/identity_resolution.json` was
+  regenerated (107 identities, 0 mentions of the deleted id; the previous copy is
+  kept as `data/backups/identity_resolution-pre-delete.json`).
+
+  Found during verification, not caused by it: 2 orphan jobs and 2 orphan
+  extractions (carrying 198 fields) referencing documents `860cd9b0-...` and
+  `fc642deb-...` from 2026-09-18. They predate this work and were left untouched.
+  The deletion itself left zero orphans.
+
+  ocr.local verified serving the promoted release (`build_commit` matches the
+  deployed sha) both before and after this change.
