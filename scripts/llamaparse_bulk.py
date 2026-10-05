@@ -192,6 +192,7 @@ def analyse_one(path: str, cloud) -> Dict:
         r = cloud.analyze(shrunk, Path(path).name)
         row = {"file": path, "ok": True, "document_type": r.document_type, "type_confidence": r.type_confidence,
                "type_reasoning": r.type_reasoning, "fields": r.fields, "pages": len(r.page_texts), "credits": r.credits,
+               "text": "\n".join(r.page_texts),
                "errors": r.errors, "secs": round(time.time() - t, 1)}
         if len(shrunk) != len(data):
             row["shrunk"] = f"{len(data) // 1024}KB->{len(shrunk) // 1024}KB"
