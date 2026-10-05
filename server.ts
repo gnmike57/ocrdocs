@@ -301,8 +301,8 @@ const PREPARSE_SHELL: PreparseShell =
         : process.platform === 'win32'
           ? 'wsl'
           : 'bash';
-const IMPORT_MAX_FILES = Number(process.env.OCRDOCS_IMPORT_MAX_FILES) || 500;
-const IMPORT_MAX_TOTAL_MB = Number(process.env.OCRDOCS_IMPORT_MAX_TOTAL_MB) || 500;
+const IMPORT_MAX_FILES = Number(process.env.OCRDOCS_IMPORT_MAX_FILES) || 50000;
+const IMPORT_MAX_TOTAL_MB = Number(process.env.OCRDOCS_IMPORT_MAX_TOTAL_MB) || 51200;
 
 // Side-effect-free at construction (mkdirs are deferred to stageImport), so
 // instantiating at module scope is safe for every test that imports server.ts.

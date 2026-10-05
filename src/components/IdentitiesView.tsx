@@ -55,11 +55,11 @@ const ALLOWED_EXTENSIONS = [
 ];
 const UPLOAD_CONCURRENCY = 3;
 // Server caps (server/middleware/upload.ts, OCRDOCS_IMPORT_MAX_*): 50 MB per
-// file, 500 files / 500 MB per batch request. A real folder is far bigger than
-// one request may be, so batches are split well under those caps.
+// file, 50000 files / 51200 MB per batch request. A folder is split into
+// batches only when it would exceed one of those caps.
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
-const BATCH_MAX_FILES = 100;
-const BATCH_MAX_BYTES = 200 * 1024 * 1024;
+const BATCH_MAX_FILES = 50000;
+const BATCH_MAX_BYTES = 51200 * 1024 * 1024;
 const UNASSIGNED_PAGE_SIZE = 200;
 
 /** Keys of the ID-type filter chips (see the ID_TYPE_FILTERS row in the sidebar). */
