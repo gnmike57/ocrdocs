@@ -46,7 +46,7 @@ import ocr_llamacloud as llc  # noqa: E402
 import ocr_llamaparse as lp  # noqa: E402
 
 DEFAULT_REGION = os.environ.get("OCRDOCS_LLAMAPARSE_REGION", "au")
-MAX_WORKERS = 8
+MAX_WORKERS = 20
 
 
 def collect(list_file: Optional[str], folder: Optional[str]) -> List[str]:
