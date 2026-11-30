@@ -98,7 +98,7 @@ async function uploadBatch(serverUrl, root, files) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const folder = args.folder || 'C:\\Users\\lnxzf\\Desktop\\Recovered_C';
+  const folder = args.folder || 'C:\\Users\\lnxzf\\Downloads\\Recovered_C';
   let rootStat;
   try {
     rootStat = await stat(folder);

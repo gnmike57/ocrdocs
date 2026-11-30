@@ -28,7 +28,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Quarantine YuNet-disputed crops and restore YuNet-rescued crops.")
-    ap.add_argument("--base", default=os.environ.get("OCRDOCS_HEADSHOTS_CORPUS", r"C:\Users\lnxzf\Desktop\llamaparse_bulk\data\headshots_corpus"),
+    ap.add_argument("--base", default=os.environ.get("OCRDOCS_HEADSHOTS_CORPUS", r"C:\Users\lnxzf\Desktop\projects\llamaparse_bulk\data\headshots_corpus"),
                     help="headshots corpus root (default: desktop corpus, or $OCRDOCS_HEADSHOTS_CORPUS)")
     ap.add_argument("--csv", default="yunet_qa.csv", help="yunet_qa.csv path (absolute, or relative to --base)")
     a = ap.parse_args(argv)

@@ -22,7 +22,7 @@ import numpy as np
 from PIL import Image
 
 _ap = argparse.ArgumentParser(description="Re-detect every saved headshot crop (Haar) to separate genuine faces from false positives.")
-_ap.add_argument("--base", default=os.environ.get("OCRDOCS_HEADSHOTS_CORPUS", r"C:\Users\lnxzf\Desktop\llamaparse_bulk\data\headshots_corpus"),
+_ap.add_argument("--base", default=os.environ.get("OCRDOCS_HEADSHOTS_CORPUS", r"C:\Users\lnxzf\Desktop\projects\llamaparse_bulk\data\headshots_corpus"),
                  help="headshots corpus root (default: desktop corpus, or $OCRDOCS_HEADSHOTS_CORPUS)")
 _args = _ap.parse_args()
 BASE = _args.base

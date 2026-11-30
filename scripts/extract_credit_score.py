@@ -25,7 +25,7 @@ Output is JSONL: one line per source file with the score, the bureau, and the so
 path, so the loader can trace every score back to the exact file.
 
 Run:
-    python extract_credit_score.py --root "C:\\Users\\<you>\\Desktop\\Recovered_C" \
+    python extract_credit_score.py --root "C:\\Users\\<you>\\Downloads\\Recovered_C" \
         --out data\\credit_scores.jsonl
 """
 from __future__ import annotations
@@ -104,7 +104,7 @@ def read_text(path: Path, max_pages: int = 3) -> str:
 
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--root", default=r"C:\Users\lnxzf\Desktop\Recovered_C", help="corpus root")
+    ap.add_argument("--root", default=r"C:\Users\lnxzf\Downloads\Recovered_C", help="corpus root")
     ap.add_argument("--out", required=True, help="output JSONL")
     a = ap.parse_args(argv)
 

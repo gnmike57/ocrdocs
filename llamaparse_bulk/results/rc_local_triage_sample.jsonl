@@ -1,0 +1,20 @@
+{"id": "f860a6048c48", "survey": "recovered", "kind": "photo", "contains_readable_text": true, "confidence": 0.95, "fails": false, "secs": 4.7}
+{"id": "8c451b92555b", "survey": "recovered", "kind": "error", "contains_readable_text": true, "confidence": 0.0, "error": "UnidentifiedImageError", "fails": false, "secs": 0.0}
+{"id": "ab8623388e8d", "survey": "recovered", "kind": "photo", "contains_readable_text": true, "confidence": 0.95, "fails": false, "secs": 0.8}
+{"id": "3cb8f095da18", "survey": "recovered", "kind": "document", "contains_readable_text": true, "confidence": 1.0, "fails": false, "secs": 0.7}
+{"id": "3be4cf38f98b", "survey": "recovered", "kind": "handwritten_document", "contains_readable_text": true, "confidence": 0.95, "fails": false, "secs": 0.8}
+{"id": "26664f96f417", "survey": "recovered", "kind": "error", "contains_readable_text": true, "confidence": 0.0, "error": "OSError", "fails": false, "secs": 0.0}
+{"id": "cfc7f8ecb083", "survey": "recovered", "kind": "other", "contains_readable_text": true, "confidence": 0.95, "fails": false, "secs": 0.7}
+{"id": "43954c86d249", "survey": "recovered", "kind": "error", "contains_readable_text": true, "confidence": 0.0, "error": "OSError", "fails": false, "secs": 0.0}
+{"id": "14adb323e28f", "survey": "recovered", "kind": "blank", "contains_readable_text": false, "confidence": 0.95, "fails": true, "secs": 0.7}
+{"id": "f4b6248360a5", "survey": "recovered", "kind": "photo", "contains_readable_text": true, "confidence": 0.95, "fails": false, "secs": 0.8}
+{"id": "d41d86dc739d", "survey": "recovered", "kind": "other", "contains_readable_text": true, "confidence": 0.95, "fails": false, "secs": 0.7}
+{"id": "426f410f7fb6", "survey": "recovered", "kind": "document", "contains_readable_text": true, "confidence": 1.0, "fails": false, "secs": 0.9}
+{"id": "5b118e34acae", "survey": "recovered", "kind": "screenshot", "contains_readable_text": true, "confidence": 0.95, "fails": false, "secs": 0.8}
+{"id": "b470ccaeed01", "survey": "recovered", "kind": "document", "contains_readable_text": false, "confidence": 0.95, "fails": false, "secs": 0.6}
+{"id": "972750318a99", "survey": "recovered", "kind": "other", "contains_readable_text": false, "confidence": 1.0, "fails": false, "secs": 0.7}
+{"id": "dd63a6067ebb", "survey": "recovered", "kind": "handwritten_document", "contains_readable_text": true, "confidence": 0.95, "fails": false, "secs": 0.8}
+{"id": "f135e2d543ca", "survey": "recovered", "kind": "error", "contains_readable_text": true, "confidence": 0.0, "error": "OSError", "fails": false, "secs": 0.0}
+{"id": "8789b014cc0c", "survey": "recovered", "kind": "document", "contains_readable_text": true, "confidence": 1.0, "fails": false, "secs": 0.7}
+{"id": "615441cf08c0", "survey": "recovered", "kind": "document", "contains_readable_text": true, "confidence": 1.0, "fails": false, "secs": 0.8}
+{"id": "29039b09c099", "survey": "recovered", "kind": "screenshot", "contains_readable_text": true, "confidence": 1.0, "fails": false, "secs": 0.7}

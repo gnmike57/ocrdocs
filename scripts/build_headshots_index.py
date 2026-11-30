@@ -33,7 +33,7 @@ never modified. Documents with no app row are skipped (not invented).
 
 Run:
     python scripts/build_headshots_index.py \
-        --corpus "C:\\Users\\<you>\\Desktop\\llamaparse_bulk\\data\\headshots_corpus" \
+        --corpus "C:\\Users\\<you>\\Desktop\\projects\\llamaparse_bulk\\data\\headshots_corpus" \
         --out data\\headshots
 
 Output:
@@ -367,7 +367,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument(
         "--corpus",
-        default=r"C:\Users\lnxzf\Desktop\llamaparse_bulk\data\headshots_corpus",
+        default=r"C:\Users\lnxzf\Desktop\projects\llamaparse_bulk\data\headshots_corpus",
         help="desktop headshot corpus root (contains the nested index.jsonl)",
     )
     ap.add_argument("--out", default=str(REPO / "data" / "headshots"), help="app headshots root (flat index + crops)")

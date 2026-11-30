@@ -43,7 +43,7 @@ MODEL_FILENAME = "face_detection_yunet_2023mar.onnx"
 DEFAULT_INDICES = [
     str(Path(os.environ["OCRDOCS_HEADSHOTS_CORPUS"]) / "index.jsonl")
     if os.environ.get("OCRDOCS_HEADSHOTS_CORPUS")
-    else r"C:\Users\lnxzf\Desktop\llamaparse_bulk\data\headshots_corpus\index.jsonl",
+    else r"C:\Users\lnxzf\Desktop\projects\llamaparse_bulk\data\headshots_corpus\index.jsonl",
 ]
 
 

@@ -17,7 +17,7 @@ from pathlib import Path
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 _ap = argparse.ArgumentParser(description="Move unverified crops into _unverified_review/ and enrich index.jsonl with per-crop status.")
-_ap.add_argument("--base", default=os.environ.get("OCRDOCS_HEADSHOTS_CORPUS", r"C:\Users\lnxzf\Desktop\llamaparse_bulk\data\headshots_corpus"),
+_ap.add_argument("--base", default=os.environ.get("OCRDOCS_HEADSHOTS_CORPUS", r"C:\Users\lnxzf\Desktop\projects\llamaparse_bulk\data\headshots_corpus"),
                  help="headshots corpus root (default: desktop corpus, or $OCRDOCS_HEADSHOTS_CORPUS)")
 _args = _ap.parse_args()
 BASE = Path(_args.base)

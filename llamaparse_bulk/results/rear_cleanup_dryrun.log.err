@@ -1,0 +1,2 @@
+C:\Users\lnxzf\AppData\Local\Programs\Python\Python312\Lib\site-packages\PIL\Image.py:1034: UserWarning: Palette images with Transparency expressed in bytes should be converted to RGBA images
+  warnings.warn(

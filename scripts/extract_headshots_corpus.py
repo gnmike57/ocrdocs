@@ -41,7 +41,7 @@ import numpy as np
 import pypdfium2 as pdfium
 from PIL import Image, ImageOps
 
-CORPUS_DEFAULT = r"C:\Users\lnxzf\Desktop\Recovered_C"
+CORPUS_DEFAULT = r"C:\Users\lnxzf\Downloads\Recovered_C"
 IN_DEFAULT = r"results\rc_extract.jsonl"
 OUT_DEFAULT = r"data\headshots_corpus"
 RENDER_MIN_DIM = 1200        # render pages so the shorter side is at least this many px

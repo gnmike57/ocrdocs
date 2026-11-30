@@ -1394,3 +1394,78 @@ identities view, driven by new server-computed evidence:
 
   ocr.local verified serving the promoted release (`build_commit` matches the
   deployed sha) both before and after this change.
+
+## 2026-10-23 ocr.local down: GX10 DHCP address change orphaned every mDNS alias, fixed at source
+
+The ask: get `ocr.local` running again. It was down for LAN mDNS clients, and
+the root cause was on the GX10 host, not in this repo's code.
+
+### What was measured before the fix
+
+- From this Windows machine: `Resolve-DnsName ocr.local` answered `192.168.4.103`
+  with TTL 120 (mDNS), but `http://ocr.local/` and `http://192.168.4.103:3000/`
+  both TIMED OUT. `192.168.4.103` pinged 100% loss — a dead address.
+- SSH over Tailscale (`gx10` → 100.67.13.78) answered instantly: the box was up
+  1 day 13h. `enP7s7` now holds `192.168.0.230/24` (DHCP). `ocrdocs-server`,
+  `ocrdocs-worker`, caddy all `active`; `ss -tln` showed `0.0.0.0:3000`;
+  loopback `/api/health` returned 200 (build `1b2672b`). The app was never down —
+  only its name was.
+- `avahi-resolve -n ocr.local` on the host returned `192.168.4.103`, as did
+  every one of the 13 `avahi-publish` children of `gx10-mdns-aliases.service`.
+
+### Root cause
+
+- The GX10's DHCP lease moved the LAN address `192.168.4.103` → `192.168.0.230`
+  after boot (2026-10-21 21:12, journal: all aliases published to the old address
+  at daemon start). `/opt/gx10_sync_daemon.py` recomputes the LAN address every
+  second, but `PublisherManager.reconcile()` only (re)starts a publisher when the
+  alias is absent or its process died — a LIVE publisher is never restarted when the
+  address changes. So every alias advertised a dead IP for the whole uptime.
+- Second, redundant `abliterated-mdns.service` and `tars-mdns.service` USER
+  units (under `user@1001`) ran `avahi-publish` with `192.168.4.103` hardcoded,
+  fighting the dynamic publisher for `abliterated.local`.
+- The daemon also hardcoded `DEFAULT_LAN_IP = "192.168.4.103"` as its fallback,
+  and `/etc/hosts` plus `/etc/gx10/mdns-aliases.conf` carried the stale address.
+
+### Fix applied (GX10 host, all with timestamped `.bak` backups on the host)
+
+1. Patched `/opt/gx10_sync_daemon.py` (backup
+   `/opt/gx10_sync_daemon.py.bak.20261023-110541`): the manager now records the
+   IP each publisher was started with and `reconcile()` restarts any alias whose
+   IP drifted ([mDNS REPUBLISH] log line); `DEFAULT_LAN_IP` fallback repointed to
+   the measured live address. Patch asserts exact anchors and is idempotent;
+   `py_compile` clean.
+2. Rewrote the stale `192.168.4.103` entries in `/etc/hosts` and the
+   `/etc/gx10/mdns-aliases.conf` header comment to `192.168.0.230`
+   (`/etc/hosts.bak.20261023-110541`, `...conf.bak.20261023-110541`).
+3. Added `tars.local` to `/etc/gx10/mdns-aliases.conf`, then disabled+stopped the
+   two hardcoded user units (`systemctl --user disable --now abliterated-mdns
+   tars-mdns`; unit files kept on disk) so the single dynamic publisher owns all
+   aliases.
+4. `systemctl restart gx10-mdns-aliases.service`.
+
+### Verified (measured after the fix)
+
+- Host: all 13 aliases published to `192.168.0.230`, zero publishers on the old
+  address; `avahi-resolve -n ocr.local` → `192.168.0.230`.
+- Behavioural test (real patched module, fake live child driven through the real
+  `reconcile()`): live child + same IP → no restart (no 1-second churn); live
+  child + changed IP → restart onto the new IP; dead child → restart. All PASS.
+- Self-heal proof: killing the `ocr.local` publisher (PID 2047627) was followed
+  within 5s by the daemon respawning it (journal 11:09:24, PID 2055018) on the
+  correct IP.
+- From this Windows machine after `Clear-DnsClientCache`:
+  `http://ocr.local/api/health` → HTTP 200 (`status: ok`, build `1b2672b`,
+  16,511 documents, 0 queued/0 processing, ocr_worker + dgx_worker both
+  `available: true`, `mode: live`, resilience ladder idle);
+  `http://ocr.local/` (SPA via caddy :80) → HTTP 200;
+  `http://ocr.local:3000/` → HTTP 200; `http://ocr.local/api/services/status`,
+  `/api/documents/count`, `/api/jobs/count`, `/api/medicare/summary`,
+  `/api/identities` → all HTTP 200.
+- Note: if the DHCP address moves again, the publisher now follows it within ~1s
+  (that is the fix); a DNS cache on a client (120s TTL) is the only lag. A
+  static DHCP reservation for the GX10 would remove the churn entirely — owner's
+  call. Known untouched stale references (cosmetic, deliberate): the Caddyfile's
+  `192.168.4.x` CORS trusted-origin regex and its SYSTEM.md JSON block still cite
+  the old address/subnet; the CORS rule only matters for cross-origin browser UIs
+  from the old subnet, and per-SPA relative fetches work regardless.
