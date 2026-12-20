@@ -304,13 +304,18 @@ Updated 2026-12-21 after the follow-up pass (builds `38d5480` → `95e7239`).
   all" are implemented and verified live; sticky key-details strip and
   lightbox 90° rotate added. Measured page-height reduction: see
   `REAR_LICENCE_LINKING_AND_CLARITY_PLAN.md` §3.
-- **P2 workflow extras** — sticky key-details strip, collapsible groups,
-  breakdown cap, lightbox rotate and a **Compare / crop** dialog (`CompareLightbox.tsx`)
-  are done: full source page on the left with a draggable/resizable selection
-  box, magnified crop with Fit / 1:1 / zoom slider on the right, normalized
-  bbox persisted per `(documentId, identifier kind)` in localStorage. A
-  backend-persisted per-field bbox (shared across browsers) still needs worker
-  bbox output; the client crop covers the verification workflow today.
+- **P2 workflow extras — complete.** Sticky key-details strip, collapsible
+  groups, breakdown cap, lightbox rotate and the **Compare / crop** dialog
+  (`CompareLightbox.tsx`) are done: full source page with draggable/resizable
+  crop, magnified crop with Fit / 1:1 / zoom slider, client overrides persisted
+  per `(documentId, identifier kind)` in localStorage. **Automatic,
+  server-persisted normalized bboxes** now exist too: migration
+  `003_identifier_bboxes` + `identifierBboxService` + `scripts/auto_identifier_bboxes.py`
+  populated **125** `auto-tesseract` boxes (93 passport, 31 licence, 1 licence
+  card) covering **72 / 172** identifier panels' preferred source image;
+  Compare/crop opens on the server bbox by default (`auto bbox ·
+  auto-tesseract` badge) and Reset restores it after a client override — see
+  `docs/IDENTIFIER_AUTO_BBOX.md`.
 - **P3 layout regression gate** — implemented as `tests/layoutGate.test.mjs`
   (SSR synthetic-fixture gate, 7 tests) wired into `npm run test:layout` and
   `test:all`.

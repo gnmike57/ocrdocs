@@ -480,9 +480,18 @@ def main() -> int:
         return out
 
     results: list[tuple[dict, dict | None, str | None]] = []
+    done_docs = 0
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
         for chunk in ex.map(analyze_doc, grouped.items()):
             results.extend(chunk)
+            done_docs += 1
+            if done_docs % 20 == 0 or done_docs == len(grouped):
+                matched_so_far = sum(1 for _p, _b, _r in results if _b)
+                print(
+                    f"[bbox] tesseract docs {done_docs}/{len(grouped)} matched_pairs={matched_so_far}",
+                    file=sys.stderr,
+                    flush=True,
+                )
 
     for p, box, reason in results:
         if box:
@@ -499,7 +508,13 @@ def main() -> int:
     if not args.no_vlm and pending_vlm:
         # Group by document so the preview image is fetched/decoded once per doc.
         preview_cache: dict[str, tuple[str, Image.Image]] = {}
-        for p, box in pending_vlm:
+        for vlm_idx, (p, box) in enumerate(pending_vlm, start=1):
+            if vlm_idx % 10 == 0 or vlm_idx == len(pending_vlm):
+                print(
+                    f"[bbox] vlm {vlm_idx}/{len(pending_vlm)} verified={stats['vlm_verified']}",
+                    file=sys.stderr,
+                    flush=True,
+                )
             stats["vlm_attempted"] += 1
             doc_id = p["documentId"]
             if doc_id not in preview_cache:
