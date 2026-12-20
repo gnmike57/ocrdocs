@@ -21,6 +21,7 @@ import { canonicalDob, isPlausibleIdentityDob, isReliableDob } from './dobKey';
 import { addressKey, consolidateBuckets, licenceKeysOf, looseDobKey, nameTokens } from './identityConsolidation';
 import type { RearLicenceEvidence } from './rearLicenceService';
 import { parseFullDate, parseMonthYear } from './rearLicenceEvidence';
+import type { IdentifierBboxService, NormalizedBBox } from './identifierBboxService';
 import { classifyDocument, filenameKindHints, type DocumentKind } from './documentKind';
 import {
   canonicaliseIdentifier,
@@ -289,7 +290,15 @@ export interface KeyIdentifier {
   /** How many distinct source documents produced this same canonical value. */
   sourceCount: number;
   /** The exact source files, so the value can be traced back and eyeballed. */
-  sources: Array<{ documentId: string; filename: string; mimeType: string }>;
+  sources: Array<{
+    documentId: string;
+    filename: string;
+    mimeType: string;
+    /** Automatic (server-persisted) normalized region of the identifier on the page image. */
+    bbox?: NormalizedBBox;
+    /** Which generator produced `bbox` (e.g. 'auto-tesseract'), when present. */
+    bboxSource?: string;
+  }>;
 }
 
 /** The credit score, which the owner treats as one of the three real headings. */
@@ -484,6 +493,7 @@ export function createIdentityService(
   documentRepo: DocumentRepo,
   extractionRepo: ExtractionRepo,
   headshotService: HeadshotService,
+  bboxService?: IdentifierBboxService,
 ) {
   /**
    * `getExtractionsByDocument` is ORDER BY created_at DESC, so index 0 is the
@@ -588,11 +598,17 @@ export function createIdentityService(
         const orderedDocs = Array.from(entry.docs.values()).sort(
           (a, b) => Number(previewable(b)) - Number(previewable(a)),
         );
-        const sources = orderedDocs.map((d) => ({
-          documentId: d.document.id,
-          filename: d.document.filename,
-          mimeType: mimeFor(d),
-        }));
+        const sources = orderedDocs.map((d) => {
+          const box = bboxService?.lookup(d.document.id, kind, canonical) ?? null;
+          return {
+            documentId: d.document.id,
+            filename: d.document.filename,
+            mimeType: mimeFor(d),
+            ...(box
+              ? { bbox: { x: box.x, y: box.y, w: box.w, h: box.h }, bboxSource: box.source }
+              : {}),
+          };
+        });
         // An entry only exists here when a value was found, so a format failure is the
         // only non-qualifying outcome; narrow away the 'absent' tier the helper also models.
         const tier = verificationTier(kind, canonical, sources.length);

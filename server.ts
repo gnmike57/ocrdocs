@@ -27,6 +27,7 @@ import { createExtractionRepo } from './server/db/repositories/extractionRepo';
 import type { ExtractedField, ValidationStatus } from './server/db/contracts';
 import { upload, bulkUpload, skippedUploads } from './server/middleware/upload';
 import { createIdentityService } from './server/services/identityService';
+import { createIdentifierBboxService } from './server/services/identifierBboxService';
 import { createHeadshotService } from './server/services/headshotService';
 import { createRearLicenceService } from './server/services/rearLicenceService';
 import { createIdentityReviewService } from './server/services/identityReviewService';
@@ -74,7 +75,10 @@ const REAR_LICENCES_ROOT =
   process.env.OCRDOCS_REAR_LICENCES_DIR ||
   path.join(path.dirname(path.resolve(process.env.DATABASE_PATH || 'data/app.db')), 'rear_licences');
 const rearLicenceService = createRearLicenceService(REAR_LICENCES_ROOT);
-const identityService = createIdentityService(documentRepo, extractionRepo, headshotService);
+// Automatic normalized bboxes of identifier values on their source page images
+// (identifier_bboxes table, populated by scripts/auto_identifier_bboxes.py).
+const identifierBboxService = createIdentifierBboxService(db);
+const identityService = createIdentityService(documentRepo, extractionRepo, headshotService, identifierBboxService);
 // Reviewer "done" marks for identities (the search's exclude-done filter):
 // a small JSON sidecar next to the database, like the rear-licence root.
 const IDENTITY_REVIEW_FILE =
