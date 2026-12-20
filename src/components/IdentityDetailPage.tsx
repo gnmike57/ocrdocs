@@ -144,6 +144,7 @@ function TierBadge({ identifier }: { identifier: KeyIdentifier }) {
  */
 const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifier }) => {
   const primary = identifier.sources[0] ?? null;
+  const [imgFailed, setImgFailed] = useState(false);
   return (
     <div className="neon-card rounded-xl p-4 sm:p-5" data-testid="key-identifier">
       <div className="flex flex-col gap-4 md:flex-row md:items-start">
@@ -189,21 +190,38 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
         </div>
         {primary && (
           <div className="w-full md:w-64 lg:w-96 shrink-0">
-            <div className="rounded-lg overflow-hidden border border-white/10 hover:border-cyan-500/50 transition-colors bg-black/60">
-              <ZoomableImage
-                src={`/api/documents/${primary.documentId}/preview`}
-                fallbackSrc={`/api/documents/${primary.documentId}/thumb`}
-                fullSrc={`/api/documents/${primary.documentId}/preview`}
-                alt={`${identifier.label} source document`}
-                title={`Open ${primary.filename} at high resolution`}
-                caption={`${identifier.label} — ${primary.filename}`}
-                className="block w-full"
-                imgClassName="w-full aspect-[1.6] object-contain bg-black"
-              />
-            </div>
+            {imgFailed ? (
+              <a
+                href={`/api/documents/${primary.documentId}/file`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex flex-col items-center justify-center gap-2 aspect-[1.6] rounded-lg border border-white/10 hover:border-cyan-500/50 transition-colors bg-black/60 text-xs font-mono text-slate-400 hover:text-cyan-300 px-4 text-center"
+                title={`Open ${primary.filename}`}
+              >
+                <FileText className="w-7 h-7" />
+                <span>Preview unavailable for this document type</span>
+                <span className="inline-flex items-center gap-1 text-cyan-300">
+                  Open source file <ExternalLink className="w-3 h-3" />
+                </span>
+              </a>
+            ) : (
+              <div className="rounded-lg overflow-hidden border border-white/10 hover:border-cyan-500/50 transition-colors bg-black/60">
+                <ZoomableImage
+                  src={`/api/documents/${primary.documentId}/preview`}
+                  fallbackSrc={`/api/documents/${primary.documentId}/thumb`}
+                  fullSrc={`/api/documents/${primary.documentId}/preview`}
+                  alt={`${identifier.label} source document`}
+                  title={`Open ${primary.filename} at high resolution`}
+                  caption={`${identifier.label} — ${primary.filename}`}
+                  className="block w-full"
+                  imgClassName="w-full aspect-[1.6] object-contain bg-black"
+                  onError={() => setImgFailed(true)}
+                />
+              </div>
+            )}
             <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] font-mono text-slate-500">
               <span className="truncate">{primary.filename}</span>
-              <span className="shrink-0 text-cyan-400">click to zoom</span>
+              <span className="shrink-0 text-cyan-400">{imgFailed ? 'file link' : 'click to zoom'}</span>
             </div>
           </div>
         )}
