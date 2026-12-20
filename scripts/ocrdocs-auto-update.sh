@@ -277,17 +277,25 @@ restart_worker_when_safe() {
   local force_refresh="${2:-0}"
   local pending_file="$STATE_ROOT/worker-pending-commit"
 
-  # A no-op timer pass must not bounce a healthy worker every 15 minutes. The
-  # caller passes force_refresh=1 only after switching to a new release; an
-  # ordinary pass refreshes only an already-pending failed/deferred update.
-  if [[ ! -f "$pending_file" && "$force_refresh" != "1" ]]; then
-    log INFO "worker is already marked current; no restart needed"
+  # A no-op timer pass must not bounce a healthy worker every 15 minutes, but it
+  # must still notice a dead or stopped worker: the 2026-12-21 outage left
+  # ocrdocs-worker.service inactive for 35+ minutes while this function logged
+  # "already marked current" and never started it. Bring it back up instead.
+  if ! systemctl is-active --quiet "$WORKER_SERVICE"; then
+    log WARN "worker service is not active; starting it on release ${commit}"
+    if systemctl start "$WORKER_SERVICE" && sleep 2 && systemctl is-active --quiet "$WORKER_SERVICE"; then
+      rm -f "$pending_file"
+      log INFO "worker is active on release ${commit}"
+    else
+      log ERROR "worker failed to start on release ${commit}; will retry on the next timer run"
+    fi
     return 0
   fi
 
-  if ! systemctl is-active --quiet "$WORKER_SERVICE"; then
-    rm -f "$pending_file"
-    log INFO "worker service is not active; leaving it stopped"
+  # The caller passes force_refresh=1 only after switching to a new release; an
+  # ordinary pass refreshes only an already-pending failed/deferred update.
+  if [[ ! -f "$pending_file" && "$force_refresh" != "1" ]]; then
+    log INFO "worker is already marked current; no restart needed"
     return 0
   fi
   printf '%s\n' "$commit" >"$pending_file"
