@@ -891,7 +891,7 @@ export const IdentitiesView: React.FC = () => {
                     <FaceThumb url={id.thumbnailUrl} name={id.fullName} size={28} />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1">
-                        <span className="text-xs font-mono font-semibold text-slate-200 truncate">{id.fullName}</span>
+                        <span className="text-xs font-mono font-semibold text-slate-200 truncate" title={id.fullName}>{id.fullName}</span>
                         {id.licencesRead?.licence && id.licencesRead?.card && (
                           <span
                             title="Licence number read and licence card number read off the card"
@@ -1035,7 +1035,7 @@ export const IdentitiesView: React.FC = () => {
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <FaceThumb url={doc.photos?.[0]?.url ?? null} name={doc.filename} size={30} rounded={false} />
-                      <span className="text-xs font-mono text-slate-300 truncate">{doc.filename}</span>
+                      <span className="text-xs font-mono text-slate-300 truncate" title={doc.filename}>{doc.filename}</span>
                     </span>
                     <span className="shrink-0 flex items-center gap-2">
                       {doc.photos && doc.photos.length > 0 && (

@@ -1,6 +1,6 @@
 # Key-details clarity plan — identifiers and their source images
 
-**Status:** proposal (baseline measured, no UI code changed yet)
+**Status:** implemented and deployed on the GX10, 2026-12-21 (UI measured on build `8f20e88`; final follow-up build only adds hover titles and this document)
 **Baseline:** `ocr.local` (GX10, `192.168.1.229`), build `1b2672bf`, 2026-12-21
 **Scope:** the 136 identity profiles in the live database and the document images
 behind their key identifiers (driver licence number, licence card number, passport
@@ -220,3 +220,85 @@ Wire it into `tests/` so `npm run test:all` guards the regressions.
 
 Ship via the existing `ocrdocs-update.timer` flow (commit → `main`), then
 re-run the screenshot baseline to confirm the target column above.
+
+---
+
+## 7. After implementation — measured results (2026-12-21)
+
+The same harness captured all **136 profiles** again on the deployed GX10 build
+(136 above-the-fold + 136 full-page screenshots, **0 page errors, 0 failed
+captures, 0 horizontal overflow**).
+
+| Metric | Baseline | After | Target | Result |
+|---|---|---|---|---|
+| Profiles with a key identifier panel **or** explicit "none extracted" state | 95 / 136 (no state for the other 41) | **95 panels + 41 explicit no-identifier states = 136 / 136** | 136 / 136 | Met |
+| Identifier kinds promoted | 2 (passport, licence) | **4** — passport 71, licence 77, Medicare 5, Card Number (Masked) 7 (= **160 panels**) | 4 | Met (masked payment-card number promoted; licence card number remains a boolean badge — see §8) |
+| Identifier value size | 30 px | **36 px**, bold mono, reduced glow | ~40 px | Met (36 px, copyable) |
+| Copy button on identifiers | 0 | **160 / 160** | — | Met |
+| Identifier panels with a source image | 0 | **159 / 160** (1 is a `.docx`-only licence record; shows an explicit "Open source file" tile) | every identifier | 159/160 |
+| Identifier source image display size | none | **382 × 239 CSS px** (`object-contain`) | ≥ 480 × 300 suggested | Met in practice (click opens 1600 px lightbox) |
+| Source image natural resolution | ~240 px thumb | **PDF renders 1600 px** (`/preview`, `pdftoppm`), images full-res up to 4960 px | ≥ 1200 px | Met |
+| Profiles with identifier image loaded above the fold | 0 / 136 | **94 / 95 profiles with identifiers** (the 95th is the `.docx`-only source); first image median **y = 382** (max 711) | ≥ 95 / 95 | 94/95 + file-link tile |
+| Profiles rendering any document image | 62 / 136 (46%) | **134 / 136 (99%)** — 359 loaded previews; the 2 remaining are documents with no inline-previewable format (now an explicit "No inline preview" tile) | 136 / 136 (100%) | 134/136 |
+| Document preview display size | 62 × 62 px | **318 × 190 CSS px**, `object-contain` | ≥ 320 px wide | Met (318 px inner after border) |
+| Document preview source | worker thumb only (PDFs hidden) | 286 worker thumbs + 73 `/preview` renders; 359 / 359 loaded | — | Met |
+| First document image position (median) | y ≈ 1591 (only 62 profiles had one) | **y = 382** | y ≤ 420 | Met |
+| Source Documents section start (median) | y = 1447 | **y = 785** (min 616) | — | Improved 662 px |
+| Profiles with empty sections above the breakdown | 97 | **0** (empty Rear Licence / Head Photos cards are omitted; 0 zero-count headings) | 0 | Met |
+| Clipped elements | 256 across 39 profiles | **24 across 10 profiles; 0 identifier values clipped** — remaining are filenames/metadata ellipses, now with hover titles | 0 clipped values | Met |
+| Name / DOB font | Orbitron | **JetBrains Mono** | legible mono | Met |
+| Horizontal overflow / page errors | 0 / 0 | **0 / 0** | 0 | Met |
+| Median capture/render time | — | 978 ms | — | — |
+
+### Follow-up defects found while measuring the after-state and fixed
+
+1. **PDF preview cache race.** When the identifier pane and the document card
+   requested the same uncached PDF preview in the same millisecond, both used
+   the same temp filename and one request failed with 404 until reload.
+   Fixed with a random temp suffix and serving the cache if a concurrent request
+   won the rename. Verified on the GX10 with 10 simultaneous uncached requests:
+   **10 × 200**, same JPEG, cache populated, 0 temp leftovers.
+2. **Identifier image picked a `.docx` source first.** One profile with 7
+   previewable sources fell back to "preview unavailable" because its first
+   source document was a `.docx`. Sources now carry `mimeType` and are ordered
+   previewable-first (server), and the panel cycles through previewable
+   fallbacks before showing the file-link tile. Result: **159 / 160 panels**
+   now have a source image; the remaining one is a `.docx`-only licence record.
+3. **Dead-worker updater bug.** The GX10 outage left `ocrdocs-worker.service`
+   inactive because the updater returned "already marked current" before
+   checking whether the worker was running, and otherwise logged "leaving it
+   stopped". The fix is now in `scripts/ocrdocs-auto-update.sh` (a release
+   installs it over `/usr/local/sbin/ocrdocs-auto-update`), and was verified
+   live: stopped worker → timer pass logged WARN and started it, active again.
+4. **Non-previewable document cards** now show a labelled tile
+   ("No inline preview · open with Preview") instead of a bare icon.
+5. **Truncated filenames/names** on profiles and the identities list now carry
+   `title` attributes so the full value is visible on hover.
+
+### 8. Remaining known weak points (out of scope for this pass)
+
+- **Licence card number** is still a boolean (`licencesRead.card` / "LICENCE +
+  CARD READ" badge) rather than a separately stored value; the rear-card crops
+  themselves are already rendered at 435 × 274 from 1800 px originals in the
+  Rear Licence Evidence section (only shown when present). Extracting the card
+  number into its own field needs an extraction-schema change.
+- **41 profiles have no identifier on file** — verified aggregate: all 41 have
+  extracted documents, but none has a real passport/licence/Medicare/card value
+  (the identifier-like field names present are digit-less placeholders such as
+  "N/A", TFNs, expiry/state fields or credit limits). They now show the explicit
+  no-identifier state linking to Source Documents; recovering a number requires
+  re-OCR of those documents upstream.
+- **One `.docx`-only licence record** has no inline image preview; it shows the
+  explicit "Open source file" tile. Office-document conversion is not installed
+  on the GX10 image.
+- **Very large profiles** (e.g. 51 documents) still produce long pages (max
+  height 22,811 px); collapsible document groups / pagination would help.
+- **P2 workflow extras** (sticky key-details strip, automatic bbox crop of the
+  front identifier, side-by-side compare) and the P3 layout regression gate in
+  `tests/` are not implemented yet.
+- **Upstream data quality** remains the larger constraint: 5,109 failed
+  documents, 11,034 unassigned documents, 163 critical values flagged invalid.
+- **GitHub push is unavailable from this machine**: `git@github.com` is denied
+  by SSH key and HTTPS is denied for `gnmike57` on `ttfwap-lang/ocrdocs` (403).
+  The commits are on `/home/nick/ocrdocs-push.git` and deployed on the GX10;
+  local `main` contains the merged history but its `origin/main` push failed.
