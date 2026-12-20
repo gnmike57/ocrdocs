@@ -33,6 +33,7 @@ import type {
   IdentityPhoto,
   KeyIdentifier,
   LocalJob,
+  RearAssignmentBasis,
   RearLicenceEvidence,
 } from '../types';
 import { DocumentCard } from './identity/DocumentCard';
@@ -291,6 +292,42 @@ function HeadPhotoGrid({ photos }: { photos: IdentityPhoto[] }) {
   );
 }
 
+/** Plain-English label for how a rear card was linked to this profile. */
+function basisLabel(basis?: RearAssignmentBasis | null): string {
+  switch (basis) {
+    case 'document':
+      return 'same document';
+    case 'stored_identity':
+      return 'stored identity';
+    case 'licence_number':
+      return 'licence number';
+    case 'licence_and_name':
+      return 'licence number + name';
+    case 'dob_and_name':
+      return 'DOB + name';
+    case 'dob_and_address':
+      return 'DOB + address';
+    case 'name_and_address':
+      return 'name + address';
+    case 'expiry_date':
+      return 'expiry date';
+    case 'expiry_and_name':
+      return 'expiry date + name';
+    case 'expiry_month_year':
+      return 'expiry month/year (MM-YY)';
+    case 'expiry_month_year_and_name':
+      return 'expiry month/year + name';
+    case 'dob_only':
+      return 'DOB';
+    case 'dob_month_year':
+      return 'DOB month/year';
+    case 'name_only':
+      return 'name (review)';
+    default:
+      return '';
+  }
+}
+
 function RearLicenceGrid({ items }: { items: RearLicenceEvidence[] }) {
   if (items.length === 0) {
     return (
@@ -301,28 +338,47 @@ function RearLicenceGrid({ items }: { items: RearLicenceEvidence[] }) {
   }
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-      {items.map((item) => (
-        <div
-          className="group rounded-lg overflow-hidden border border-white/10 hover:border-cyan-500/50 transition-colors bg-black/40"
-          title={`Rear licence card crop: ${item.document} page ${item.page}`}
-        >
-          <ZoomableImage
-            src={item.cardUrl}
-            alt={`Rear driver licence from ${item.document}, page ${item.page}`}
-            caption={`Rear licence: ${item.document} page ${item.page}`}
-            className="block w-full"
-            imgClassName="w-full aspect-[1.586] object-cover group-hover:scale-[1.02]"
-          />
-          <div className="p-2 text-[10px] font-mono text-slate-400 flex items-center justify-between gap-2">
-            <span className="truncate">
-              {item.document} · p{item.page}
-            </span>
-            <span className="shrink-0 text-amber-300">
-              {item.assignmentState === 'assigned' ? 'Open source' : 'Review only'}
-            </span>
+      {items.map((item) => {
+        const linked = basisLabel(item.assignmentBasis);
+        const evidence = (item.assignmentEvidence ?? []).filter(Boolean);
+        const monthYear =
+          item.evidence?.expiryMonth !== undefined && item.evidence?.expiryYear !== undefined
+            ? `${String(item.evidence.expiryMonth).padStart(2, '0')}-${String(item.evidence.expiryYear).slice(-2)}`
+            : '';
+        return (
+          <div
+            key={item.occurrenceKey}
+            className="group rounded-lg overflow-hidden border border-white/10 hover:border-cyan-500/50 transition-colors bg-black/40"
+            title={`Rear licence card crop: ${item.document} page ${item.page}`}
+          >
+            <ZoomableImage
+              src={item.cardUrl}
+              alt={`Rear driver licence from ${item.document}, page ${item.page}`}
+              caption={`Rear licence: ${item.document} page ${item.page}`}
+              className="block w-full"
+              imgClassName="w-full aspect-[1.586] object-cover group-hover:scale-[1.02]"
+            />
+            <div className="p-2 text-[10px] font-mono text-slate-400 flex items-center justify-between gap-2">
+              <span className="truncate" title={item.document}>
+                {item.document} · p{item.page}
+              </span>
+              <span className="shrink-0 text-amber-300">
+                {item.assignmentState === 'assigned' ? 'Open source' : 'Review only'}
+              </span>
+            </div>
+            {linked && (
+              <div
+                className="px-2 pb-2 text-[10px] font-mono text-cyan-300/90 leading-snug"
+                data-testid="rear-link-basis"
+                title={evidence.length > 0 ? `Linked by: ${evidence.join(', ')}` : undefined}
+              >
+                Linked by {linked}
+                {monthYear ? ` · ${monthYear}` : ''}
+              </div>
+            )}
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -522,10 +578,10 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
            size. DOB previously sat inside the name's block at text-xl and read as a
            sub-item, while credit score was text-4xl and dwarfed both; that hierarchy did
            not match the intent that these three are the only real headings. */}
-      <div className="neon-card rounded-xl p-6 relative overflow-hidden">
+      <div className="neon-card rounded-xl p-4 sm:p-6 relative overflow-hidden">
         <div className="absolute inset-0 crt-scanlines" />
         <div className="relative">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
             {/* Name */}
             <div className="flex items-start gap-4 min-w-0">
               <FaceThumb
@@ -543,7 +599,7 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
                 </div>
                 {/* Plain legible mono — the Orbitron display face (`glitch-heading`)
                     made the person's name harder to read than the numbers. */}
-                <div className="font-mono text-xl sm:text-2xl font-bold tracking-wide uppercase text-matrix-300 break-words">
+                <div className="font-mono text-lg sm:text-2xl font-bold tracking-wide uppercase text-matrix-300 break-words leading-tight">
                   {identity.fullName}
                 </div>
                 {identity.licencesRead?.licence && identity.licencesRead?.card && (
@@ -661,10 +717,10 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
             )}
           </div>
 
-          <div className="mt-5 pt-4 border-t border-white/5 flex justify-end">
+          <div className="mt-5 pt-4 border-t border-white/5 flex justify-stretch sm:justify-end">
             <a
               href={`/api/identities/${identity.identityId}/export.zip`}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-mono font-bold uppercase tracking-wider text-black bg-matrix-500 hover:bg-matrix-400 rounded-lg shadow-[0_0_18px_-4px_rgba(0,255,65,0.7)] transition-colors"
+              className="inline-flex w-full sm:w-auto items-center justify-center gap-2 px-4 py-2.5 text-xs font-mono font-bold uppercase tracking-wider text-black bg-matrix-500 hover:bg-matrix-400 rounded-lg shadow-[0_0_18px_-4px_rgba(0,255,65,0.7)] transition-colors"
             >
               <Download className="w-4 h-4" />
               Export All (ZIP)
@@ -691,8 +747,8 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
         ))}
       </div>
 
-      <div className="neon-card rounded-xl p-5">
-        <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-matrix-300 mb-3">
+      <div className="neon-card rounded-xl p-4 sm:p-5">
+        <h2 className="text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider sm:tracking-widest text-matrix-300 mb-3">
           Consolidated Breakdown // {breakdown.length} fields
         </h2>
         {breakdown.length === 0 ? (
@@ -735,20 +791,20 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
       {/* Empty evidence sections are omitted entirely rather than rendering a
           header and placeholder 100+ profiles have nothing to show in them. */}
       {rearLicences.length > 0 && (
-        <div className="neon-card rounded-xl p-5" id="rear-licences">
-          <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-cyan-300 mb-3 flex items-center justify-between">
+        <div className="neon-card rounded-xl p-4 sm:p-5" id="rear-licences">
+          <h2 className="text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider sm:tracking-widest text-cyan-300 mb-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <span className="flex items-center gap-2">
               <FileText className="w-4 h-4" /> Rear Licence Evidence // {rearLicences.length}
             </span>
-            <span className="text-[10px] font-mono text-slate-500">separate from headshots</span>
+            <span className="text-[9px] sm:text-[10px] font-mono text-slate-500">separate from headshots</span>
           </h2>
           <RearLicenceGrid items={rearLicences} />
         </div>
       )}
 
       {identity.photos.length > 0 && (
-        <div className="neon-card rounded-xl p-5" id="head-photos">
-          <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-cyan-300 mb-3 flex items-center justify-between">
+        <div className="neon-card rounded-xl p-4 sm:p-5" id="head-photos">
+          <h2 className="text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider sm:tracking-widest text-cyan-300 mb-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <span className="flex items-center gap-2">
               <Images className="w-4 h-4" /> Head Photos // {identity.photos.length}
             </span>

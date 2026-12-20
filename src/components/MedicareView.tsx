@@ -207,13 +207,13 @@ function StatCard({
     <button
       onClick={onClick}
       disabled={!onClick}
-      className={`p-3 bg-black/40 rounded-lg border text-left w-full transition-colors ${
+      className={`min-w-0 p-2.5 sm:p-3 bg-black/40 rounded-lg border text-left w-full transition-colors ${
         tones[tone]
       } ${active ? 'ring-1 ring-current' : ''} ${onClick ? 'hover:bg-white/[0.04] cursor-pointer' : 'cursor-default'}`}
       title={hint}
     >
-      <div className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest">{label}</div>
-      <div className="text-2xl font-bold mt-0.5 font-mono">{value}</div>
+      <div className="text-[9px] sm:text-[10px] font-mono font-bold text-slate-500 uppercase tracking-wider sm:tracking-widest truncate">{label}</div>
+      <div className="text-lg sm:text-2xl font-bold mt-0.5 font-mono truncate">{value}</div>
     </button>
   );
 }
@@ -361,7 +361,7 @@ export const MedicareView: React.FC = () => {
           <ChevronLeft className="w-3.5 h-3.5" /> Back to index
         </button>
 
-        <div className="neon-card rounded-xl p-6 relative overflow-hidden">
+        <div className="neon-card rounded-xl p-4 sm:p-6 relative overflow-hidden">
           <div className="absolute inset-0 crt-scanlines" />
           <div className="relative">
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -377,8 +377,8 @@ export const MedicareView: React.FC = () => {
                     </span>
                   )}
                 </div>
-                <h1 className="text-2xl font-bold tracking-wide text-slate-100 font-mono flex items-center gap-2">
-                  <UserRound className="w-6 h-6 text-matrix-400" />
+                <h1 className="text-xl sm:text-2xl font-bold tracking-wide text-slate-100 font-mono flex items-center gap-2 break-words">
+                  <UserRound className="w-5 h-5 sm:w-6 sm:h-6 text-matrix-400 shrink-0" />
                   <NameCell row={selected} />
                 </h1>
                 {selected.name_status !== 'ok' && (
@@ -479,11 +479,11 @@ export const MedicareView: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="neon-card rounded-xl p-6 relative overflow-hidden">
+      <div className="neon-card rounded-xl p-4 sm:p-6 relative overflow-hidden">
         <div className="absolute inset-0 crt-scanlines" />
-        <div className="relative flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-2">
+        <div className="relative flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 mb-2">
               <span className="px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-widest bg-cyan-950/40 text-cyan-300 border border-cyan-500/30 rounded flex items-center gap-1">
                 <Database className="w-3 h-3" /> Archive PHI extraction
               </span>
@@ -493,11 +493,11 @@ export const MedicareView: React.FC = () => {
                 </span>
               )}
             </div>
-            <h1 className="glitch-heading text-2xl sm:text-3xl font-bold tracking-wide text-cyan-300 uppercase flex items-center gap-2">
-              <ShieldCheck className="w-6 h-6" />
+            <h1 className="glitch-heading text-xl sm:text-3xl font-bold tracking-wide text-cyan-300 uppercase flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
               Medicare Index
             </h1>
-            <p className="text-xs sm:text-sm text-slate-400 mt-2 max-w-3xl font-mono leading-relaxed">
+            <p className="text-[11px] sm:text-sm text-slate-400 mt-2 max-w-3xl font-mono leading-relaxed">
               Every deduplicated patient found across the archive, with their Medicare number, checksum verdict, expiry
               and the source documents behind each value. Checksum failures and unverified names are flagged rather than
               hidden. The one exception is the expiry: only an <span className="text-cyan-300">MM/YY or MM/YYYY</span>{' '}
@@ -513,14 +513,14 @@ export const MedicareView: React.FC = () => {
                 loadRows();
               }}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-mono font-bold uppercase tracking-wider text-matrix-400 bg-black/50 hover:bg-matrix-900/40 border border-matrix-500/30 rounded-lg transition-colors disabled:opacity-50"
+              className="inline-flex min-h-10 flex-1 sm:flex-none items-center justify-center gap-1.5 px-3.5 py-2 text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider text-matrix-400 bg-black/50 hover:bg-matrix-900/40 border border-matrix-500/30 rounded-lg transition-colors disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               Refresh
             </button>
             <a
               href={exportHref}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-mono font-bold uppercase tracking-wider text-cyan-300 bg-black/50 hover:bg-cyan-950/40 border border-cyan-500/30 rounded-lg transition-colors"
+              className="inline-flex min-h-10 flex-1 sm:flex-none items-center justify-center gap-1.5 px-3.5 py-2 text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider text-cyan-300 bg-black/50 hover:bg-cyan-950/40 border border-cyan-500/30 rounded-lg transition-colors"
               title="Download the current filter as CSV"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -582,7 +582,7 @@ export const MedicareView: React.FC = () => {
             </button>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
             <FilterSelect
               label="Medicare"
               value={filters.medicare_state}
@@ -636,7 +636,7 @@ export const MedicareView: React.FC = () => {
 
         {/* Stats */}
         {summary && (
-          <div className="relative grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-8 gap-3 mt-5 pt-5 border-t border-matrix-500/10">
+          <div className="relative grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-8 gap-2 sm:gap-3 mt-4 sm:mt-5 pt-4 sm:pt-5 border-t border-matrix-500/10">
             <StatCard label="Patients" value={summary.patients} hint="Deduplicated people in the index" />
             <StatCard
               label="With Medicare"
@@ -729,7 +729,7 @@ export const MedicareView: React.FC = () => {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto overscroll-x-contain -mx-4 sm:mx-0 px-4 sm:px-0">
           <table className="w-full min-w-[1100px]">
             <thead className="border-b border-cyan-500/20 bg-black/40">
               <tr>
@@ -807,8 +807,11 @@ export const MedicareView: React.FC = () => {
             </tbody>
           </table>
         </div>
+        <div className="sm:hidden px-3 pb-2 text-[9px] font-mono text-slate-600">
+          Swipe sideways to see all columns →
+        </div>
 
-        <div className="p-3 border-t border-cyan-500/20 bg-black/30 flex items-center justify-between gap-3">
+        <div className="p-3 border-t border-cyan-500/20 bg-black/30 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <span className="text-[10px] font-mono text-slate-500">
             {total === 0
               ? 'no rows'

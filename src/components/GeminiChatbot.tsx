@@ -88,13 +88,13 @@ export const GeminiChatbot: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-140px)] neon-card">
+    <div className="flex flex-col h-[calc(100dvh-150px)] min-h-[440px] max-h-[900px] neon-card overflow-hidden">
       {/* Header */}
-      <div className="border-b border-matrix-500/15 bg-black/40 p-4 flex justify-between items-center">
-        <div className="flex items-center gap-3">
-          <Terminal className="w-5 h-5 text-matrix-400" />
-          <h2 className="glitch-heading text-sm uppercase">AI Intelligence Terminal</h2>
-          <span className="px-2 py-0.5 border border-matrix-500/40 bg-matrix-900/30 text-matrix-400 text-[9px] font-mono uppercase tracking-widest animate-pulse">
+      <div className="border-b border-matrix-500/15 bg-black/40 p-3 sm:p-4 flex justify-between items-center gap-3">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <Terminal className="w-4 h-4 sm:w-5 sm:h-5 text-matrix-400 shrink-0" />
+          <h2 className="glitch-heading truncate text-xs sm:text-sm uppercase">AI Intelligence Terminal</h2>
+          <span className="px-2 py-0.5 border border-matrix-500/40 bg-matrix-900/30 text-matrix-400 text-[9px] font-mono uppercase tracking-widest animate-pulse shrink-0">
             Live
           </span>
         </div>
@@ -107,13 +107,13 @@ export const GeminiChatbot: React.FC = () => {
       </div>
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto p-6 space-y-6 bg-[#050505] font-sans">
+      <div className="flex-1 overflow-y-auto p-3 sm:p-6 space-y-4 sm:space-y-6 bg-[#050505] font-sans">
         {messages.map((message) => {
           const isUser = message.role === 'user';
           return (
             <div
               key={message.id}
-              className={`flex items-start gap-4 max-w-4xl ${isUser ? 'ml-auto flex-row-reverse' : ''}`}
+              className={`flex items-start gap-2 sm:gap-4 max-w-4xl ${isUser ? 'ml-auto flex-row-reverse' : ''}`}
             >
               <div
                 className={`w-8 h-8 flex items-center justify-center shrink-0 border ${isUser ? 'bg-slate-900 border-slate-700 text-slate-300' : 'bg-amber-950/20 border-amber-900 text-amber-500'}`}
@@ -126,7 +126,7 @@ export const GeminiChatbot: React.FC = () => {
                   <span>// {message.timestamp}</span>
                 </div>
                 <div
-                  className={`p-4 text-sm leading-relaxed whitespace-pre-wrap ${isUser ? 'bg-slate-900 text-slate-200 border border-slate-800' : 'bg-[#0a0a0a] text-slate-300 border border-slate-800'}`}
+                  className={`p-3 sm:p-4 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words ${isUser ? 'bg-slate-900 text-slate-200 border border-slate-800' : 'bg-[#0a0a0a] text-slate-300 border border-slate-800'}`}
                 >
                   {message.content}
                 </div>
@@ -148,28 +148,29 @@ export const GeminiChatbot: React.FC = () => {
       </div>
 
       {/* Input */}
-      <div className="border-t border-slate-800 bg-black p-4">
+      <div className="border-t border-slate-800 bg-black p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             handleSendMessage();
           }}
-          className="flex items-center gap-3 max-w-4xl mx-auto"
+          className="flex items-center gap-2 sm:gap-3 max-w-4xl mx-auto"
         >
-          <span className="text-emerald-500 font-mono font-bold">{'>'}</span>
+          <span className="text-emerald-500 font-mono font-bold shrink-0">{'>'}</span>
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="ENTER COMMAND OR QUERY..."
-            className="flex-1 bg-transparent border-none text-white font-mono text-xs uppercase tracking-widest focus:outline-none placeholder:text-slate-700"
+            className="min-w-0 flex-1 bg-transparent border-none text-white font-mono text-[11px] sm:text-xs uppercase tracking-wider sm:tracking-widest focus:outline-none placeholder:text-slate-700"
             disabled={isLoading}
-            autoFocus
+            autoFocus={false}
           />
           <button
             type="submit"
             disabled={isLoading || !input.trim()}
-            className="text-slate-500 hover:text-cyan-400 disabled:opacity-50 transition-colors"
+            aria-label="Send message"
+            className="flex min-h-10 min-w-10 items-center justify-center text-slate-500 hover:text-cyan-400 disabled:opacity-50 transition-colors shrink-0"
           >
             <Send className="w-4 h-4" />
           </button>

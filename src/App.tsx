@@ -101,8 +101,8 @@ export default function App() {
         <Navbar activeTab={activeTab} setActiveTab={setActiveTab} />
 
         {/* Live Status Bar */}
-        <div className="bg-black/70 backdrop-blur-sm border-b border-matrix-500/15 py-1.5 px-4 text-[10px] font-mono tracking-widest uppercase">
-          <div className="max-w-screen-2xl mx-auto flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-black/70 backdrop-blur-sm border-b border-matrix-500/15 py-1.5 px-3 sm:px-4 text-[9px] sm:text-[10px] font-mono tracking-wider sm:tracking-widest uppercase">
+          <div className="max-w-screen-2xl mx-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
             <div className="flex items-center gap-4 flex-wrap">
               <span
                 className={`flex items-center gap-1.5 font-bold ${!statusLoaded ? 'text-slate-400' : statusBar.dgxWorkerAvailable ? 'text-matrix-400 text-glow-green' : 'text-amber-400'}`}
@@ -114,7 +114,7 @@ export default function App() {
               </span>
             </div>
 
-            <div className="flex items-center gap-3 text-cyan-400 font-bold text-glow-cyan">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-cyan-400 font-bold text-glow-cyan">
               <span>{statusLoaded ? `${statusBar.documentCount} DOCUMENTS` : 'STATUS CHECK…'}</span>
               {statusLoaded && (statusBar.queuedJobs > 0 || statusBar.processingJobs > 0) && (
                 <span className="text-amber-300" title="Jobs still waiting for or running in the OCR worker">
@@ -138,7 +138,7 @@ export default function App() {
           </div>
         </div>
 
-        <main className="flex-1 max-w-screen-2xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        <main className="flex-1 w-full min-w-0 max-w-screen-2xl mx-auto px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
           <ErrorBoundary resetKey={activeTab}>
             <Suspense
               fallback={<div className="p-10 text-center text-xs font-mono text-slate-500">Loading module...</div>}

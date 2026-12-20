@@ -129,8 +129,8 @@ function SelectionTray({
   const count = selected.size;
   const ids = Array.from(selected).join(',');
   return (
-    <div className="relative mt-4 p-3 bg-cyan-950/20 border border-cyan-500/25 rounded-lg flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-      <div className="flex items-center gap-2.5 text-xs font-mono">
+    <div className="relative mt-4 p-3 bg-cyan-950/20 border border-cyan-500/25 rounded-lg flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-2.5 text-[11px] sm:text-xs font-mono">
         <ShoppingCart className="w-4 h-4 text-cyan-300" />
         <span className="text-cyan-200 font-bold">{count === 0 ? 'No identities selected' : `${count} selected`}</span>
         {count > 0 && (
@@ -153,7 +153,7 @@ function SelectionTray({
       </div>
       <a
         href={`/api/export/identities.csv${count > 0 ? `?ids=${encodeURIComponent(ids)}` : ''}`}
-        className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-mono font-bold uppercase tracking-wider rounded-lg transition-colors ${
+        className={`inline-flex min-h-10 w-full sm:w-auto items-center justify-center gap-1.5 px-3.5 py-2 text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider rounded-lg transition-colors ${
           count > 0
             ? 'text-black bg-cyan-400 hover:bg-cyan-300 shadow-[0_0_18px_-4px_rgba(0,246,255,0.7)]'
             : 'text-slate-500 bg-black/40 border border-white/10'
@@ -616,53 +616,53 @@ export const IdentitiesView: React.FC = () => {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header / Upload */}
-      <div className="neon-card rounded-xl p-6 relative overflow-hidden">
+      <div className="neon-card rounded-xl p-4 sm:p-6 relative overflow-hidden">
         <div className="absolute inset-0 crt-scanlines" />
-        <div className="relative flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-2">
-              <span className="px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-widest bg-matrix-900/60 text-matrix-400 border border-matrix-500/30 rounded">
+        <div className="relative flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-2">
+              <span className="px-2 py-0.5 text-[9px] sm:text-[10px] font-mono font-bold uppercase tracking-widest bg-matrix-900/60 text-matrix-400 border border-matrix-500/30 rounded">
                 Real Document Pipeline
               </span>
-              <span className="px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-widest bg-black/50 text-cyan-300 border border-cyan-500/30 rounded flex items-center gap-1">
+              <span className="px-2 py-0.5 text-[9px] sm:text-[10px] font-mono font-bold uppercase tracking-widest bg-black/50 text-cyan-300 border border-cyan-500/30 rounded flex items-center gap-1">
                 <CheckCircle2 className="w-3 h-3" />
                 No fixtures, no fabricated passes
               </span>
             </div>
-            <h1 className="glitch-heading text-2xl sm:text-3xl font-bold tracking-wide text-matrix-400 uppercase flex items-center gap-2">
-              <Users className="w-6 h-6" />
+            <h1 className="glitch-heading text-xl sm:text-3xl font-bold tracking-wide text-matrix-400 uppercase flex items-center gap-2">
+              <Users className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
               Identities
             </h1>
-            <p className="text-xs sm:text-sm text-slate-400 mt-2 max-w-3xl font-mono leading-relaxed">
+            <p className="text-[11px] sm:text-sm text-slate-400 mt-2 max-w-3xl font-mono leading-relaxed">
               Documents are grouped automatically by their extracted name and date of birth. Upload files here —
               native-text PDFs extract immediately; scanned PDFs and images are queued for the DGX worker.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
             <button
               onClick={() => {
                 void fetchIdentities();
                 void fetchEvidence();
               }}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-mono font-bold uppercase tracking-wider text-matrix-400 bg-black/50 hover:bg-matrix-900/40 border border-matrix-500/30 rounded-lg transition-colors disabled:opacity-50"
+              className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3 py-2 text-[10px] sm:text-xs font-mono font-bold uppercase tracking-wider text-matrix-400 bg-black/50 hover:bg-matrix-900/40 border border-matrix-500/30 rounded-lg transition-colors disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               Refresh
             </button>
             <a
               href="/api/export/consolidated.csv"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-mono font-bold uppercase tracking-wider text-cyan-300 bg-black/50 hover:bg-cyan-950/40 border border-cyan-500/30 rounded-lg transition-colors"
+              className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3 py-2 text-center text-[10px] sm:text-xs font-mono font-bold uppercase tracking-wider text-cyan-300 bg-black/50 hover:bg-cyan-950/40 border border-cyan-500/30 rounded-lg transition-colors"
               title="One row per DOCUMENT, one column per field, across every document. For one row per person, use the selection tray below."
             >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              Per Document (CSV)
+              <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+              <span>Per Document <span className="hidden sm:inline">(CSV)</span></span>
             </a>
-            <label className="inline-flex items-center gap-2 px-4 py-2 text-xs font-mono font-bold uppercase tracking-wider text-black bg-matrix-500 hover:bg-matrix-400 rounded-lg shadow-[0_0_18px_-4px_rgba(0,255,65,0.7)] transition-colors cursor-pointer">
-              <Upload className="w-3.5 h-3.5" />
+            <label className="inline-flex min-h-10 items-center justify-center gap-2 px-3 py-2 text-[10px] sm:text-xs font-mono font-bold uppercase tracking-wider text-black bg-matrix-500 hover:bg-matrix-400 rounded-lg shadow-[0_0_18px_-4px_rgba(0,255,65,0.7)] transition-colors cursor-pointer">
+              <Upload className="w-3.5 h-3.5 shrink-0" />
               Upload Files
               <input
                 ref={fileInputRef}
@@ -673,8 +673,8 @@ export const IdentitiesView: React.FC = () => {
                 onChange={(e) => handleFilesSelected(e.target.files, fileInputRef.current)}
               />
             </label>
-            <label className="inline-flex items-center gap-2 px-4 py-2 text-xs font-mono font-bold uppercase tracking-wider text-black bg-cyan-400 hover:bg-cyan-300 rounded-lg shadow-[0_0_18px_-4px_rgba(0,246,255,0.7)] transition-colors cursor-pointer">
-              <FolderUp className="w-3.5 h-3.5" />
+            <label className="inline-flex min-h-10 items-center justify-center gap-2 px-3 py-2 text-[10px] sm:text-xs font-mono font-bold uppercase tracking-wider text-black bg-cyan-400 hover:bg-cyan-300 rounded-lg shadow-[0_0_18px_-4px_rgba(0,246,255,0.7)] transition-colors cursor-pointer">
+              <FolderUp className="w-3.5 h-3.5 shrink-0" />
               Upload Folder
               <input
                 ref={attachFolderInput}
@@ -761,35 +761,25 @@ export const IdentitiesView: React.FC = () => {
           </div>
         )}
 
-        <div className="relative grid grid-cols-2 sm:grid-cols-5 gap-3 mt-5 pt-5 border-t border-matrix-500/10">
-          <div className="p-3 bg-black/40 rounded-lg border border-matrix-500/15">
-            <div className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest">People</div>
-            <div className="text-2xl font-bold text-matrix-400 text-glow-green mt-0.5 font-mono">{totals.people}</div>
-          </div>
-          <div className="p-3 bg-black/40 rounded-lg border border-matrix-500/15">
-            <div className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest">Documents</div>
-            <div className="text-2xl font-bold text-matrix-400 text-glow-green mt-0.5 font-mono">
-              {totals.documents}
+        <div className="relative grid grid-cols-2 gap-2 sm:grid-cols-5 sm:gap-3 mt-4 pt-4 sm:mt-5 sm:pt-5 border-t border-matrix-500/10">
+          {[
+            ['People', totals.people, 'text-matrix-400 text-glow-green border-matrix-500/15'],
+            ['Documents', totals.documents, 'text-matrix-400 border-matrix-500/15'],
+            ['Awaiting OCR', totals.pending, 'text-amber-400 border-amber-500/15'],
+            ['Unassigned', totals.unassignedExtracted, 'text-cyan-300 border-cyan-500/15'],
+            ['Failed', totals.failed, 'text-rose-400 border-rose-500/15'],
+          ].map(([label, value, tone]) => (
+            <div key={String(label)} className={`min-w-0 p-2.5 sm:p-3 bg-black/40 rounded-lg border ${tone}`}>
+              <div className="text-[9px] sm:text-[10px] font-mono font-bold text-slate-500 uppercase tracking-wider sm:tracking-widest truncate">{label}</div>
+              <div className={`text-xl sm:text-2xl font-bold mt-0.5 font-mono ${String(tone).split(' ').slice(0, 2).join(' ')}`}>{value}</div>
             </div>
-          </div>
-          <div className="p-3 bg-black/40 rounded-lg border border-amber-500/15">
-            <div className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest">Awaiting OCR</div>
-            <div className="text-2xl font-bold text-amber-400 mt-0.5 font-mono">{totals.pending}</div>
-          </div>
-          <div className="p-3 bg-black/40 rounded-lg border border-cyan-500/15">
-            <div className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest">Unassigned</div>
-            <div className="text-2xl font-bold text-cyan-300 mt-0.5 font-mono">{totals.unassignedExtracted}</div>
-          </div>
-          <div className="p-3 bg-black/40 rounded-lg border border-rose-500/15">
-            <div className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest">Failed</div>
-            <div className="text-2xl font-bold text-rose-400 mt-0.5 font-mono">{totals.failed}</div>
-          </div>
+          ))}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid min-w-0 grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
         {/* Sidebar: alphabetical identity list */}
-        <div className="lg:col-span-4 neon-card rounded-xl overflow-hidden flex flex-col">
+        <div className="min-w-0 lg:col-span-4 neon-card rounded-xl overflow-hidden flex flex-col">
           <div className="p-3 border-b border-matrix-500/15 bg-black/30">
             <div className="flex items-center gap-2 mb-2">
               <Users className="w-4 h-4 text-matrix-400" />
@@ -858,7 +848,7 @@ export const IdentitiesView: React.FC = () => {
               )}
             </div>
           </div>
-          <div className="divide-y divide-matrix-500/10 flex-1 overflow-y-auto max-h-[640px]">
+          <div className="divide-y divide-matrix-500/10 flex-1 overflow-y-auto max-h-[360px] sm:max-h-[520px] xl:max-h-[640px]">
             {filteredIdentities.length === 0 && (
               <div className="p-6 text-center text-xs font-mono text-slate-500">
                 {identities.length === 0
@@ -919,19 +909,19 @@ export const IdentitiesView: React.FC = () => {
         </div>
 
         {/* Gallery: same order as the sidebar, with a flipping thumbnail stack per row */}
-        <div className="lg:col-span-8 space-y-4">
+        <div className="min-w-0 lg:col-span-8 space-y-4">
           {evidence.length > 0 && (
             <div data-testid="unassigned-evidence" className="neon-card rounded-xl overflow-hidden border-amber-500/20">
-              <div className="p-3 border-b border-amber-500/20 bg-black/30 flex items-center gap-2">
-                <Search className="w-4 h-4 text-amber-400" />
-                <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-amber-300">
+              <div className="p-3 border-b border-amber-500/20 bg-black/30 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <Search className="w-4 h-4 text-amber-400 shrink-0" />
+                <h2 className="text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider sm:tracking-widest text-amber-300">
                   Uncertain Image Evidence // {evidenceTotal}
                 </h2>
-                <span className="ml-auto text-[10px] font-mono text-slate-500">
+                <span className="w-full sm:ml-auto sm:w-auto text-[9px] sm:text-[10px] font-mono text-slate-500">
                   review only — not assigned to a person
                 </span>
               </div>
-              <div className="p-3 grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-8 gap-2 max-h-64 overflow-y-auto">
+              <div className="p-2 sm:p-3 grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2 max-h-72 overflow-y-auto">
                 {evidence.map((item) => {
                   const imageUrl = item.url || item.cardUrl;
                   // Face-match suggestion: resolve the profile name(s) from the
@@ -1008,15 +998,15 @@ export const IdentitiesView: React.FC = () => {
           )}
           {unassigned.length > 0 && (
             <div data-testid="unassigned-queue" className="neon-card rounded-xl overflow-hidden">
-              <div className="p-3 border-b border-amber-500/20 bg-black/30 flex items-center justify-between gap-3">
+              <div className="p-3 border-b border-amber-500/20 bg-black/30 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <div className="flex items-center gap-2">
-                  <Inbox className="w-4 h-4 text-amber-400" />
-                  <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-amber-300">
+                  <Inbox className="w-4 h-4 text-amber-400 shrink-0" />
+                  <h2 className="text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider sm:tracking-widest text-amber-300">
                     Unassigned Queue // {unassignedTotal}
                   </h2>
                 </div>
                 {Object.keys(unassignedByStatus).length > 0 && (
-                  <div className="flex items-center gap-2 text-[10px] font-mono">
+                  <div className="flex flex-wrap items-center gap-2 text-[9px] sm:text-[10px] font-mono">
                     {Object.entries(unassignedByStatus).map(([status, count]) => (
                       <span key={status} className={status === 'failed' ? 'text-rose-400' : 'text-amber-300'}>
                         {status} {count}
@@ -1025,28 +1015,28 @@ export const IdentitiesView: React.FC = () => {
                   </div>
                 )}
               </div>
-              <div className="divide-y divide-white/5 max-h-56 overflow-y-auto">
+              <div className="divide-y divide-white/5 max-h-60 sm:max-h-72 overflow-y-auto">
                 {unassigned.map((doc) => (
                   <button
                     data-testid="unassigned-row"
                     key={doc.id}
                     onClick={() => setSelection({ type: 'document', id: doc.id })}
-                    className="w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors"
+                    className="w-full min-h-12 text-left px-3 sm:px-3.5 py-2.5 flex items-center justify-between gap-2 sm:gap-3 hover:bg-white/[0.03] transition-colors"
                   >
-                    <span className="flex items-center gap-2.5 min-w-0">
+                    <span className="flex items-center gap-2.5 min-w-0 flex-1">
                       <FaceThumb url={doc.photos?.[0]?.url ?? null} name={doc.filename} size={30} rounded={false} />
-                      <span className="text-xs font-mono text-slate-300 truncate" title={doc.filename}>{doc.filename}</span>
+                      <span className="text-[11px] sm:text-xs font-mono text-slate-300 truncate" title={doc.filename}>{doc.filename}</span>
                     </span>
-                    <span className="shrink-0 flex items-center gap-2">
+                    <span className="shrink-0 flex items-center gap-1.5 sm:gap-2">
                       {doc.photos && doc.photos.length > 0 && (
                         <span
-                          className="text-[10px] font-mono text-cyan-300"
+                          className="hidden sm:inline text-[10px] font-mono text-cyan-300"
                           title={`${doc.photos.length} head photo(s) found`}
                         >
                           {doc.photos.length} photo{doc.photos.length === 1 ? '' : 's'}
                         </span>
                       )}
-                      <span className="shrink-0 text-[10px] font-mono text-slate-500 uppercase">{doc.status}</span>
+                      <span className="shrink-0 text-[9px] sm:text-[10px] font-mono text-slate-500 uppercase">{doc.status}</span>
                     </span>
                   </button>
                 ))}
@@ -1078,10 +1068,10 @@ export const IdentitiesView: React.FC = () => {
           {filteredIdentities.map((id) => (
             <div
               key={id.identityId}
-              className={`w-full neon-card rounded-xl flex items-stretch transition-colors ${cart.has(id.identityId) ? 'border-cyan-500/60' : 'hover:border-matrix-500/40'} ${id.done ? 'opacity-70' : ''}`}
+              className={`w-full min-w-0 neon-card rounded-xl flex items-stretch transition-colors ${cart.has(id.identityId) ? 'border-cyan-500/60' : 'hover:border-matrix-500/40'} ${id.done ? 'opacity-70' : ''}`}
             >
               <label
-                className="flex items-center pl-4 pr-1 cursor-pointer shrink-0"
+                className="flex items-center pl-2.5 sm:pl-4 pr-0.5 sm:pr-1 cursor-pointer shrink-0"
                 title={cart.has(id.identityId) ? 'Remove from CSV export' : 'Add to CSV export'}
               >
                 <input
@@ -1099,7 +1089,7 @@ export const IdentitiesView: React.FC = () => {
                 title={
                   id.done ? 'Review of this identity is marked done — click to unmark' : 'Mark this identity as done'
                 }
-                className="flex items-center pl-1 pr-2 shrink-0 cursor-pointer"
+                className="flex items-center pl-0.5 pr-1 sm:pr-2 shrink-0 cursor-pointer"
                 aria-label={id.done ? `Unmark ${id.fullName} as done` : `Mark ${id.fullName} as done`}
               >
                 <CheckCircle2
@@ -1108,13 +1098,18 @@ export const IdentitiesView: React.FC = () => {
               </button>
               <button
                 onClick={() => setSelection({ type: 'identity', id: id.identityId })}
-                className="flex-1 p-4 flex items-center gap-4 text-left min-w-0"
+                className="flex-1 min-w-0 p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 text-left"
               >
-                <FaceThumb url={id.thumbnailUrl} name={id.fullName} size={56} rounded={false} />
-                <FlipStack documents={id.previewDocuments} />
+                <span className="flex min-w-0 items-center gap-2.5 sm:gap-3 shrink-0">
+                  <FaceThumb url={id.thumbnailUrl} name={id.fullName} size={40} rounded={false} className="sm:hidden" />
+                  <span className="hidden sm:block">
+                    <FaceThumb url={id.thumbnailUrl} name={id.fullName} size={56} rounded={false} />
+                  </span>
+                  <span className="hidden md:block"><FlipStack documents={id.previewDocuments} /></span>
+                </span>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <div className="text-sm font-mono font-bold text-slate-100 truncate">{id.fullName}</div>
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                    <div className="text-xs sm:text-sm font-mono font-bold text-slate-100 break-words">{id.fullName}</div>
                     {id.licencesRead?.licence && id.licencesRead?.card && (
                       <span
                         className="shrink-0 inline-flex items-center gap-1 text-[10px] font-mono font-bold text-emerald-300 bg-emerald-950/40 border border-emerald-500/30 rounded px-1.5 py-0.5"

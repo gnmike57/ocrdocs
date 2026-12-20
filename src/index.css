@@ -27,10 +27,64 @@
   color-scheme: dark;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
 body {
   background: var(--color-void);
   color: #d5ffe0;
   font-family: var(--font-mono);
+  min-width: 0;
+}
+
+/* Touch targets and clipped decorative effects should never create a sideways
+   scrollbar on phones or narrow split-screen windows. */
+button,
+label,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.neon-card {
+  min-width: 0;
+  max-width: 100%;
+}
+
+img,
+canvas,
+svg {
+  max-width: 100%;
+}
+
+@media (max-width: 640px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px; /* prevent iOS Safari auto-zoom on focus */
+  }
+  button,
+  label[for],
+  a {
+    touch-action: manipulation;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glow-pulse,
+  .glitch-heading,
+  .crt-scanlines {
+    animation: none !important;
+  }
 }
 
 /* Thin neon-tinted scrollbars, everywhere. */
