@@ -55,3 +55,6 @@ probe.sh
 .deploy-*
 .build-*
 
+
+# rear-licence sidecar shipped via GX10 bare repo only; not the live DB
+backend/venv
