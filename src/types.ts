@@ -339,7 +339,15 @@ export interface KeyIdentifier {
   /** How many distinct source documents produced this same canonical value. */
   sourceCount: number;
   /** The exact source files, so the value can be traced back and eyeballed. */
-  sources: Array<{ documentId: string; filename: string; mimeType?: string }>;
+  sources: Array<{
+    documentId: string;
+    filename: string;
+    mimeType?: string;
+    /** Server-persisted automatic normalized bbox (0..1) of the identifier on the page image. */
+    bbox?: { x: number; y: number; w: number; h: number };
+    /** Generator label for `bbox`, e.g. 'auto-tesseract'. */
+    bboxSource?: string;
+  }>;
 }
 
 /** The credit score the identity page promotes to a top-level heading. */

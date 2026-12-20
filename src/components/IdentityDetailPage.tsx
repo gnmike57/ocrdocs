@@ -289,6 +289,8 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
           label={identifier.label}
           value={identifier.value}
           filename={primary.filename}
+          defaultBbox={primary.bbox ?? null}
+          defaultBboxSource={primary.bboxSource}
           onClose={() => setCompareOpen(false)}
         />
       )}

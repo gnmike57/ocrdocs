@@ -12,6 +12,7 @@ import { dirname, resolve } from 'path';
 import type { Database as DatabaseType } from 'better-sqlite3';
 import { runMigrations } from './migrations/001_initial_schema';
 import { runMigrations as runMedicareMigrations } from './migrations/002_medicare_index';
+import { runMigrations as runIdentifierBboxMigrations } from './migrations/003_identifier_bboxes';
 
 /**
  * Resolve the database path at connection time, not module-evaluation time.
@@ -57,6 +58,7 @@ export function initDb(): DatabaseType {
   const db = getDb();
   runMigrations(db);
   runMedicareMigrations(db);
+  runIdentifierBboxMigrations(db);
   console.log('[DB] Migrations complete');
   return db;
 }

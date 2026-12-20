@@ -60,16 +60,30 @@ export function sanitizeCropBBox(raw: unknown): CropBBox | null {
   return { x, y, w, h };
 }
 
-/** Read the persisted crop for (documentId, identifierKind), falling back to the default. */
-export function loadCropBBox(documentId: string, identifierKind: string): CropBBox {
+/** The reviewer's saved crop override, or null when none is stored. */
+export function readSavedCropBBox(documentId: string, identifierKind: string): CropBBox | null {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_CROP_BBOX;
+    if (typeof window === 'undefined' || !window.localStorage) return null;
     const raw = window.localStorage.getItem(cropBBoxStorageKey(documentId, identifierKind));
-    if (!raw) return DEFAULT_CROP_BBOX;
-    return sanitizeCropBBox(JSON.parse(raw)) ?? DEFAULT_CROP_BBOX;
+    if (!raw) return null;
+    return sanitizeCropBBox(JSON.parse(raw));
   } catch {
-    return DEFAULT_CROP_BBOX;
+    return null;
   }
+}
+
+/**
+ * Read the persisted crop for (documentId, identifierKind), falling back to `fallback`.
+ * `fallback` is the server-persisted automatic bbox when one exists, else the centred
+ * default region; a stored client override always wins.
+ */
+export function loadCropBBox(
+  documentId: string,
+  identifierKind: string,
+  fallback: CropBBox = DEFAULT_CROP_BBOX,
+): CropBBox {
+  const safeFallback = sanitizeCropBBox(fallback) ?? DEFAULT_CROP_BBOX;
+  return readSavedCropBBox(documentId, identifierKind) ?? safeFallback;
 }
 
 /** Persist the crop for (documentId, identifierKind). Storage failure is non-fatal. */
@@ -122,6 +136,13 @@ export interface CompareLightboxProps {
   value?: string;
   /** Source filename shown as a caption. */
   filename?: string;
+  /**
+   * Server-persisted automatic normalized bbox for the identifier on this page image.
+   * Used as the default crop region when the reviewer has no saved client override.
+   */
+  defaultBbox?: CropBBox | null;
+  /** Generator label for `defaultBbox` (e.g. 'auto-tesseract'), shown in the crop badge. */
+  defaultBboxSource?: string;
   onClose: () => void;
 }
 
@@ -133,12 +154,24 @@ export const CompareLightbox: React.FC<CompareLightboxProps> = ({
   label,
   value,
   filename,
+  defaultBbox,
+  defaultBboxSource,
   onClose,
 }) => {
+  const serverBBox = sanitizeCropBBox(defaultBbox);
+  const serverDefault = serverBBox ?? DEFAULT_CROP_BBOX;
+  const serverKey = serverBBox
+    ? `${serverBBox.x},${serverBBox.y},${serverBBox.w},${serverBBox.h}`
+    : '';
+  const initialOrigin = (): 'client' | 'server-auto' | 'default' => {
+    if (readSavedCropBBox(documentId, identifierKind)) return 'client';
+    return serverBBox ? 'server-auto' : 'default';
+  };
   const [currentSrc, setCurrentSrc] = useState(src);
   const [failed, setFailed] = useState(false);
   const [natural, setNatural] = useState({ w: 0, h: 0 });
-  const [bbox, setBBox] = useState<CropBBox>(() => loadCropBBox(documentId, identifierKind));
+  const [bbox, setBBox] = useState<CropBBox>(() => loadCropBBox(documentId, identifierKind, serverDefault));
+  const [cropOrigin, setCropOrigin] = useState<'client' | 'server-auto' | 'default'>(initialOrigin);
   const bboxRef = useRef<CropBBox>(bbox);
   const [zoom, setZoom] = useState(1);
   const [paneSize, setPaneSize] = useState({ w: 0, h: 0 });
@@ -153,20 +186,29 @@ export const CompareLightbox: React.FC<CompareLightboxProps> = ({
   }, [src]);
 
   useEffect(() => {
-    const restored = loadCropBBox(documentId, identifierKind);
+    const fallback = sanitizeCropBBox(defaultBbox) ?? DEFAULT_CROP_BBOX;
+    const hasServer = sanitizeCropBBox(defaultBbox) !== null;
+    const saved = readSavedCropBBox(documentId, identifierKind);
+    const restored = saved ?? fallback;
     bboxRef.current = restored;
     setBBox(restored);
+    setCropOrigin(saved ? 'client' : hasServer ? 'server-auto' : 'default');
     setZoom(1);
-  }, [documentId, identifierKind]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [documentId, identifierKind, serverKey]);
 
   const applyBBox = useCallback(
     (next: CropBBox, persist = false) => {
-      const clean = sanitizeCropBBox(next) ?? DEFAULT_CROP_BBOX;
+      const clean = sanitizeCropBBox(next) ?? serverDefault;
       bboxRef.current = clean;
       setBBox(clean);
-      if (persist) saveCropBBox(documentId, identifierKind, clean);
+      if (persist) {
+        saveCropBBox(documentId, identifierKind, clean);
+        setCropOrigin('client');
+      }
     },
-    [documentId, identifierKind],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [documentId, identifierKind, serverKey],
   );
 
   // Esc closes the dialog.
@@ -239,8 +281,13 @@ export const CompareLightbox: React.FC<CompareLightboxProps> = ({
     );
 
   const resetCrop = () => {
-    bboxRef.current = DEFAULT_CROP_BBOX;
-    setBBox(DEFAULT_CROP_BBOX);
+    // Clears the reviewer's localStorage override and returns to the server-persisted
+    // automatic bbox when one exists, else the centred default region.
+    const serverBox = sanitizeCropBBox(defaultBbox);
+    const fallback = serverBox ?? DEFAULT_CROP_BBOX;
+    bboxRef.current = fallback;
+    setBBox(fallback);
+    setCropOrigin(serverBox ? 'server-auto' : 'default');
     clearCropBBox(documentId, identifierKind);
     setZoom(1);
   };
@@ -552,15 +599,45 @@ export const CompareLightbox: React.FC<CompareLightboxProps> = ({
                   </div>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-500">
-                  <span>
-                    Crop {Math.round(bbox.x * 100)}%, {Math.round(bbox.y * 100)}% ·{' '}
-                    {Math.round(bbox.w * 100)}% × {Math.round(bbox.h * 100)}%
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span
+                      data-testid="crop-origin"
+                      data-crop-origin={cropOrigin}
+                      className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase tracking-wider ${
+                        cropOrigin === 'server-auto'
+                          ? 'text-cyan-300 border-cyan-500/40 bg-cyan-950/30'
+                          : cropOrigin === 'client'
+                            ? 'text-amber-300 border-amber-500/40 bg-amber-950/20'
+                            : 'text-slate-400 border-slate-600/40 bg-black/40'
+                      }`}
+                      title={
+                        cropOrigin === 'server-auto'
+                          ? `Automatic bbox from ${defaultBboxSource || 'server'} (reloads as default; edits override locally)`
+                          : cropOrigin === 'client'
+                            ? 'Client crop override saved in this browser (Reset restores the automatic default)'
+                            : 'Centred default region'
+                      }
+                    >
+                      {cropOrigin === 'server-auto'
+                        ? `auto bbox${defaultBboxSource ? ` · ${defaultBboxSource}` : ''}`
+                        : cropOrigin === 'client'
+                          ? 'client override'
+                          : 'default centre'}
+                    </span>
+                    <span>
+                      Crop {Math.round(bbox.x * 100)}%, {Math.round(bbox.y * 100)}% ·{' '}
+                      {Math.round(bbox.w * 100)}% × {Math.round(bbox.h * 100)}%
+                    </span>
                   </span>
                   <button
                     type="button"
                     onClick={resetCrop}
                     data-testid="crop-reset"
-                    title="Reset the crop to the default centred region and clear the saved position"
+                    title={
+                      serverBBox
+                        ? 'Reset the crop to the automatic server bbox and clear the local override'
+                        : 'Reset the crop to the default centred region and clear the saved position'
+                    }
                     aria-label="Reset crop"
                     className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-amber-300 bg-black/50 hover:bg-amber-950/30 border border-amber-500/30 rounded transition-colors"
                   >
