@@ -1368,6 +1368,13 @@ app.get('/api/unassigned/evidence', (req, res) => {
         // unplaced rears by its month/year so a reviewer works through one
         // birth month at a time.
         rearDob: evidence.rearDob,
+        assignmentEvidence: evidence.assignmentEvidence,
+        assignmentHints: evidence.assignmentHints,
+        assignmentReason: evidence.assignmentReason,
+        rearExpiryMonthYear:
+          evidence.evidence?.expiryMonth !== undefined && evidence.evidence?.expiryYear !== undefined
+            ? `${evidence.evidence.expiryYear}${String(evidence.evidence.expiryMonth).padStart(2, '0')}`
+            : null,
       });
     }
   }
@@ -1377,6 +1384,10 @@ app.get('/api/unassigned/evidence', (req, res) => {
   // month/year sweep the owner asked for is what the reviewer sees.
   const kindPriority = (kind_: unknown) => (String(kind_) === 'rear_licence' ? 0 : 1);
   const rearMonth = (item: Record<string, unknown>) => {
+    // Expiry month/year (the big `03-99` back mark) leads: a reviewer sweeps
+    // one expiry cohort at a time, then falls back to birth month/year.
+    const expiry = typeof item.rearExpiryMonthYear === 'string' ? item.rearExpiryMonthYear : '';
+    if (expiry.length === 6) return expiry;
     const dob = typeof item.rearDob === 'string' ? item.rearDob : '';
     return dob.length >= 6 ? dob.slice(0, 6) : '';
   };

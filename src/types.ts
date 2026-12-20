@@ -214,6 +214,20 @@ export interface IdentityPhoto {
   source?: string;
 }
 
+/** Evidence read from the rear card crop itself (all optional). */
+export interface RearEvidence {
+  expiryFull?: string;
+  expiryMonth?: number;
+  expiryYear?: number;
+  licenceNumber?: string;
+  cardNumber?: string;
+  familyName?: string;
+  givenName?: string;
+  dob?: string;
+  state?: string;
+  source?: string;
+}
+
 /** Rear-side driver-licence evidence, kept separate from headshots. */
 export interface RearLicenceEvidence {
   occurrenceKey: string;
@@ -231,7 +245,33 @@ export interface RearLicenceEvidence {
   bbox: number[];
   modelDecision: string;
   modelConfidence: number | null;
+  evidence?: RearEvidence;
+  /** Why the rear is on this profile (live placement, e.g. 'expiry_month_year'). */
+  assignmentBasis?: RearAssignmentBasis | null;
+  /** Evidence field NAMES the placement used (never values). */
+  assignmentEvidence?: string[];
+  /** Candidate profile ids for a demoted name-only match. */
+  assignmentHints?: string[];
+  assignmentReason?: string | null;
+  /** DOB printed on the rear (day-first key or ''). */
+  rearDob?: string;
 }
+
+export type RearAssignmentBasis =
+  | 'document'
+  | 'stored_identity'
+  | 'licence_number'
+  | 'licence_and_name'
+  | 'dob_and_name'
+  | 'dob_and_address'
+  | 'name_and_address'
+  | 'expiry_date'
+  | 'expiry_and_name'
+  | 'expiry_month_year'
+  | 'expiry_month_year_and_name'
+  | 'dob_only'
+  | 'dob_month_year'
+  | 'name_only';
 
 /** A queued/extracted document that has no reliable family_name + date_of_birth to group by yet. */
 export interface UnassignedDocument {

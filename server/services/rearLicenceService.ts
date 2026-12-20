@@ -12,6 +12,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { normaliseRearEvidence, type RearEvidence } from './rearLicenceEvidence';
 
 export type RearAssignmentState = 'assigned' | 'unassigned' | 'needs_review';
 export type RearVerificationState = 'verified' | 'needs_review';
@@ -32,6 +33,12 @@ export interface RearLicenceEvidence {
   bbox: number[];
   modelDecision: string;
   modelConfidence: number | null;
+  /**
+   * Evidence read from the rear card crop itself (expiry, big MM-YY mark,
+   * licence/card number, names, DOB). Optional: older sidecar rows have none
+   * and keep matching from the whole-page OCR exactly as before.
+   */
+  evidence?: RearEvidence;
 }
 
 export interface RearLicenceService {
@@ -144,6 +151,7 @@ export function createRearLicenceService(root: string): RearLicenceService {
           bbox,
           modelDecision,
           modelConfidence: asNumber(raw.modelConfidence),
+          evidence: normaliseRearEvidence(raw.extractedFields ?? raw.evidence),
         };
         all.push(evidence);
         if (identityId) {
