@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
-import { createHash, timingSafeEqual } from 'crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import fs from 'fs';
 import { mkdir, readFile, rename, unlink } from 'fs/promises';
@@ -1023,7 +1023,10 @@ app.get('/api/documents/:id/preview', (req: express.Request<{ id: string }>, res
   } catch {
     return res.status(404).json({ error: 'Preview cache is unavailable' });
   }
-  const tmpPrefix = path.join(THUMBS_ROOT, `${document.id}.preview-${process.pid}-${Date.now()}`);
+  const tmpPrefix = path.join(
+    THUMBS_ROOT,
+    `${document.id}.preview-${process.pid}-${Date.now()}-${randomBytes(6).toString('hex')}`,
+  );
   const tmpFile = `${tmpPrefix}.jpg`;
   const render = spawn(
     'pdftoppm',
@@ -1037,17 +1040,19 @@ app.get('/api/documents/:id/preview', (req: express.Request<{ id: string }>, res
     if (ok && existsSync(tmpFile)) {
       try {
         renameSync(tmpFile, cache);
-        res.setHeader('Content-Type', 'image/jpeg');
-        res.setHeader('Cache-Control', 'private, max-age=86400');
-        return res.sendFile(path.basename(cache), { root: path.dirname(cache) });
       } catch {
-        /* fall through to the error response */
+        /* a concurrent request may have populated the cache first */
       }
     }
     try {
       if (existsSync(tmpFile)) unlinkSync(tmpFile);
     } catch {
       /* ignore cleanup failure */
+    }
+    if (existsSync(cache)) {
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'private, max-age=86400');
+      return res.sendFile(path.basename(cache), { root: path.dirname(cache) });
     }
     if (!res.headersSent) res.status(404).json({ error: 'Preview could not be rendered' });
   };
