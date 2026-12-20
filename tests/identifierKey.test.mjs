@@ -64,6 +64,10 @@ test('triple-check tier follows the owner rule: 1+ source qualifies, 2+ is tripl
   assert.equal(verificationTier('passport', 'G50429525', 1), 'single_source');
   assert.equal(verificationTier('passport', 'G50429525', 2), 'triple_checked');
   assert.equal(verificationTier('licence', '081793L', 26), 'triple_checked');
+  assert.equal(verificationTier('medicare', '2123456701', 1), 'single_source');
+  assert.equal(verificationTier('medicare', '123', 1), 'format_fail');
+  assert.equal(verificationTier('card', '4532********1234', 1), 'single_source');
+  assert.equal(verificationTier('card', '4532', 1), 'format_fail');
   // a format failure is reported rather than hidden, whatever the corroboration
   assert.equal(verificationTier('passport', 'EH9****11', 5), 'format_fail');
   assert.equal(verificationTier('passport', '', 0), 'format_fail');

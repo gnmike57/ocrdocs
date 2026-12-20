@@ -65,7 +65,10 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
   const [reviewOpen, setReviewOpen] = useState(defaultExpanded);
   const [error, setError] = useState<string | null>(null);
   const [reprocessing, setReprocessing] = useState(false);
-  const isImage = document.mime_type?.startsWith('image/');
+  const [previewFailed, setPreviewFailed] = useState(false);
+  // PDFs get a preview too: the server renders a cached high-res first page
+  // via /preview, and most also already carry a worker thumbnail at /thumb.
+  const previewable = !!document.mime_type?.startsWith('image/') || document.mime_type === 'application/pdf';
 
   const reprocess = async () => {
     setReprocessing(true);
@@ -86,19 +89,21 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
 
   return (
     <div className="neon-card rounded-xl p-4">
-      <div className="flex items-start gap-3">
-        <div className="w-16 h-16 rounded-lg overflow-hidden border border-white/10 bg-black/50 flex items-center justify-center shrink-0">
-          {isImage ? (
+      <div className="flex flex-col sm:flex-row items-start gap-3">
+        <div className="w-full h-64 sm:w-72 sm:h-44 lg:w-80 lg:h-48 rounded-lg overflow-hidden border border-white/10 bg-black/50 flex items-center justify-center shrink-0">
+          {previewable && !previewFailed ? (
             <ZoomableImage
               src={`/api/documents/${document.id}/thumb`}
-              fallbackSrc={`/api/documents/${document.id}/file`}
+              fallbackSrc={`/api/documents/${document.id}/preview`}
+              fullSrc={`/api/documents/${document.id}/preview`}
               alt={document.filename}
               caption={document.filename}
               className="block w-full h-full"
-              imgClassName="w-full h-full object-cover"
+              imgClassName="w-full h-full object-contain"
+              onError={() => setPreviewFailed(true)}
             />
           ) : (
-            <FileText className="w-6 h-6 text-rose-400" />
+            <FileText className="w-8 h-8 text-rose-400" />
           )}
         </div>
         <div className="min-w-0 flex-1">
@@ -176,10 +181,12 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
             {visibleFields.map((f) => (
               <div
                 key={f.name}
-                className="p-2 bg-black/40 rounded border border-white/5 flex items-center justify-between gap-2"
+                className="p-2 bg-black/40 rounded border border-white/5 flex items-start justify-between gap-2"
               >
-                <span className="text-slate-500 truncate font-mono">{f.name}:</span>
-                <span className="font-mono font-semibold text-matrix-300 truncate">{f.value}</span>
+                <span className="text-slate-400 font-mono break-words shrink-0 max-w-[55%]">{f.name}:</span>
+                <span className="font-mono font-semibold text-matrix-300 break-words text-right whitespace-pre-wrap">
+                  {f.value}
+                </span>
               </div>
             ))}
           </div>

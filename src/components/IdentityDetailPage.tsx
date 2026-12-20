@@ -24,6 +24,8 @@ import {
   ShieldCheck,
   FileText,
   IdCard,
+  Copy,
+  Check,
 } from 'lucide-react';
 import type {
   IdentityDetail,
@@ -43,6 +45,59 @@ export type DetailSelection = { type: 'identity'; id: string } | { type: 'docume
 interface IdentityDetailPageProps {
   selection: DetailSelection;
   onBack: () => void;
+}
+
+/**
+ * Copy `text` to the clipboard. The app is served over plain HTTP on the LAN
+ * (http://ocr.local), where `navigator.clipboard` is unavailable, so fall
+ * back to the classic hidden-textarea selection copy.
+ */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through to the legacy path */
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function CopyButton({ value, label }: { value: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        void copyText(value).then((ok) => {
+          if (!ok) return;
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1500);
+        });
+      }}
+      title={`Copy ${label}`}
+      aria-label={`Copy ${label}`}
+      data-testid="copy-identifier"
+      className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-cyan-300 hover:text-cyan-100 bg-black/50 hover:bg-cyan-950/40 border border-cyan-500/30 rounded shrink-0 transition-colors"
+    >
+      {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+      {copied ? 'Copied' : 'Copy'}
+    </button>
+  );
 }
 
 /** Badge + colour for a key identifier's verification tier. */
@@ -81,45 +136,78 @@ function TierBadge({ identifier }: { identifier: KeyIdentifier }) {
 }
 
 /**
- * A promoted key identifier: passport or driver's licence. The value is rendered large
- * because these are the details a reviewer looks up first, and every value is traceable
- * back to the exact source file(s) it was read from.
+ * A promoted key identifier: passport, driver's licence, Medicare or card
+ * number. The value is rendered large and copyable, and the exact source
+ * document is shown next to it at a readable size (click to open the
+ * high-resolution lightbox) so a reviewer can compare the number with the
+ * card it was read from without scrolling away.
  */
 const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifier }) => {
+  const primary = identifier.sources[0] ?? null;
   return (
-    <div className="neon-card rounded-xl p-5">
-      <div className="flex items-center justify-between gap-3 mb-2">
-        <h3 className="text-[11px] font-mono font-bold uppercase tracking-widest text-slate-300">{identifier.label}</h3>
-        <TierBadge identifier={identifier} />
-      </div>
-      <div className="font-mono font-bold text-2xl sm:text-3xl tracking-wider text-matrix-300 text-glow-green break-all">
-        {identifier.value}
-      </div>
-      <div className="text-[10px] font-mono text-slate-500 mt-1">{identifier.explanation}</div>
-      {identifier.sources.length > 0 && (
-        <div className="mt-3 pt-3 border-t border-white/5">
-          <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500 mb-1.5">
-            Source{identifier.sources.length === 1 ? '' : 's'} ({identifier.sourceCount})
+    <div className="neon-card rounded-xl p-4 sm:p-5" data-testid="key-identifier">
+      <div className="flex flex-col gap-4 md:flex-row md:items-start">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 className="text-[12px] font-mono font-bold uppercase tracking-widest text-slate-200">{identifier.label}</h3>
+            <TierBadge identifier={identifier} />
           </div>
-          <ul className="space-y-1">
-            {identifier.sources.map((s) => (
-              <li key={s.documentId} className="text-[11px] font-mono">
-                <a
-                  href={`/api/documents/${s.documentId}/file`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 text-cyan-300 hover:text-cyan-200 transition-colors hover:underline underline-offset-2"
-                  title="Open the exact source file this value came from"
-                >
-                  <FileText className="w-3 h-3 shrink-0" />
-                  <span className="truncate">{s.filename}</span>
-                  <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-70" />
-                </a>
-              </li>
-            ))}
-          </ul>
+          <div className="flex flex-wrap items-start gap-3">
+            <div
+              className="font-mono font-bold text-3xl sm:text-4xl leading-tight tracking-wider text-matrix-300 break-all"
+              style={{ textShadow: '0 0 14px rgba(0, 255, 65, 0.35)' }}
+            >
+              {identifier.value}
+            </div>
+            <CopyButton value={identifier.value} label={identifier.label} />
+          </div>
+          <div className="text-[11px] font-mono text-slate-400 mt-2">{identifier.explanation}</div>
+          {identifier.sources.length > 0 && (
+            <div className="mt-3 pt-3 border-t border-white/5">
+              <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400 mb-1.5">
+                Source{identifier.sources.length === 1 ? '' : 's'} ({identifier.sourceCount})
+              </div>
+              <ul className="space-y-1">
+                {identifier.sources.map((s) => (
+                  <li key={s.documentId} className="text-[11px] font-mono">
+                    <a
+                      href={`/api/documents/${s.documentId}/file`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 text-cyan-300 hover:text-cyan-200 transition-colors hover:underline underline-offset-2 max-w-full"
+                      title="Open the exact source file this value came from"
+                    >
+                      <FileText className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{s.filename}</span>
+                      <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-70" />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
-      )}
+        {primary && (
+          <div className="w-full md:w-64 lg:w-96 shrink-0">
+            <div className="rounded-lg overflow-hidden border border-white/10 hover:border-cyan-500/50 transition-colors bg-black/60">
+              <ZoomableImage
+                src={`/api/documents/${primary.documentId}/preview`}
+                fallbackSrc={`/api/documents/${primary.documentId}/thumb`}
+                fullSrc={`/api/documents/${primary.documentId}/preview`}
+                alt={`${identifier.label} source document`}
+                title={`Open ${primary.filename} at high resolution`}
+                caption={`${identifier.label} — ${primary.filename}`}
+                className="block w-full"
+                imgClassName="w-full aspect-[1.6] object-contain bg-black"
+              />
+            </div>
+            <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] font-mono text-slate-500">
+              <span className="truncate">{primary.filename}</span>
+              <span className="shrink-0 text-cyan-400">click to zoom</span>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 };
@@ -360,9 +448,15 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
   if (!identity) return null;
 
   const keyIds = identity.keyIdentifiers ?? [];
-  const passport = keyIds.filter((k) => k.kind === 'passport');
-  const licence = keyIds.filter((k) => k.kind === 'licence');
   const score = identity.creditScore ?? null;
+  const rearLicences = identity.rearLicences ?? [];
+  const breakdown = identity.fieldBreakdown ?? [];
+  const isKeyBreakdownField = (name: string) => /licen[cs]e|passport|medicare|card number|tax file|\btfn\b/i.test(name);
+  // Key identity fields lead the breakdown; everything else follows in catalogue order.
+  const orderedFields = [
+    ...breakdown.filter((f) => isKeyBreakdownField(f.name)),
+    ...breakdown.filter((f) => !isKeyBreakdownField(f.name)),
+  ];
 
   return (
     <div className="space-y-6">
@@ -408,9 +502,11 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-matrix-400 mb-2">
                   <User className="w-5 h-5" />
-                  <h1 className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">Name</h1>
+                  <h1 className="text-[11px] font-mono font-bold uppercase tracking-widest text-slate-400">Name</h1>
                 </div>
-                <div className="glitch-heading text-xl sm:text-2xl font-bold tracking-wide uppercase text-matrix-400 break-words">
+                {/* Plain legible mono — the Orbitron display face (`glitch-heading`)
+                    made the person's name harder to read than the numbers. */}
+                <div className="font-mono text-xl sm:text-2xl font-bold tracking-wide uppercase text-matrix-300 break-words">
                   {identity.fullName}
                 </div>
                 {identity.licencesRead?.licence && identity.licencesRead?.card && (
@@ -459,7 +555,7 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
 
             {/* Date of Birth */}
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500 mb-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase tracking-widest text-slate-400 mb-2">
                 <Calendar className="w-3.5 h-3.5 text-cyan-400" />
                 Date of Birth
               </div>
@@ -468,7 +564,7 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
 
             {/* Credit Score */}
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500 mb-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase tracking-widest text-slate-400 mb-2">
                 Credit Score
               </div>
               {score ? (
@@ -494,22 +590,39 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
             </div>
           </div>
 
-          {/* ---- Key identifiers: large sub-headings under the three real ones ---- */}
-          {(passport.length > 0 || licence.length > 0) && (
-            <div className="mt-6 pt-5 border-t border-white/5">
-              <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500 mb-3">
-                Key Identifiers // trace-sourced &amp; triple-check verified
-              </div>
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {passport.map((k) => (
-                  <KeyIdentifierPanel key={`passport-${k.canonical}`} identifier={k} />
-                ))}
-                {licence.map((k) => (
-                  <KeyIdentifierPanel key={`licence-${k.canonical}`} identifier={k} />
-                ))}
-              </div>
+          {/* ---- Key identifiers: passport, licence, Medicare and card numbers,
+               each paired with its source document image. ---- */}
+          <div className="mt-6 pt-5 border-t border-white/5" id="key-identifiers">
+            <div className="text-[12px] font-mono font-bold uppercase tracking-widest text-slate-400 mb-3">
+              Key Identifiers // trace-sourced &amp; triple-check verified
             </div>
-          )}
+            {keyIds.length > 0 ? (
+              <div className="grid grid-cols-1 gap-4">
+                {keyIds.map((k) => (
+                  <KeyIdentifierPanel key={`${k.kind}-${k.canonical}`} identifier={k} />
+                ))}
+              </div>
+            ) : (
+              <div
+                className="rounded-xl p-5 border border-amber-500/25 bg-amber-950/10"
+                data-testid="no-key-identifiers"
+              >
+                <div className="text-xs font-mono font-bold uppercase tracking-widest text-amber-300 mb-1.5">
+                  No key identifier extracted yet
+                </div>
+                <p className="text-xs font-mono text-slate-300 leading-relaxed">
+                  No driver licence, passport, Medicare or card number was captured from this person's documents.
+                  Check the source documents below for an identity document that still needs OCR or review.
+                </p>
+                <a
+                  href="#source-documents"
+                  className="inline-flex items-center gap-1.5 mt-3 text-[11px] font-mono font-bold uppercase tracking-wider text-cyan-300 hover:text-cyan-200 transition-colors"
+                >
+                  Jump to source documents
+                </a>
+              </div>
+            )}
+          </div>
 
           <div className="mt-5 pt-4 border-t border-white/5 flex justify-end">
             <a
@@ -523,68 +636,13 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
         </div>
       </div>
 
-      <div className="neon-card rounded-xl p-5" id="rear-licences">
-        <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-cyan-300 mb-3 flex items-center justify-between">
-          <span className="flex items-center gap-2">
-            <FileText className="w-4 h-4" /> Rear Licence Evidence // {(identity.rearLicences ?? []).length}
-          </span>
-          {(identity.rearLicences ?? []).length > 0 && (
-            <span className="text-[10px] font-mono text-slate-500">separate from headshots</span>
-          )}
-        </h2>
-        <RearLicenceGrid items={identity.rearLicences ?? []} />
-      </div>
-
-      <div className="neon-card rounded-xl p-5" id="head-photos">
-        <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-cyan-300 mb-3 flex items-center justify-between">
-          <span className="flex items-center gap-2">
-            <Images className="w-4 h-4" /> Head Photos // {identity.photos.length}
-          </span>
-          {identity.photos.length > 0 && (
-            <a
-              href={identity.photos[0].url}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1 text-[10px] font-mono text-slate-400 hover:text-cyan-300 transition-colors"
-            >
-              Open full-res <ExternalLink className="w-3 h-3" />
-            </a>
-          )}
-        </h2>
-        <HeadPhotoGrid photos={identity.photos} />
-      </div>
-
-      <div className="neon-card rounded-xl p-5">
-        <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-matrix-300 mb-3">
-          Consolidated Breakdown // {identity.fieldBreakdown.length} fields
-        </h2>
-        {identity.fieldBreakdown.length === 0 ? (
-          <div className="text-xs font-mono text-slate-500">
-            No fields extracted across this person's documents yet.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
-            {identity.fieldBreakdown.map((f) => (
-              <div
-                key={f.name}
-                className={`p-2.5 rounded border text-xs ${f.approved ? 'bg-matrix-950/30 border-matrix-500/40' : 'bg-black/40 border-white/5'}`}
-              >
-                <div className="text-[10px] font-mono text-slate-500 truncate">{f.name}</div>
-                <div className="font-mono font-semibold text-matrix-300 truncate">{f.value}</div>
-                <div className="text-[9px] font-mono text-slate-600 mt-0.5 truncate">
-                  {Math.round(f.confidence)}% · {f.approved ? 'approved' : 'unapproved'} · {f.documentFilename}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div>
+      {/* Source documents lead: the profile is for eyeballing the numbers
+          against the scans before reading the long fields table. */}
+      <div id="source-documents" className="scroll-mt-6">
         <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-matrix-300 mb-3">Source Documents</h2>
         {groupByKind(identity.documents).map(([kind, docs]) => (
           <div key={kind} className="mb-6">
-            <h3 className="text-[11px] font-mono font-bold uppercase tracking-wider text-cyan-300 mb-2">
+            <h3 className="text-[12px] font-mono font-bold uppercase tracking-wider text-cyan-300 mb-2">
               {DOCUMENT_KIND_LABELS[kind] ?? kind} // {docs.length}
             </h3>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -595,6 +653,80 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
           </div>
         ))}
       </div>
+
+      <div className="neon-card rounded-xl p-5">
+        <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-matrix-300 mb-3">
+          Consolidated Breakdown // {breakdown.length} fields
+        </h2>
+        {breakdown.length === 0 ? (
+          <div className="text-xs font-mono text-slate-500">
+            No fields extracted across this person's documents yet.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+            {orderedFields.map((f) => {
+              const keyField = isKeyBreakdownField(f.name);
+              return (
+                <div
+                  key={f.name}
+                  className={`p-2.5 rounded border text-xs ${
+                    keyField
+                      ? 'bg-cyan-950/20 border-cyan-500/40'
+                      : f.approved
+                        ? 'bg-matrix-950/30 border-matrix-500/40'
+                        : 'bg-black/40 border-white/5'
+                  }`}
+                >
+                  <div className="text-[10px] font-mono text-slate-400 break-words">{f.name}</div>
+                  <div
+                    className={`font-mono font-semibold break-words whitespace-pre-wrap ${
+                      keyField ? 'text-cyan-200 text-sm' : 'text-matrix-300'
+                    }`}
+                  >
+                    {f.value}
+                  </div>
+                  <div className="text-[9px] font-mono text-slate-500 mt-0.5 truncate" title={f.documentFilename}>
+                    {Math.round(f.confidence)}% · {f.approved ? 'approved' : 'unapproved'} · {f.documentFilename}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Empty evidence sections are omitted entirely rather than rendering a
+          header and placeholder 100+ profiles have nothing to show in them. */}
+      {rearLicences.length > 0 && (
+        <div className="neon-card rounded-xl p-5" id="rear-licences">
+          <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-cyan-300 mb-3 flex items-center justify-between">
+            <span className="flex items-center gap-2">
+              <FileText className="w-4 h-4" /> Rear Licence Evidence // {rearLicences.length}
+            </span>
+            <span className="text-[10px] font-mono text-slate-500">separate from headshots</span>
+          </h2>
+          <RearLicenceGrid items={rearLicences} />
+        </div>
+      )}
+
+      {identity.photos.length > 0 && (
+        <div className="neon-card rounded-xl p-5" id="head-photos">
+          <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-cyan-300 mb-3 flex items-center justify-between">
+            <span className="flex items-center gap-2">
+              <Images className="w-4 h-4" /> Head Photos // {identity.photos.length}
+            </span>
+            <a
+              href={identity.photos[0].url}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-1 text-[10px] font-mono text-slate-400 hover:text-cyan-300 transition-colors"
+            >
+              Open full-res <ExternalLink className="w-3 h-3" />
+            </a>
+          </h2>
+          <HeadPhotoGrid photos={identity.photos} />
+        </div>
+      )}
     </div>
   );
 };

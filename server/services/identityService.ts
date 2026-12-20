@@ -21,7 +21,13 @@ import { canonicalDob, isPlausibleIdentityDob, isReliableDob } from './dobKey';
 import { addressKey, consolidateBuckets, licenceKeysOf, looseDobKey, nameTokens } from './identityConsolidation';
 import type { RearLicenceEvidence } from './rearLicenceService';
 import { classifyDocument, filenameKindHints, type DocumentKind } from './documentKind';
-import { canonicaliseIdentifier, isValidIdentifier, tierExplanation, verificationTier } from './identifierKey';
+import {
+  canonicaliseIdentifier,
+  isValidIdentifier,
+  tierExplanation,
+  verificationTier,
+  type IdentifierKind,
+} from './identifierKey';
 
 /**
  * The `fields` table stores each row's human-readable display name (e.g.
@@ -56,6 +62,7 @@ const BANK_ACCOUNT_FIELD = displayNameFor('account_number');
 // fields above, so a rename in bankFields.ts cannot silently break this.
 const PASSPORT_FIELD = displayNameFor('passport_details');
 const LICENCE_FIELD = displayNameFor('drivers_licence');
+const CARD_NUMBER_FIELD = displayNameFor('card_number_masked');
 const CREDIT_SCORE_FIELD = displayNameFor('credit_score');
 
 /**
@@ -240,7 +247,7 @@ export interface IdentityDocumentDetail {
  * documents produced the same value, and those exact files.
  */
 export interface KeyIdentifier {
-  kind: 'passport' | 'licence';
+  kind: IdentifierKind;
   /** Display label, e.g. "Passport Number". */
   label: string;
   /** The best value found, as extracted (may carry a country prefix or spaces). */
@@ -478,9 +485,11 @@ export function createIdentityService(
    * value that fails the Australian shape is reported as `format_fail` rather than being
    * hidden, so a masked or mis-OCR'd number stays visible for correction.
    */
+  const IDENTIFIER_KIND_ORDER: IdentifierKind[] = ['passport', 'licence', 'medicare', 'card'];
+
   function keyIdentifiersFor(documents: IdentityDocumentDetail[]): KeyIdentifier[] {
     const byKind: Record<
-      'passport' | 'licence',
+      IdentifierKind,
       {
         field: string;
         label: string;
@@ -490,11 +499,13 @@ export function createIdentityService(
     > = {
       passport: { field: PASSPORT_FIELD, label: 'Passport Number', seen: new Map() },
       licence: { field: LICENCE_FIELD, label: "Driver's Licence Number", seen: new Map() },
+      medicare: { field: MEDICARE_FIELD, label: 'Medicare Number', seen: new Map() },
+      card: { field: CARD_NUMBER_FIELD, label: 'Card Number (Masked)', seen: new Map() },
     };
 
     for (const detail of documents) {
       if (!detail.extraction) continue;
-      for (const kind of ['passport', 'licence'] as const) {
+      for (const kind of IDENTIFIER_KIND_ORDER) {
         const bucket = byKind[kind];
         for (const f of detail.extraction.fields) {
           if (f.name !== bucket.field) continue;
@@ -524,7 +535,7 @@ export function createIdentityService(
     }
 
     const out: KeyIdentifier[] = [];
-    for (const kind of ['passport', 'licence'] as const) {
+    for (const kind of IDENTIFIER_KIND_ORDER) {
       const bucket = byKind[kind];
       if (bucket.seen.size === 0) continue;
       // Prefer the value with the most independent sources; tie-break on first seen so
@@ -553,8 +564,10 @@ export function createIdentityService(
         });
       }
     }
-    // Passport first, then licence; within a kind, strongest evidence first (already ranked).
-    return out.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'passport' ? -1 : 1));
+    // Passport, licence, Medicare, card; within a kind, strongest evidence first (already ranked).
+    return out.sort(
+      (a, b) => IDENTIFIER_KIND_ORDER.indexOf(a.kind) - IDENTIFIER_KIND_ORDER.indexOf(b.kind),
+    );
   }
 
   /** The person's credit score, with the exact document it was read from. */

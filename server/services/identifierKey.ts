@@ -30,8 +30,14 @@ const COUNTRY_PREFIXES = ['AUS', 'CHN', 'NZL', 'GBR', 'CAN', 'USA', 'HKG', 'SGP'
 const PASSPORT_RE = /^[A-Z]{1,2}\d{6,8}$/;
 const LICENCE_RE = /^(?=.*\d)[A-Z0-9]{7,10}$/;
 const LICENCE_LETTER_BUDGET = 2;
+// Australian Medicare card: 10-digit number (first digit 2-6), optionally
+// followed by the 1-digit individual reference number.
+const MEDICARE_RE = /^[2-6]\d{9,10}$/;
+// Masked/tokenised payment-card PAN: 12-19 chars of digits and mask chars,
+// always carrying at least the last four digits.
+const CARD_MASKED_RE = /^(?=.*\d)[0-9X*]{12,19}$/;
 
-export type IdentifierKind = 'passport' | 'licence';
+export type IdentifierKind = 'passport' | 'licence' | 'medicare' | 'card';
 export type VerificationTier = 'triple_checked' | 'single_source' | 'format_fail' | 'absent';
 
 /** Strip a leading issuing-country code such as `CHN ` or `AUS` from an identifier. */
@@ -66,6 +72,8 @@ export function isValidIdentifier(kind: IdentifierKind, canonical: string): bool
     const letters = [...canonical].filter((ch) => /[A-Z]/.test(ch)).length;
     return letters <= LICENCE_LETTER_BUDGET && /\d/.test(canonical);
   }
+  if (kind === 'medicare') return MEDICARE_RE.test(canonical);
+  if (kind === 'card') return CARD_MASKED_RE.test(canonical);
   return false;
 }
 
