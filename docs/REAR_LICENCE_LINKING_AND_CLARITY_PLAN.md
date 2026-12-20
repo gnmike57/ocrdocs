@@ -1,6 +1,9 @@
 # Rear-licence linking and clarity follow-ups — comprehensive plan
 
-**Status:** active plan, 2026-12-21
+**Status:** implemented in phases and deployed on the GX10, 2026-12-21.
+Rear evidence/linking + docx media preview + sticky strip/collapsible groups
+live on build `1825d97`; licence-card-number promotion, failed-document triage
+and the SSR layout gate follow in the next build (see §3).
 **Baseline:** `ocr.local` (GX10, `192.168.1.229`), build `e0606d9`, 136 live profiles
 **Scope:** every remaining item in `docs/KEY_DETAILS_CLARITY_PLAN.md` §8 plus the
 right-hand side of the request: **connect each rear-licence image to its front
@@ -9,6 +12,35 @@ marking (e.g. `03-99` on a Victorian licence back), the licence/card number and
 whatever identity fragments the rear OCR actually carries.
 **Guardrail:** all figures below are aggregates. No names, document numbers,
 dates, filenames or field values appear in this plan, tests, logs or commits.
+
+## 0.0 Implementation log (deployed on GX10)
+
+| Build | What shipped | Verified by |
+|---|---|---|
+| `38d5480` | `rearLicenceEvidence.ts` parser/normaliser; `RearLicenceEvidence.evidence`; `placeRears` rewritten: expiry full date (`expiry_date`/`expiry_and_name`), big `MM-YY` month/year (`expiry_month_year` / `expiry_month_year_and_name`), rear card evidence wins over page OCR, `name_only` demoted to `needs_review` + candidate hints (never placed), `assignmentEvidence`/`assignmentReason`; queue sorts by expiry month/year then birth month/year; RearLicenceGrid shows link basis | `tests/rearLinking.test.mjs`, `tests/identityConsolidationApi.test.mjs`, `tests/rearLicenceService.test.mjs`; live API |
+| `505ebbf` | VLM `evidence` schema + `normalise_evidence` in `extract_rear_licences.py`; `extractedFields` on sidecar rows (`attach_rear_licences.py`); `scripts/backfill_rear_evidence.py`; backfill applied to the 72 live rows (52 gained `expiryFull`, 3 unparsed, 17 absent, 2 failed extraction) | dry-run + `--apply` on GX10 (backup written); live API shows evidence fields |
+| `1825d97` | **Root-cause fix**: `LICENCE_EXPIRY_FIELD` was missing from the set-based `getLatestSnapshot` field list, so `own.expiry` was always `''` and the expiry ladder never fired. Compact `YYYYMMDD` accepted in `parseFullDate`. `.docx` preview via largest `word/media/*` image (live: media docx → 200 image/jpeg; text-only/broken → 404). Sticky key-details strip, collapsible document groups (first open, others collapsed, 6 + Show all), breakdown cap (24 + Show all), lightbox 90° rotate | `tests/rearLinking.test.mjs`; live UI probe (sticky sticks, doc-group toggle works, breakdown toggle works, rear basis label renders, rotate present, 0 page errors); live docx preview probe; live API measurement |
+
+**Measured live after build `1825d97`** (aggregate, 72 sidecar rows, 136 profiles):
+
+| Metric | Baseline `e0606d9` | After |
+|---|---|---|
+| Rear rows placed on a profile | 54 | **55** |
+| Profiles with ≥1 placed rear | 27 | **28** |
+| Placement basis | document 35, dob_only 12, stored_identity 3, licence_number 2, name_only 2 | **document 35, expiry_date 12, dob_only 3, stored_identity 3, licence_number 2** |
+| Sidecar rows carrying `extractedFields.expiryFull` | 0 | **52** of 72 (12 placements used it as the basis) |
+| `name_only` placements | 2 | **0** (2 demoted to `needs_review` with candidate hints) |
+| Unassigned rear rows | 18 | **15** (13 no unique match, 2 no evidence) |
+| Rows carrying a month/year mark from the pre-existing scan | 0 | 0 (the old scan stored no per-card fields; the new VLM schema is in place for a re-scan) |
+
+Why only +1 net placement despite the 12 `expiry_date` links: 9 of those 12
+were previously placed by the weaker `dob_only` rung and now match on the
+stronger expiry key; 3 more sidecar rows that were previously unplaced now
+match on expiry. The remaining 15 unassigned rows were checked against the
+page extractions and (as a sample) the rear crops: they carry no expiry, no
+licence number and no full name — the pre-existing scan never read per-card
+fields for them, so placing them requires a fresh VLM/OCR evidence pass on the
+crops (schema ready in `extract_rear_licences.py`) or a re-upload.
 
 ---
 

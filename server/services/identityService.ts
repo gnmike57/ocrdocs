@@ -63,6 +63,7 @@ const BANK_ACCOUNT_FIELD = displayNameFor('account_number');
 // fields above, so a rename in bankFields.ts cannot silently break this.
 const PASSPORT_FIELD = displayNameFor('passport_details');
 const LICENCE_FIELD = displayNameFor('drivers_licence');
+const LICENCE_CARD_FIELD = displayNameFor('licence_card_number');
 const CARD_NUMBER_FIELD = displayNameFor('card_number_masked');
 const CREDIT_SCORE_FIELD = displayNameFor('credit_score');
 
@@ -513,7 +514,7 @@ export function createIdentityService(
    * value that fails the Australian shape is reported as `format_fail` rather than being
    * hidden, so a masked or mis-OCR'd number stays visible for correction.
    */
-  const IDENTIFIER_KIND_ORDER: IdentifierKind[] = ['passport', 'licence', 'medicare', 'card'];
+  const IDENTIFIER_KIND_ORDER: IdentifierKind[] = ['passport', 'licence', 'licence_card', 'medicare', 'card'];
 
   function keyIdentifiersFor(documents: IdentityDocumentDetail[]): KeyIdentifier[] {
     const byKind: Record<
@@ -527,6 +528,7 @@ export function createIdentityService(
     > = {
       passport: { field: PASSPORT_FIELD, label: 'Passport Number', seen: new Map() },
       licence: { field: LICENCE_FIELD, label: "Driver's Licence Number", seen: new Map() },
+      licence_card: { field: LICENCE_CARD_FIELD, label: 'Licence Card Number', seen: new Map() },
       medicare: { field: MEDICARE_FIELD, label: 'Medicare Number', seen: new Map() },
       card: { field: CARD_NUMBER_FIELD, label: 'Card Number (Masked)', seen: new Map() },
     };

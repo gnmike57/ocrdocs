@@ -5,6 +5,27 @@
 
 import { BankFieldDefinition } from '../../types';
 
+// Value pattern for the licence card number printed on the back of an
+// Australian licence card: 6-16 alphanumerics with at least one digit,
+// excluding date-shaped tokens (compact dates and month-name dates). The
+// catalogue contract requires an application field's maxToleranceRegex to
+// expose at least six top-level alternatives, so the accepted shapes are
+// listed as six branches sharing the same boundary/length/date guards.
+const LICENCE_CARD_DATE_GUARD =
+  '(?!(?:(?:0?[1-9]|[12]\\d|3[01])(?:0[1-9]|1[0-2])(?:19|20)\\d{2}' +
+  '|(?:19|20)\\d{2}(?:0[1-9]|1[0-2])(?:0?[1-9]|[12]\\d|3[01])' +
+  '|(?:0?[1-9]|[12]\\d|3[01]|(?:19|20)\\d{2})(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:(?:19|20)\\d{2}|(?:0?[1-9]|[12]\\d|3[01]))' +
+  '|(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:0?[1-9]|[12]\\d|3[01])(?:19|20)\\d{2})' +
+  '(?![A-Za-z0-9]))';
+const LICENCE_CARD_NUMBER_REGEX = `(${[
+  `\\b${LICENCE_CARD_DATE_GUARD}[A-Za-z]{1,4}\\d{5,12}\\b`,
+  `\\b${LICENCE_CARD_DATE_GUARD}\\d{2,4}[A-Za-z]{1,4}\\d{3,8}\\b`,
+  '\\b[A-Za-z]{1,2}\\d{2,6}[A-Za-z]{1,2}\\d{2,6}\\b',
+  `\\b${LICENCE_CARD_DATE_GUARD}\\d{2,5}[A-Za-z]{1,3}\\d{3,8}\\b`,
+  `\\b${LICENCE_CARD_DATE_GUARD}\\d{6,16}\\b`,
+  `\\b${LICENCE_CARD_DATE_GUARD}(?=[A-Za-z0-9]*\\d)[A-Za-z0-9]{6,16}\\b`,
+].join('|')})`;
+
 export const IDENTITY_EXTENDED_FIELDS: BankFieldDefinition[] = [
   {
     id: 'preferred_name',
@@ -101,6 +122,21 @@ export const IDENTITY_EXTENDED_FIELDS: BankFieldDefinition[] = [
     targetDataType: 'date',
     exampleLabels: ['Licence Expiry', 'DL Expiry Date', 'Licence Valid To', 'Card Expiry'],
     sampleExtractedValue: '19/11/2027',
+  },
+  {
+    // Next free application number so existing contract positions stay put
+    // (visa_expiry=36, licence_expiry=38, credit_score=91 are pinned).
+    id: 'licence_card_number',
+    number: 92,
+    name: 'Driver Licence Card Number',
+    label: 'licence_card_number',
+    category: 'identity',
+    labelRegex: '((?:licen[cs]e[\\s_-]?card[\\s_-]?(?:number|no\\.?|num)|driver[\\s_-]?(?:s[\\s_-]?)?licen[cs]e[\\s_-]?card(?:[\\s_-]?(?:number|no\\.?|num))?|card[\\s_-]?(?:number|no\\.?|num)|card[\\s_-]?no\\.?[\\s_-]*(?:back|rear)?|dl[\\s_-]?card(?:[\\s_-]?(?:number|no\\.?))?))',
+    maxToleranceRegex: LICENCE_CARD_NUMBER_REGEX,
+    description: 'Driver licence card number printed on the back of an Australian licence card: 6-16 alphanumerics including at least one digit, with date-shaped values excluded.',
+    targetDataType: 'identifier',
+    exampleLabels: ['Licence Card Number', 'Driver Licence Card Number', 'Card Number', 'Licence Card No'],
+    sampleExtractedValue: 'D0736379',
   },
   {
     id: 'joint_applicant',

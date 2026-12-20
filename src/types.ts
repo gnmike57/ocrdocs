@@ -327,7 +327,7 @@ export interface IdentityDocumentDetail {
 export type IdentifierTier = 'triple_checked' | 'single_source' | 'format_fail';
 
 export interface KeyIdentifier {
-  kind: 'passport' | 'licence' | 'medicare' | 'card';
+  kind: 'passport' | 'licence' | 'licence_card' | 'medicare' | 'card';
   label: string;
   /** The value exactly as extracted (may include a country prefix or spaces). */
   value: string;

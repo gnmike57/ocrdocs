@@ -60,6 +60,18 @@ test('word-like and wrong-length licence values are rejected', () => {
   }
 });
 
+test('licence card number kind validates alphanumeric card numbers and rejects masks/words', () => {
+  for (const value of ['Z0000001', '12345678', 'AB123456']) {
+    assert.ok(isValidIdentifier('licence_card', value), `${value} should be a valid licence card number`);
+  }
+  for (const value of ['12345', 'ABCDEF', '****1234', '1234-5678-90', '']) {
+    assert.ok(!isValidIdentifier('licence_card', value), `${value} must not pass as a licence card number`);
+  }
+  assert.equal(verificationTier('licence_card', 'Z0000001', 1), 'single_source');
+  assert.equal(verificationTier('licence_card', 'Z0000001', 2), 'triple_checked');
+  assert.equal(verificationTier('licence_card', 'ABC', 1), 'format_fail');
+});
+
 test('triple-check tier follows the owner rule: 1+ source qualifies, 2+ is triple_checked', () => {
   assert.equal(verificationTier('passport', 'G50429525', 1), 'single_source');
   assert.equal(verificationTier('passport', 'G50429525', 2), 'triple_checked');

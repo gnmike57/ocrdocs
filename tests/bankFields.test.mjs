@@ -87,7 +87,9 @@ function validateUniqueAndContiguousNumbers(appDefs, coreDefs) {
     seenNumbers.add(def.number);
   }
 
-  const appNumbers = appDefs.map((d) => d.number);
+  // Compare sorted so a later-added field keeps its own (non-colliding)
+  // number without forcing every existing contract position to shift.
+  const appNumbers = appDefs.map((d) => d.number).sort((a, b) => a - b);
   assert.deepEqual(
     appNumbers,
     Array.from({ length: appDefs.length }, (_, i) => i + 1),
@@ -165,24 +167,24 @@ function validateNoForbiddenClaims(definitions) {
   }
 }
 
-test('inventory: catalogue contains at least 100 definitions (91 application fields + 9 structural identifiers)', async () => {
+test('inventory: catalogue contains at least 101 definitions (92 application fields + 9 structural identifiers)', async () => {
   const { BANK_FIELD_DEFINITIONS, CORE_IDENTIFIER_DEFINITIONS } = await loadDefinitions();
 
-  // 91 application fields (the credit_score promotion added one at number 91) + 9 core.
-  assert.equal(BANK_FIELD_DEFINITIONS.length, 91, 'Application fields count must equal 91');
+  // 92 application fields (credit_score=91, licence_card_number=92) + 9 core.
+  assert.equal(BANK_FIELD_DEFINITIONS.length, 92, 'Application fields count must equal 92');
   assert.equal(CORE_IDENTIFIER_DEFINITIONS.length, 9, 'Core identifiers count must equal 9');
   assert.ok(
-    BANK_FIELD_DEFINITIONS.length + CORE_IDENTIFIER_DEFINITIONS.length >= 100,
-    'Combined catalogue inventory must be >= 100 definitions',
+    BANK_FIELD_DEFINITIONS.length + CORE_IDENTIFIER_DEFINITIONS.length >= 101,
+    'Combined catalogue inventory must be >= 101 definitions',
   );
   assert.equal(
     BANK_FIELD_DEFINITIONS.length + CORE_IDENTIFIER_DEFINITIONS.length,
-    100,
-    'Combined catalogue inventory must equal exactly 100 definitions',
+    101,
+    'Combined catalogue inventory must equal exactly 101 definitions',
   );
 });
 
-test('numbering and IDs: contiguous 1..91 and 101..109 with unique IDs and numbers', async () => {
+test('numbering and IDs: contiguous 1..92 and 101..109 with unique IDs and numbers', async () => {
   const { BANK_FIELD_DEFINITIONS, CORE_IDENTIFIER_DEFINITIONS } = await loadDefinitions();
   const allDefinitions = [...BANK_FIELD_DEFINITIONS, ...CORE_IDENTIFIER_DEFINITIONS];
 
@@ -206,6 +208,7 @@ test('numbering and IDs: contiguous 1..91 and 101..109 with unique IDs and numbe
     76: 'transport_fuel_expense',
     79: 'hem_benchmark_expense',
     109: 'card_number_masked',
+    92: 'licence_card_number',
   };
 
   for (const [num, expectedId] of Object.entries(contractIdMap)) {
@@ -273,8 +276,8 @@ test('modular architecture: 9 modular files in src/data/fields/ and index.ts agg
 
   assert.equal(
     modular.EXTENDED_BANK_FIELD_DEFINITIONS.length,
-    60,
-    'Extended bank fields must contain 60 definitions (fields 31 to 90)',
+    61,
+    'Extended bank fields must contain 61 definitions (fields 31 to 90 plus licence_card_number=92)',
   );
   assert.equal(
     modular.EXTENDED_CORE_IDENTIFIER_DEFINITIONS.length,
@@ -282,7 +285,7 @@ test('modular architecture: 9 modular files in src/data/fields/ and index.ts agg
     'Extended core identifiers must contain 6 definitions (fields 104 to 109)',
   );
 
-  assert.equal(modular.IDENTITY_EXTENDED_FIELDS.length, 10, 'identityExtendedFields: 10 fields (31-40)');
+  assert.equal(modular.IDENTITY_EXTENDED_FIELDS.length, 11, 'identityExtendedFields: 11 fields (31-40 + card number=92)');
   assert.equal(modular.RESIDENTIAL_EXTENDED_FIELDS.length, 8, 'residentialExtendedFields: 8 fields (41-48)');
   assert.equal(modular.CONTACT_EXTENDED_FIELDS.length, 7, 'contactExtendedFields: 7 fields (49-55)');
   assert.equal(modular.EMPLOYMENT_EXTENDED_FIELDS.length, 8, 'employmentExtendedFields: 8 fields (56-63)');
