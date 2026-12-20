@@ -981,16 +981,101 @@ app.get('/api/documents/:id/thumb', (req: express.Request<{ id: string }>, res) 
   return res.sendFile(path.basename(thumb), { root: path.dirname(thumb) });
 });
 
+/** Sniff an image MIME type from its magic bytes (docx media preview). */
+function sniffImageMime(bytes: Buffer): string | null {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return 'image/png';
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length >= 6 && bytes.subarray(0, 4).toString('ascii') === 'GIF8') return 'image/gif';
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) return 'image/bmp';
+  return null;
+}
+
+/**
+ * Extract the largest image embedded in a .docx (`word/media/*`) so an
+ * Office-only licence record can show an inline preview. Returns the cached
+ * file path, or null when the package has no readable media (text-only or a
+ * broken export). Uses Python's stdlib zipfile, present on the GX10 image.
+ */
+function docxPreviewFromMedia(documentId: string, sourcePath: string, cacheBase: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const tmpPrefix = `${cacheBase}.docx-${process.pid}-${Date.now()}-${randomBytes(6).toString('hex')}`;
+    const script = [
+      'import sys, zipfile',
+      'src, out = sys.argv[1], sys.argv[2]',
+      'z = zipfile.ZipFile(src)',
+      "exts = ('.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp')",
+      "media = [n for n in z.namelist() if n.startswith('word/media/') and n.lower().endswith(exts)]",
+      'if not media: sys.exit(3)',
+      'best = max(media, key=lambda n: z.getinfo(n).file_size)',
+      "open(out, 'wb').write(z.read(best))",
+    ].join('\n');
+    const render = spawn('python3', ['-c', script, sourcePath, tmpPrefix], { stdio: 'ignore' });
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (ok && existsSync(tmpPrefix)) {
+        try {
+          const bytes = readFileSync(tmpPrefix);
+          const ext = sniffImageMime(bytes);
+          if (!ext) {
+            unlinkSync(tmpPrefix);
+            return resolve(null);
+          }
+          const target = `${cacheBase}.docx.${ext.split('/')[1]}`;
+          renameSync(tmpPrefix, target);
+          return resolve(target);
+        } catch {
+          /* fall through to cleanup */
+        }
+      }
+      try {
+        if (existsSync(tmpPrefix)) unlinkSync(tmpPrefix);
+      } catch {
+        /* ignore */
+      }
+      resolve(null);
+    };
+    const timer = setTimeout(() => {
+      try {
+        render.kill('SIGKILL');
+      } catch {
+        /* ignore */
+      }
+      finish(false);
+    }, 15000);
+    render.on('error', () => {
+      clearTimeout(timer);
+      finish(false);
+    });
+    render.on('close', (code) => {
+      clearTimeout(timer);
+      finish(code === 0);
+    });
+  });
+}
+
 /**
  * High-resolution preview for the identity page's key-identifier panels and
  * the lightbox. Images are served straight from the original file at full
  * resolution. PDFs are rendered to a cached JPEG at up to 1600px on the long
  * edge with poppler's pdftoppm (present on the GX10 image), because the worker
  * thumbnail served by /thumb is only ~240px and a licence/passport number is
- * unreadable at that size. Falls back with a 404 when the original is missing
- * or the renderer is unavailable, so the client can degrade to /thumb.
+ * unreadable at that size. WordprocessingML (.docx) documents preview their
+ * largest embedded `word/media/*` image when the package carries one. Falls
+ * back with a 404 when the original is missing or the renderer is unavailable,
+ * so the client can degrade to /thumb.
  */
-app.get('/api/documents/:id/preview', (req: express.Request<{ id: string }>, res) => {
+app.get('/api/documents/:id/preview', async (req: express.Request<{ id: string }>, res) => {
   const document = documentRepo.getById(req.params.id);
   if (!document) {
     return res.status(404).json({ error: 'Document not found' });
@@ -1004,6 +1089,38 @@ app.get('/api/documents/:id/preview', (req: express.Request<{ id: string }>, res
     res.setHeader('Content-Type', mime);
     res.setHeader('Cache-Control', 'private, max-age=86400');
     return res.sendFile(path.basename(absolutePath), { root: path.dirname(absolutePath) });
+  }
+  if (mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+    const docxCacheBase = path.join(THUMBS_ROOT, `${document.id}.preview`);
+    const findCachedDocx = (): string | null => {
+      for (const ext of ['png', 'jpeg', 'gif', 'webp', 'bmp']) {
+        const candidate = `${docxCacheBase}.docx.${ext}`;
+        try {
+          if (existsSync(candidate) && statSync(candidate).mtimeMs >= statSync(absolutePath).mtimeMs) return candidate;
+        } catch {
+          /* keep looking */
+        }
+      }
+      return null;
+    };
+    let cachedDocx = findCachedDocx();
+    if (!cachedDocx) {
+      try {
+        mkdirSync(THUMBS_ROOT, { recursive: true });
+      } catch {
+        return res.status(404).json({ error: 'Preview cache is unavailable' });
+      }
+      cachedDocx = await docxPreviewFromMedia(document.id, absolutePath, docxCacheBase);
+    }
+    if (!cachedDocx) {
+      return res.status(404).json({ error: 'No embedded image preview in this document' });
+    }
+    const ext = path.extname(cachedDocx).slice(1);
+    const contentType =
+      ext === 'png' ? 'image/png' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : ext === 'bmp' ? 'image/bmp' : 'image/jpeg';
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    return res.sendFile(path.basename(cachedDocx), { root: path.dirname(cachedDocx) });
   }
   if (mime !== 'application/pdf') {
     return res.status(404).json({ error: 'No preview available for this document type' });

@@ -77,7 +77,15 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-function CopyButton({ value, label }: { value: string; label: string }) {
+function CopyButton({
+  value,
+  label,
+  testId = 'copy-identifier',
+}: {
+  value: string;
+  label: string;
+  testId?: string;
+}) {
   const [copied, setCopied] = useState(false);
   return (
     <button
@@ -92,7 +100,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
       }}
       title={`Copy ${label}`}
       aria-label={`Copy ${label}`}
-      data-testid="copy-identifier"
+      data-testid={testId}
       className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-cyan-300 hover:text-cyan-100 bg-black/50 hover:bg-cyan-950/40 border border-cyan-500/30 rounded shrink-0 transition-colors"
     >
       {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
@@ -144,7 +152,10 @@ function TierBadge({ identifier }: { identifier: KeyIdentifier }) {
  * card it was read from without scrolling away.
  */
 const isPreviewableMime = (mime?: string): boolean =>
-  !!mime && (mime.startsWith('image/') || mime === 'application/pdf');
+  !!mime &&
+  (mime.startsWith('image/') ||
+    mime === 'application/pdf' ||
+    mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
 
 const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifier }) => {
   // Try every previewable source in order (the server lists them first) before
@@ -391,6 +402,11 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
   const [singleDocRearLicences, setSingleDocRearLicences] = useState<RearLicenceEvidence[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Large profiles (51 docs, ~23k px page) collapse every document group
+  // except the first by default; each group shows 6 cards with a Show all.
+  const [groupOpenOverride, setGroupOpenOverride] = useState<Record<string, boolean>>({});
+  const [groupShowAll, setGroupShowAll] = useState<Record<string, boolean>>({});
+  const [breakdownExpanded, setBreakdownExpanded] = useState(false);
 
   const loadIdentity = useCallback(async (identityId: string) => {
     const res = await fetch(`/api/identities/${identityId}`);
@@ -430,6 +446,9 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
     setSingleDoc(null);
     setSingleDocPhotos([]);
     setSingleDocRearLicences([]);
+    setGroupOpenOverride({});
+    setGroupShowAll({});
+    setBreakdownExpanded(false);
     load();
   }, [load]);
 
@@ -572,6 +591,24 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
           {identity.done ? 'Done' : 'Mark as done'}
         </button>
       </div>
+
+      {/* Sticky key-details strip: keeps the identifier numbers (and a copy
+          button) in view while scrolling a long profile. */}
+      {keyIds.length > 0 && (
+        <div
+          data-testid="sticky-key-strip"
+          className="sticky top-0 z-30 -mx-1 px-3 py-2 rounded-lg border border-cyan-500/25 bg-black/85 backdrop-blur-md shadow-[0_8px_24px_-12px_rgba(0,0,0,0.9)] flex flex-wrap items-center gap-x-4 gap-y-1"
+        >
+          <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">Key IDs</span>
+          {keyIds.map((k) => (
+            <span key={`strip-${k.kind}-${k.canonical}`} className="inline-flex items-center gap-1.5 min-w-0">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500">{k.kind}</span>
+              <span className="text-xs font-mono font-bold text-matrix-300 break-all">{k.value}</span>
+              <CopyButton value={k.value} label={k.label} testId="copy-identifier-sticky" />
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* ---- The three real headings: Name, Date of Birth, Credit Score ----
            These are peers, so they are laid out as three equal cells at the same type
@@ -733,18 +770,54 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
           against the scans before reading the long fields table. */}
       <div id="source-documents" className="scroll-mt-6">
         <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-matrix-300 mb-3">Source Documents</h2>
-        {groupByKind(identity.documents).map(([kind, docs]) => (
-          <div key={kind} className="mb-6">
-            <h3 className="text-[12px] font-mono font-bold uppercase tracking-wider text-cyan-300 mb-2">
-              {DOCUMENT_KIND_LABELS[kind] ?? kind} // {docs.length}
-            </h3>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {docs.map((d) => (
-                <DocumentCard key={d.document.id} detail={d} onReprocessed={() => loadIdentity(identity.identityId)} />
-              ))}
+        {groupByKind(identity.documents).map(([kind, docs], groupIndex) => {
+          // First group (licence/passport/Medicare) leads open; every other
+          // group is collapsed by default so a 51-document profile stays
+          // scannable. The user's explicit toggle overrides the default.
+          const open = groupOpenOverride[kind] ?? groupIndex === 0;
+          const showAll = groupShowAll[kind] ?? false;
+          const visibleDocs = showAll ? docs : docs.slice(0, 6);
+          return (
+            <div key={kind} className="mb-6">
+              <button
+                type="button"
+                onClick={() => setGroupOpenOverride((prev) => ({ ...prev, [kind]: !open }))}
+                aria-expanded={open}
+                data-testid="doc-group-toggle"
+                className="w-full flex items-center justify-between gap-2 text-left mb-2 py-1 group"
+              >
+                <h3 className="text-[12px] font-mono font-bold uppercase tracking-wider text-cyan-300">
+                  {DOCUMENT_KIND_LABELS[kind] ?? kind} // {docs.length}
+                </h3>
+                <span className="text-[10px] font-mono text-slate-500 group-hover:text-cyan-300 transition-colors">
+                  {open ? 'Hide' : 'Show'}
+                </span>
+              </button>
+              {open && (
+                <>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {visibleDocs.map((d) => (
+                      <DocumentCard
+                        key={d.document.id}
+                        detail={d}
+                        onReprocessed={() => loadIdentity(identity.identityId)}
+                      />
+                    ))}
+                  </div>
+                  {docs.length > 6 && (
+                    <button
+                      type="button"
+                      onClick={() => setGroupShowAll((prev) => ({ ...prev, [kind]: !showAll }))}
+                      className="mt-3 w-full py-2 text-[11px] font-mono font-bold uppercase tracking-wider text-cyan-300 bg-black/40 hover:bg-cyan-950/30 border border-cyan-500/25 rounded-lg transition-colors"
+                    >
+                      {showAll ? 'Show first 6' : `Show all ${docs.length} documents`}
+                    </button>
+                  )}
+                </>
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className="neon-card rounded-xl p-4 sm:p-5">
@@ -756,35 +829,47 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
             No fields extracted across this person's documents yet.
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
-            {orderedFields.map((f) => {
-              const keyField = isKeyBreakdownField(f.name);
-              return (
-                <div
-                  key={f.name}
-                  className={`p-2.5 rounded border text-xs ${
-                    keyField
-                      ? 'bg-cyan-950/20 border-cyan-500/40'
-                      : f.approved
-                        ? 'bg-matrix-950/30 border-matrix-500/40'
-                        : 'bg-black/40 border-white/5'
-                  }`}
-                >
-                  <div className="text-[10px] font-mono text-slate-400 break-words">{f.name}</div>
+          <>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+              {(breakdownExpanded ? orderedFields : orderedFields.slice(0, 24)).map((f) => {
+                const keyField = isKeyBreakdownField(f.name);
+                return (
                   <div
-                    className={`font-mono font-semibold break-words whitespace-pre-wrap ${
-                      keyField ? 'text-cyan-200 text-sm' : 'text-matrix-300'
+                    key={f.name}
+                    className={`p-2.5 rounded border text-xs ${
+                      keyField
+                        ? 'bg-cyan-950/20 border-cyan-500/40'
+                        : f.approved
+                          ? 'bg-matrix-950/30 border-matrix-500/40'
+                          : 'bg-black/40 border-white/5'
                     }`}
                   >
-                    {f.value}
+                    <div className="text-[10px] font-mono text-slate-400 break-words">{f.name}</div>
+                    <div
+                      className={`font-mono font-semibold break-words whitespace-pre-wrap ${
+                        keyField ? 'text-cyan-200 text-sm' : 'text-matrix-300'
+                      }`}
+                    >
+                      {f.value}
+                    </div>
+                    <div className="text-[9px] font-mono text-slate-500 mt-0.5 truncate" title={f.documentFilename}>
+                      {Math.round(f.confidence)}% · {f.approved ? 'approved' : 'unapproved'} · {f.documentFilename}
+                    </div>
                   </div>
-                  <div className="text-[9px] font-mono text-slate-500 mt-0.5 truncate" title={f.documentFilename}>
-                    {Math.round(f.confidence)}% · {f.approved ? 'approved' : 'unapproved'} · {f.documentFilename}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+            {orderedFields.length > 24 && (
+              <button
+                type="button"
+                onClick={() => setBreakdownExpanded((v) => !v)}
+                data-testid="breakdown-toggle"
+                className="mt-3 w-full py-2 text-[11px] font-mono font-bold uppercase tracking-wider text-cyan-300 bg-black/40 hover:bg-cyan-950/30 border border-cyan-500/25 rounded-lg transition-colors"
+              >
+                {breakdownExpanded ? 'Show first 24 fields' : `Show all ${orderedFields.length} fields`}
+              </button>
+            )}
+          </>
         )}
       </div>
 

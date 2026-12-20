@@ -575,7 +575,11 @@ export function createIdentityService(
         const mimeFor = (d: IdentityDocumentDetail) => d.document.mime_type ?? '';
         const previewable = (d: IdentityDocumentDetail) => {
           const mime = mimeFor(d);
-          return mime.startsWith('image/') || mime === 'application/pdf';
+          return (
+            mime.startsWith('image/') ||
+            mime === 'application/pdf' ||
+            mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          );
         };
         // Prefer a source document the UI can actually render, so the identifier
         // image pane is not left blank because a .docx happened to come first.
@@ -696,6 +700,9 @@ export function createIdentityService(
       FAMILY_NAME_FIELD,
       DATE_OF_BIRTH_FIELD,
       LICENCE_NUMBER_FIELD,
+      // The licence expiry is printed on the front AND the back; without it in
+      // this set-based snapshot every expiry placement silently saw ''.
+      LICENCE_EXPIRY_FIELD,
       ADDRESS_FIELD,
       PASSPORT_FIELD,
       // ID-type filter evidence: medicare / origin / financial fields. One

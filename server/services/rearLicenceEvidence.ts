@@ -90,6 +90,15 @@ export function parseFullDate(raw: string | null | undefined): string {
   const value = (raw || '').trim();
   if (!value) return '';
 
+  // Canonical compact form already emitted by the backfill script (`YYYYMMDD`).
+  const compact = value.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (compact) {
+    const year = Number(compact[1]);
+    const month = Number(compact[2]);
+    const day = Number(compact[3]);
+    return isRealDate(year, month, day) ? `${year}${pad2(month)}${pad2(day)}` : '';
+  }
+
   let m = value.match(/^(\d{1,2})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(\d{4})$/);
   if (m) {
     const day = Number(m[1]);
