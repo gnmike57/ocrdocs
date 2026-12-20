@@ -142,9 +142,21 @@ function TierBadge({ identifier }: { identifier: KeyIdentifier }) {
  * high-resolution lightbox) so a reviewer can compare the number with the
  * card it was read from without scrolling away.
  */
+const isPreviewableMime = (mime?: string): boolean =>
+  !!mime && (mime.startsWith('image/') || mime === 'application/pdf');
+
 const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifier }) => {
-  const primary = identifier.sources[0] ?? null;
+  // Try every previewable source in order (the server lists them first) before
+  // giving up with a file link, so a corrupt/unreadable primary never hides a
+  // readable scan of the same number.
+  const candidates =
+    identifier.sources.length > 0 && identifier.sources[0].mimeType === undefined
+      ? [identifier.sources[0]]
+      : identifier.sources.filter((s) => isPreviewableMime(s.mimeType));
+  const [candidateIdx, setCandidateIdx] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
+  const primary = candidates[candidateIdx] ?? identifier.sources[0] ?? null;
+  const showImage = !!primary && candidates.length > 0 && !imgFailed;
   return (
     <div className="neon-card rounded-xl p-4 sm:p-5" data-testid="key-identifier">
       <div className="flex flex-col gap-4 md:flex-row md:items-start">
@@ -190,7 +202,7 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
         </div>
         {primary && (
           <div className="w-full md:w-64 lg:w-96 shrink-0">
-            {imgFailed ? (
+            {!showImage ? (
               <a
                 href={`/api/documents/${primary.documentId}/file`}
                 target="_blank"
@@ -199,7 +211,11 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
                 title={`Open ${primary.filename}`}
               >
                 <FileText className="w-7 h-7" />
-                <span>Preview unavailable for this document type</span>
+                <span>
+                  {candidates.length > 0 && imgFailed
+                    ? 'Preview could not be loaded'
+                    : 'Preview unavailable for this document type'}
+                </span>
                 <span className="inline-flex items-center gap-1 text-cyan-300">
                   Open source file <ExternalLink className="w-3 h-3" />
                 </span>
@@ -215,13 +231,16 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
                   caption={`${identifier.label} — ${primary.filename}`}
                   className="block w-full"
                   imgClassName="w-full aspect-[1.6] object-contain bg-black"
-                  onError={() => setImgFailed(true)}
+                  onError={() => {
+                    if (candidateIdx + 1 < candidates.length) setCandidateIdx((i) => i + 1);
+                    else setImgFailed(true);
+                  }}
                 />
               </div>
             )}
             <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] font-mono text-slate-500">
               <span className="truncate">{primary.filename}</span>
-              <span className="shrink-0 text-cyan-400">{imgFailed ? 'file link' : 'click to zoom'}</span>
+              <span className="shrink-0 text-cyan-400">{showImage ? 'click to zoom' : 'file link'}</span>
             </div>
           </div>
         )}

@@ -103,7 +103,12 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
               onError={() => setPreviewFailed(true)}
             />
           ) : (
-            <FileText className="w-8 h-8 text-rose-400" />
+            <div className="flex flex-col items-center justify-center gap-1.5 text-slate-500 px-4 text-center">
+              <FileText className="w-8 h-8 text-rose-400" />
+              <span className="text-[10px] font-mono uppercase tracking-wider">
+                No inline preview · open with Preview
+              </span>
+            </div>
           )}
         </div>
         <div className="min-w-0 flex-1">

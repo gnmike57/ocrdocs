@@ -260,7 +260,7 @@ export interface KeyIdentifier {
   /** How many distinct source documents produced this same canonical value. */
   sourceCount: number;
   /** The exact source files, so the value can be traced back and eyeballed. */
-  sources: Array<{ documentId: string; filename: string }>;
+  sources: Array<{ documentId: string; filename: string; mimeType: string }>;
 }
 
 /** The credit score, which the owner treats as one of the three real headings. */
@@ -544,9 +544,20 @@ export function createIdentityService(
         (a, b) => b[1].docs.size - a[1].docs.size || a[0].localeCompare(b[0]),
       );
       for (const [canonical, entry] of ranked) {
-        const sources = Array.from(entry.docs.values()).map((d) => ({
+        const mimeFor = (d: IdentityDocumentDetail) => d.document.mime_type ?? '';
+        const previewable = (d: IdentityDocumentDetail) => {
+          const mime = mimeFor(d);
+          return mime.startsWith('image/') || mime === 'application/pdf';
+        };
+        // Prefer a source document the UI can actually render, so the identifier
+        // image pane is not left blank because a .docx happened to come first.
+        const orderedDocs = Array.from(entry.docs.values()).sort(
+          (a, b) => Number(previewable(b)) - Number(previewable(a)),
+        );
+        const sources = orderedDocs.map((d) => ({
           documentId: d.document.id,
           filename: d.document.filename,
+          mimeType: mimeFor(d),
         }));
         // An entry only exists here when a value was found, so a format failure is the
         // only non-qualifying outcome; narrow away the 'absent' tier the helper also models.
