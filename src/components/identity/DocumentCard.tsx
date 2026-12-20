@@ -113,7 +113,7 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <h4 className="text-xs font-mono font-bold text-slate-100 truncate">{document.filename}</h4>
+            <h4 className="text-xs font-mono font-bold text-slate-100 truncate" title={document.filename}>{document.filename}</h4>
             <StatusBadge status={document.status} />
           </div>
           <div className="text-[10px] font-mono text-slate-500 mt-0.5">

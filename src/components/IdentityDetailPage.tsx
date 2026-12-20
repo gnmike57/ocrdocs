@@ -188,7 +188,7 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-1.5 text-cyan-300 hover:text-cyan-200 transition-colors hover:underline underline-offset-2 max-w-full"
-                      title="Open the exact source file this value came from"
+                      title={`${s.filename} — open the exact source file this value came from`}
                     >
                       <FileText className="w-3 h-3 shrink-0" />
                       <span className="truncate">{s.filename}</span>
@@ -239,7 +239,7 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
               </div>
             )}
             <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] font-mono text-slate-500">
-              <span className="truncate">{primary.filename}</span>
+              <span className="truncate" title={primary.filename}>{primary.filename}</span>
               <span className="shrink-0 text-cyan-400">{showImage ? 'click to zoom' : 'file link'}</span>
             </div>
           </div>
