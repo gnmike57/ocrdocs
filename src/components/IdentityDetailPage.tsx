@@ -26,6 +26,7 @@ import {
   IdCard,
   Copy,
   Check,
+  Columns2,
 } from 'lucide-react';
 import type {
   IdentityDetail,
@@ -39,6 +40,7 @@ import type {
 import { DocumentCard } from './identity/DocumentCard';
 import { FaceThumb } from './identity/FaceThumb';
 import { ZoomableImage } from './identity/Lightbox';
+import { CompareLightbox } from './identity/CompareLightbox';
 import { errorMessage } from '../utils/errorText';
 
 export type DetailSelection = { type: 'identity'; id: string } | { type: 'document'; id: string };
@@ -167,6 +169,7 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
       : identifier.sources.filter((s) => isPreviewableMime(s.mimeType));
   const [candidateIdx, setCandidateIdx] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
   const primary = candidates[candidateIdx] ?? identifier.sources[0] ?? null;
   const showImage = !!primary && candidates.length > 0 && !imgFailed;
   return (
@@ -233,7 +236,7 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
                 </span>
               </a>
             ) : (
-              <div className="rounded-lg overflow-hidden border border-white/10 hover:border-cyan-500/50 transition-colors bg-black/60">
+              <div className="relative rounded-lg overflow-hidden border border-white/10 hover:border-cyan-500/50 transition-colors bg-black/60">
                 <ZoomableImage
                   src={`/api/documents/${primary.documentId}/preview`}
                   fallbackSrc={`/api/documents/${primary.documentId}/thumb`}
@@ -248,6 +251,24 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
                     else setImgFailed(true);
                   }}
                 />
+                {/* Side-by-side compare: full page + zoomed crop of a saved,
+                    reviewer-positioned region (no server bbox per identifier). */}
+                <button
+                  type="button"
+                  data-testid="compare-identifier"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCompareOpen(true);
+                  }}
+                  title={`Compare ${identifier.label} side-by-side with a zoomed crop of ${primary.filename}`}
+                  aria-label={`Compare ${identifier.label} with a zoomed crop of its source document`}
+                  aria-haspopup="dialog"
+                  aria-expanded={compareOpen}
+                  className="absolute top-1.5 right-1.5 z-10 inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-cyan-200 bg-black/80 hover:bg-cyan-950/70 border border-cyan-500/40 hover:border-cyan-400 rounded shadow-[0_2px_8px_rgba(0,0,0,0.6)] transition-colors"
+                >
+                  <Columns2 className="w-3 h-3" />
+                  Compare / crop
+                </button>
               </div>
             )}
             <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] font-mono text-slate-500">
@@ -257,6 +278,20 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
           </div>
         )}
       </div>
+      {/* Only mounted while open, so no dialog markup / extra <img> exists in
+          the closed panel (SSR fixtures and the source-preview capture). */}
+      {compareOpen && showImage && primary && (
+        <CompareLightbox
+          src={`/api/documents/${primary.documentId}/preview`}
+          fallbackSrc={`/api/documents/${primary.documentId}/thumb`}
+          documentId={primary.documentId}
+          identifierKind={identifier.kind}
+          label={identifier.label}
+          value={identifier.value}
+          filename={primary.filename}
+          onClose={() => setCompareOpen(false)}
+        />
+      )}
     </div>
   );
 };

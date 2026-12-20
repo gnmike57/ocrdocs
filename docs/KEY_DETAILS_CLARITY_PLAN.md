@@ -279,16 +279,18 @@ captures, 0 horizontal overflow**).
 
 Updated 2026-12-21 after the follow-up pass (builds `38d5480` → `95e7239`).
 
-- **Licence card number — schema + promotion done, live data still sparse.**
-  `licence_card_number` ("Driver Licence Card Number", field #92) is now in the
+- **Licence card number — schema, promotion and live panels done.**
+  `licence_card_number` ("Driver Licence Card Number", field #92) is in the
   catalogue and `keyIdentifiersFor` promotes it as the `licence_card` kind
-  (tier rules unchanged; unit-tested). `scripts/backfill_licence_card.py`
-  scans the 72 sidecar rows safely: **53 single-value cells are skipped**
-  because they are the licence number itself; **1 multi-value cell** was safely
-  split and its `Driver Licence Card Number` row written. That document is
-  currently unassigned, so no profile shows a card-number panel yet; the VLM
-  evidence schema (`cardNumber`) is ready for a fresh rear-crop scan to
-  populate more.
+  (tier rules unchanged; unit-tested). `scripts/ocr_rear_crop_evidence.py`
+  (Tesseract fallback across raw/upscaled/rotated OCR groups) populated
+  `cardNumber` evidence on **10** sidecar rows; `scripts/backfill_licence_card.py`
+  skipped 46 single-value cells (they are the licence number itself) and
+  wrote 10+1 safe `Driver Licence Card Number` rows with 0 overwrites. The
+  live API now shows **6 `Licence Card Number` panels** (5 single-source, 1
+  triple-checked from two agreeing documents), total key panels 160 → **166**.
+  The VLM evidence schema (`cardNumber`, `expiryMonth/Year`) remains ready for
+  a local-vision pass if one becomes available.
 - **41 profiles with no identifier** — unchanged; all 41 have extracted
   documents whose identifier-like fields are digit-less placeholders / TFNs /
   expiry / state / credit limits. The explicit no-identifier state with a jump
@@ -303,16 +305,24 @@ Updated 2026-12-21 after the follow-up pass (builds `38d5480` → `95e7239`).
   lightbox 90° rotate added. Measured page-height reduction: see
   `REAR_LICENCE_LINKING_AND_CLARITY_PLAN.md` §3.
 - **P2 workflow extras** — sticky key-details strip, collapsible groups,
-  breakdown cap and lightbox rotate done; automatic bbox crop of the front
-  identifier and side-by-side compare remain open.
+  breakdown cap, lightbox rotate and a **Compare / crop** dialog (`CompareLightbox.tsx`)
+  are done: full source page on the left with a draggable/resizable selection
+  box, magnified crop with Fit / 1:1 / zoom slider on the right, normalized
+  bbox persisted per `(documentId, identifier kind)` in localStorage. A
+  backend-persisted per-field bbox (shared across browsers) still needs worker
+  bbox output; the client crop covers the verification workflow today.
 - **P3 layout regression gate** — implemented as `tests/layoutGate.test.mjs`
   (SSR synthetic-fixture gate, 7 tests) wired into `npm run test:layout` and
   `test:all`.
 - **Upstream data quality** — triaged with `scripts/triage_failed_docs.py`
   (`docs/FAILED_DOC_TRIAGE.md`): 94% of the 5,109 failed documents are
-  no-text/photo junk; **289 (5.7%) are decode-recoverable** (truncated/corrupt
-  JPEG/PNG/WebP), ~222 of them truncated-tail re-savable. 11,034 unassigned
-  extracted documents and 163 critical invalid values remain.
+  no-text/photo junk; **289 (5.7%) are decode-recoverable**. The new
+  `scripts/repair_failed_docs.py` PIL re-save pass verified **277 of 289
+  (95.8%) recoverable** in memory and on disk (257/258 `decode_corrupt`,
+  20/20 `decode_truncated`, output 21.2 MB vs 1.25 GB in; 12 fail: 11 WebP
+  frame errors + 1 corrupt stream). Originals and DB untouched; requeueing
+  the 277 repaired copies through the worker is left to the operator.
+  11,034 unassigned extracted documents and 163 critical invalid values remain.
 - **GitHub push** — still blocked by permissions (`git@github.com` SSH denied;
   HTTPS 403 for `gnmike57` on `ttfwap-lang/ocrdocs`). Every commit is on the
   GX10 deploy repo `/home/nick/ocrdocs-push.git` and merged into local `main`.
