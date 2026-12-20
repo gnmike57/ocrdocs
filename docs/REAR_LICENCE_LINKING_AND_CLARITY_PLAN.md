@@ -1,10 +1,14 @@
 # Rear-licence linking and clarity follow-ups — comprehensive plan
 
 **Status:** implemented and deployed on the GX10, 2026-12-21.
-Final build `95e7239` carries rear evidence/linking, docx media preview,
-sticky strip/collapsible groups/breakdown cap/lightbox rotate,
-licence-card-number kind + field schema + safe backfill, the SSR layout gate
-and failed-document triage (see the implementation log below and §3).
+Final code build `fd63661` (the docs-only commit on top is the deployed tip,
+code-identical) carries rear evidence/linking (expiry + MM-YY ladder,
+sidecar evidence), docx media preview, sticky strip/collapsible groups/breakdown
+cap/lightbox rotate, **Compare / crop** side-by-side view,
+licence-card-number kind + field schema + Tesseract card evidence (6 live
+`Licence Card Number` panels), the SSR layout gate and failed-document triage
++ PIL repair pass (277/289 recoverable). See the implementation log, §2.1–2.2
+and §3.
 **Baseline:** `ocr.local` (GX10, `192.168.1.229`), build `e0606d9`, 136 live profiles
 **Scope:** every remaining item in `docs/KEY_DETAILS_CLARITY_PLAN.md` §8 plus the
 right-hand side of the request: **connect each rear-licence image to its front
@@ -22,6 +26,7 @@ dates, filenames or field values appear in this plan, tests, logs or commits.
 | `505ebbf` | VLM `evidence` schema + `normalise_evidence` in `extract_rear_licences.py`; `extractedFields` on sidecar rows (`attach_rear_licences.py`); `scripts/backfill_rear_evidence.py`; backfill applied to the 72 live rows (52 gained `expiryFull`, 3 unparsed, 17 absent, 2 failed extraction) | dry-run + `--apply` on GX10 (backup written); live API shows evidence fields |
 | `1825d97` | **Root-cause fix**: `LICENCE_EXPIRY_FIELD` was missing from the set-based `getLatestSnapshot` field list, so `own.expiry` was always `''` and the expiry ladder never fired. Compact `YYYYMMDD` accepted in `parseFullDate`. `.docx` preview via largest `word/media/*` image (live: media docx → 200 image/jpeg; text-only/broken → 404). Sticky key-details strip, collapsible document groups (first open, others collapsed, 6 + Show all), breakdown cap (24 + Show all), lightbox 90° rotate | `tests/rearLinking.test.mjs`; live UI probe (sticky sticks, doc-group toggle works, breakdown toggle works, rear basis label renders, rotate present, 0 page errors); live docx preview probe; live API measurement |
 | `95e7239` | **C1**: `licence_card_number` field (number 92, name 'Driver Licence Card Number') + `licence_card` identifier kind in TS + Python verifier parity; `scripts/backfill_licence_card.py` (tightened after auditing the 72 rows: 53 single-value cells skipped because they are the licence number itself; 1 safe multi-value cell written; 0 overwrites). **C5**: `tests/layoutGate.test.mjs` SSR layout gate (7 assertions) + `test:layout` script wired into `test:all`. **C6**: `scripts/triage_failed_docs.py` + `docs/FAILED_DOC_TRIAGE.md` (289 recoverable failed docs, 94% junk/no-text) | `tests/bankFields.test.mjs` (92 app fields / 101 total), `tests/identifierKey.test.mjs`, `tests/layoutGate.test.mjs`, `tests/rearLinking.test.mjs`, `tests/identityConsolidationApi.test.mjs` all pass; `tsc --noEmit` clean; backfill dry-run/apply on GX10; triage script live run; live API measurement |
+| `fd63661` | **C1 live evidence**: `scripts/ocr_rear_crop_evidence.py` (Tesseract fallback over 4 OCR source groups per rear card crop: raw psm 11/6, upscaled+autocontrast psm 11/6, OSD-rotated upscaled psm 11/3; accepts a labelled card number only when the union is one token, ≥2 source groups agree, and card-format check passes). Applied to the 72 live sidecar rows: **10 rows** gained `extractedFields.cardNumber` (14 single-candidate rows, 4 single-pass-only skipped, 5 ambiguous skipped, 53 no label); re-ran `backfill_licence_card.py --apply`: **10 rows written** → live API now shows **6 `Licence Card Number` panels** (5 `single_source`, 1 `triple_checked` with 2 agreeing source documents), total panels **166** across 95 profiles. **P2**: `CompareLightbox.tsx` + `KeyIdentifierPanel` `Compare / crop` button (side-by-side full page + draggable/resizable crop, Fit/1:1/zoom slider, persisted normalized bbox per document+kind, Esc/backdrop close; SSR-safe). **C6**: `scripts/repair_failed_docs.py` + `tests/python/test_repair_failed_docs.py` (7 pytest tests pass) | `ocr_rear_crop_evidence.py` dry-run/apply on GX10; `backfill_licence_card.py` dry-run/apply; `diag_ids.py` live; live Playwright probe on `fd63661`: compare dialog opens with Reset/Fit/1:1/zoom slider/2 images, Esc closes, 0 page errors; `tests/layoutGate.test.mjs` 7/7, `tests/bankFields.test.mjs`, `tests/identifierKey.test.mjs`, `tests/rearLinking.test.mjs` all pass; `tsc --noEmit` clean; `npm run build` passes; `repair_failed_docs.py --verify-only` + real repair on GX10: **277 of 289 recovered** (257/258 `decode_corrupt`, 20/20 `decode_truncated`, 0/11 WebP `decode_frame_error`; 1.25 GB in → 21.2 MB out; originals and DB untouched, temp copies deleted) |
 
 **Measured live after build `1825d97`** (aggregate, 72 sidecar rows, 136 profiles):
 
@@ -373,39 +378,90 @@ Add to `tests/identityConsolidationApi.test.mjs` (or a new
 
 ---
 
-## 3. Measured after-state — final build `95e7239`
+## 2.1 Per-card evidence pass — what OCR could and could not read (build `fd63661`)
+
+The VLM evidence schema is the primary producer for `expiryFull` /
+`expiryMonth`+`expiryYear` / `licenceNumber` / `cardNumber`, but no local
+vision endpoint was available on the GX10, so the fallback was measured with
+**Tesseract 5.3.4** over the 72 rear-card crops:
+
+| OCR pipeline (per card crop) | Result |
+|---|---|
+| Raw crop `psm 11` + `psm 6`; upscaled 1400 px grayscale + autocontrast `psm 11`/`6`; OSD-rotated upscaled `psm 11`/`3` (25 of 72 crops were rotated by OSD) | text ≥ 20 chars on 56/72 assigned rows and 14/15 unassigned rows |
+| **Big `MM-YY` month/year marking**: standalone-line candidates | 13 rows produced a single candidate; **0 of 13 matched the assigned profile's front expiry month/year** (raw / upscaled / rotated); region crops (top 55%, top-right) produced 3 candidates, 0 matching. **Not stored** — a guessed expiry could mislink a rear. Live sidecar rows with `expiryMonth/Year`: **0**; the tested ladder + parser remain ready for a local VLM pass. |
+| **Labelled card number** (`card no` / `licence card …`): single candidate across all passes | 14 rows; **10 accepted** when the same token was agreed by ≥ 2 source groups (4 single-pass-only and 5 multi-token skipped, 0 format-invalid) → `extractedFields.cardNumber` on **10** rows |
+| Re-run `backfill_licence_card.py --apply` with the new evidence | `candidate_sources`: evidence 10 + licence_details 1; **10 rows written**, 46 single-value cells still skipped, 0 overwrites |
+| Live API after server restart | **6 `Licence Card Number` panels** on profiles: 5 `single_source`, **1 `triple_checked`** (two independent documents carried the same card number); key panels **160 → 166** across the same 95 profiles |
+
+The unassigned 15 rear rows were also checked with Tesseract on both card crops
+(raw, upscaled, rotated) and their full page images: **0 unique matches** to any
+profile's expiry/licence/name; their page OCR has ≥ 20 chars on only 8/15 and
+licence/expiry words on 0/15. They stay unassigned with explicit reasons
+(no unique match / no evidence) rather than guessed links.
+
+## 2.2 Failed-document repair pass — measured (build `fd63661`)
+
+`scripts/repair_failed_docs.py` selects the same 289 decode-recoverable failed
+documents as `scripts/triage_failed_docs.py` (258 `decode_corrupt` + 20
+`decode_truncated` + 11 `decode_frame_error`) and re-saves them with Pillow
+(`ImageFile.LOAD_TRUNCATED_IMAGES=True`, EXIF transpose, RGB/white composite,
+JPEG q92 with PNG fallback, verified by reopen + end marker) to hashed copies
+without touching originals or the DB:
+
+| Run on GX10 | Result |
+|---|---|
+| `--verify-only` (in memory) | submitted **289**, repaired **277**, failed 12 |
+| Real repair to a temp dir (then deleted) | **277 files written** (21,248,973 bytes out vs 1,246,721,406 bytes in) |
+| By original class | `decode_corrupt` 257/258, `decode_truncated` 20/20, `decode_frame_error` 0/11 |
+| By MIME | JPEG 134, PNG 143, WebP 0 |
+| Failures (12) | all at decode stage: 11 WebP frame errors + 1 corrupt stream (no encode/verify failures) |
+| `tests/python/test_repair_failed_docs.py` | 7/7 pass (synthetic latest-job selection, write/verify, alpha, PNG fallback, idempotent names) |
+
+The 277 verified copies are **not requeued automatically** (that would insert
+277 new documents into the live queue/DB); the operator can upload them via
+the existing import path when desired. The 12 PIL failures are documented as
+not recoverable by Pillow (WebP first-frame decoders like `cwebp`/OpenCV remain
+a possible follow-up).
+
+## 3. Measured after-state — final build `fd63661`
 
 Same capture harness as `docs/KEY_DETAILS_CLARITY_PLAN.md`: all **136 profiles**
 opened at 1440×900 headless Chrome, 136 viewport + 136 full-page screenshots,
 **0 page errors, 0 failed full-page captures, 0 horizontal overflow**, median
-capture/render 987 ms. Screenshots carry PII and stay in the local scratch
+capture/render **999 ms**. Screenshots carry PII and stay in the local scratch
 folder; only aggregates are recorded here.
 
-| Metric | Baseline (e0606d9) | After (95e7239) |
+| Metric | Baseline (e0606d9) | Final after (fd63661) |
 |---|---:|---:|
 | Placed rear rows / profiles | 54 / 27 | **55 / 28** |
 | Placement basis (`document` / `expiry_date` / `dob_only` / `stored_identity` / `licence_number` / `name_only`) | 35 / 0 / 12 / 3 / 2 / 2 | **35 / 12 / 3 / 3 / 2 / 0** |
 | Sidecar rows carrying `extractedFields.expiryFull` | 0 | **52 / 72** (12 used as placement basis) |
+| Sidecar rows carrying `extractedFields.cardNumber` | 0 | **10 / 72** (Tesseract ≥2-pass agreement; see §2.1) |
 | `name_only` placements | 2 | **0** (2 demoted to `needs_review` + hints) |
 | Unassigned rear rows (REST queue) | 18 | **15** (13 no unique match, 2 no evidence) |
 | `needs_review` rear rows | 0 | **2** (`name_only_uncorroborated`) |
-| Key identifier panels (passport / licence / Medicare / card) | 160 (71/77/5/7) | **160 (71/77/5/7)** |
+| Key identifier panels (passport / licence / licence_card / Medicare / card) | 160 (71/77/-/5/7) | **166 (71/77/6/5/7)** |
 | Profiles with identifier panels + explicit no-id state | 95 + 41 | **95 + 41 = 136** |
-| Identifier panels with loaded source image | 159 / 160 (one `.docx`-only file-link) | **160 / 160** (`.docx` media preview works) |
-| Panel source image | 382×239 (159) | **382×239 (160)**, 36 px copyable value |
-| Identifier panels with Copy / truncated values | 160 / 0 | **160 / 0** |
-| Profiles rendering ≥1 loaded document image | 134 / 136 | **136 / 136 (100%)**; 180 / 181 preview cards loaded |
+| Identifier panels with loaded source image | 159 / 160 (one `.docx`-only file-link) | **166 / 166** (`.docx` media preview works) |
+| Panel source image | 382×239 (159) | **382×239 (166)**, 36 px copyable value |
+| Identifier panels with Copy / truncated values | 160 / 0 | **166 / 0** |
+| Profiles rendering ≥1 loaded document image | 134 / 136 | **136 / 136 (100%)**; 181 / 181 preview cards loaded |
 | First document image y (median, min–max) | 382 (382–711) | **449 (449–715)** |
 | Profiles with a loaded image above the fold | 134 / 136 | **136 / 136 (100%)** |
 | Source Documents start y (median) | 785 | **852** (sticky strip adds ~40 px) |
-| Page height median / p90 / **max** | 2,164 / 4,248 / **22,811 px** | **2,078 / 2,942 / 6,831 px** (−70% max) |
+| Page height median / p90 / **max** | 2,164 / 4,248 / **22,811 px** | **2,078 / 2,974 / 6,831 px** (−70% max) |
 | Empty headings (`// 0`) | 0 | **0** |
 | Clipped/truncated elements (profiles) | 24 across 10 (0 key values) | **24 across 10 (0 key values)** |
-| Licence card number panels on profiles | 0 | **0** (schema/kind live; the one safe backfilled row sits on an unassigned doc — see §2 C1) |
+| Licence card number panels on profiles | 0 | **6** (5 `single_source`, 1 `triple_checked` from 2 agreeing docs) |
 | Page errors / full-page capture failures / overflow | 0 / 0 / 0 | **0 / 0 / 0** |
 
 ### Additional verification beyond the capture
 
+- **Live P2 compare/crop probe** (build `fd63661`, 30 profiles): `Compare / crop`
+  controls present on every identifier panel, panel structure still exactly 1
+  source `<img>` + 1 copy button; clicking opens the dialog with Reset crop,
+  Fit, 1:1, zoom range slider and 2 images (full page + crop); Esc closes it;
+  2 licence-card panels seen in the sampled profiles; **0 page errors**.
 - **Live UI interaction probe** (build `1825d97`, 40 profiles): sticky strip
   present and sticks at viewport top on profiles with identifiers; document
   group toggle expands a collapsed group and increases rendered cards;
