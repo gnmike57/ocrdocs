@@ -85,6 +85,8 @@ export interface MedicareIndexRow {
 }
 
 export interface MedicarePatient extends MedicareIndexRow {
+  /** True when this complete patient carries an in-window expiry (featured first). */
+  expiry_featured?: boolean;
   sources: string[];
 }
 
@@ -102,6 +104,18 @@ export interface MedicareSummary {
   medicareUnverifiable: number;
   withoutMedicare: number;
   withExpiry: number;
+  /**
+   * Counts for the rows actually listed on the Medicare tab: only patients that carry ALL
+   * of a Medicare number, a DOB and a usable full name are shown.
+   */
+  completePatients: number;
+  completeWithExpiry: number;
+  completeWithoutExpiry: number;
+  completeVerified: number;
+  completeExpiringSoon: number;
+  completeExpired: number;
+  /** Patients in the archive that are excluded because one of the three facts is missing. */
+  excludedIncomplete: number;
   /**
    * Expiry counts are at MONTH granularity, matching the owner's MM/YY rule: the current
    * month is never "expired", and "expiring soon" means this month plus the next three.
@@ -166,6 +180,26 @@ const SORTABLE = new Set([
 ]);
 
 const MAX_LIMIT = 500;
+
+/**
+ * The Medicare tab only lists patients that carry ALL of a Medicare number, a DOB and a
+ * usable full name (`name_status = 'ok'` — not a form heading or a sentence fragment).
+ * Applied unconditionally to the list, the CSV export, the summary counts and the detail
+ * route so every reader agrees on the same population.
+ */
+export const MEDICARE_COMPLETE_ROW_SQL =
+  "medicare_number <> '' AND dob_iso <> '' AND name_status = 'ok' AND full_name <> ''";
+
+/** Same completeness rule evaluated in JS over one row. */
+export function isCompleteMedicareRow(row: Partial<MedicareIndexRow> | null | undefined): boolean {
+  if (!row) return false;
+  return Boolean(
+    String(row.medicare_number ?? '').trim() &&
+      String(row.dob_iso ?? '').trim() &&
+      String(row.full_name ?? '').trim() &&
+      String(row.name_status ?? '') === 'ok',
+  );
+}
 
 function indexPath(): string {
   return resolve(process.env.MEDICARE_INDEX_PATH || DEFAULT_INDEX_PATH);
@@ -422,6 +456,27 @@ export function getMedicareSummary(db: DatabaseType): MedicareSummary {
     if (isExpiredMonth(row.expiry_best_date, today)) expired += 1;
     else if (expiresWithinMonths(row.expiry_best_date, 3, today)) expiringSoon += 1;
   }
+  // Complete-row (listed) expiry counts, at the same month granularity.
+  const completeExpiryRows = db
+    .prepare(
+      `SELECT expiry_best_date FROM medicare_patients
+       WHERE ${MEDICARE_COMPLETE_ROW_SQL} AND expiry_best_date <> ''`,
+    )
+    .all() as Array<{ expiry_best_date: string }>;
+  let completeExpired = 0;
+  let completeExpiringSoon = 0;
+  for (const row of completeExpiryRows) {
+    if (isExpiredMonth(row.expiry_best_date, today)) completeExpired += 1;
+    else if (expiresWithinMonths(row.expiry_best_date, 3, today)) completeExpiringSoon += 1;
+  }
+  const completePatients = one(`SELECT COUNT(*) AS n FROM medicare_patients WHERE ${MEDICARE_COMPLETE_ROW_SQL}`);
+  const completeWithExpiry = one(
+    `SELECT COUNT(*) AS n FROM medicare_patients WHERE ${MEDICARE_COMPLETE_ROW_SQL} AND has_expiry = 1`,
+  );
+  const completeVerified = one(
+    `SELECT COUNT(*) AS n FROM medicare_patients WHERE ${MEDICARE_COMPLETE_ROW_SQL} AND medicare_valid = 1`,
+  );
+  const patientsTotal = one('SELECT COUNT(*) AS n FROM medicare_patients');
 
   // Judge the RAW source values so the counters explain what the rule removed, rather
   // than counting the already-cleared stored values (which would read as simply absent).
@@ -447,7 +502,14 @@ export function getMedicareSummary(db: DatabaseType): MedicareSummary {
     sourceExists,
     sourceBytes,
     sourceModifiedAt,
-    patients: one('SELECT COUNT(*) AS n FROM medicare_patients'),
+    patients: patientsTotal,
+    completePatients,
+    completeWithExpiry,
+    completeWithoutExpiry: Math.max(0, completePatients - completeWithExpiry),
+    completeVerified,
+    completeExpiringSoon,
+    completeExpired,
+    excludedIncomplete: Math.max(0, patientsTotal - completePatients),
     withMedicare: one("SELECT COUNT(*) AS n FROM medicare_patients WHERE medicare_number <> ''"),
     medicareVerified: one('SELECT COUNT(*) AS n FROM medicare_patients WHERE medicare_valid = 1'),
     medicareFailed: one('SELECT COUNT(*) AS n FROM medicare_patients WHERE medicare_valid = 0'),
@@ -472,7 +534,9 @@ export function getMedicareSummary(db: DatabaseType): MedicareSummary {
 
 /** Build the WHERE clause shared by the list and CSV export. */
 function buildFilters(q: MedicareQuery): { sql: string; params: unknown[] } {
-  const clauses: string[] = [];
+  // The tab ONLY lists patients with all of a Medicare number, a DOB and a usable full
+  // name; the completeness rule is unconditional and runs before any user filter.
+  const clauses: string[] = [MEDICARE_COMPLETE_ROW_SQL];
   const params: unknown[] = [];
 
   const search = (q.q || '').trim().toLowerCase();
@@ -546,12 +610,44 @@ function buildFilters(q: MedicareQuery): { sql: string; params: unknown[] } {
     clauses.push('needs_review = 0');
   }
 
-  return { sql: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
+  return { sql: `WHERE ${clauses.join(' AND ')}`, params };
 }
 
-/** Paginated, filtered, sorted slice of the index. */
+/** Featured-first ordering shared by the list and CSV: rows with an in-window expiry come
+ *  first, rows without an expiry last; the caller's chosen sort applies inside each group. */
+function medicareOrderBy(sort: string, dir: 'asc' | 'desc'): string {
+  return `ORDER BY CASE WHEN expiry_best_date <> '' THEN 0 ELSE 1 END ASC, (${sort} = '') ASC, ${sort} ${dir.toUpperCase()}, patient_id ASC`;
+}
+
+function sourcesForPatient(db: DatabaseType, patientId: string, fallback: string | undefined): string[] {
+  const sources = (
+    db
+      .prepare('SELECT source_file FROM medicare_patient_sources WHERE patient_id = ? ORDER BY source_file')
+      .all(patientId) as Array<{ source_file: string }>
+  ).map((r) => r.source_file);
+  return sources.length ? sources : splitSources(fallback ?? '');
+}
+
+function toMedicarePatient(db: DatabaseType, row: MedicareIndexRow, loadSources = false): MedicarePatient {
+  return {
+    ...row,
+    medicare_valid: row.medicare_valid === null || row.medicare_valid === undefined ? '' : row.medicare_valid,
+    has_expiry: asInt(row.has_expiry, 0),
+    needs_review: asInt(row.needs_review, 0),
+    name_suspect: asInt(row.name_suspect, 0),
+    record_count: asInt(row.record_count, 0),
+    completeness: asInt(row.completeness, 0),
+    medicare_len: asInt(row.medicare_len, 0),
+    expiry_featured: String(row.expiry_best_date ?? '') !== '',
+    sources: loadSources
+      ? sourcesForPatient(db, row.patient_id, row.source_files)
+      : splitSources(row.source_files ?? ''),
+  };
+}
+
+/** Paginated, filtered, sorted slice of the index (complete rows only, expiry-featured first). */
 export function queryMedicarePatients(db: DatabaseType, q: MedicareQuery = {}): MedicareQueryResult {
-  const sort = q.sort && SORTABLE.has(q.sort) ? q.sort : 'patient_id';
+  const sort = q.sort && SORTABLE.has(q.sort) ? q.sort : 'expiry_best_date';
   const dir = q.dir === 'desc' ? 'desc' : 'asc';
   const limit = Math.min(Math.max(asInt(q.limit, 50), 1), MAX_LIMIT);
   const offset = Math.max(asInt(q.offset, 0), 0);
@@ -559,27 +655,19 @@ export function queryMedicarePatients(db: DatabaseType, q: MedicareQuery = {}): 
 
   const totalRow = db.prepare(`SELECT COUNT(*) AS n FROM medicare_patients ${sql}`).get(...params) as { n: number };
 
-  // NULLS LAST keeps blank values (missing DOB etc.) out of the way ascending.
+  // EXPIRY-FEATURED FIRST: rows with an in-window expiry lead, rows without an expiry
+  // are always last; the chosen sort (default expiry date, soonest first) orders within
+  // each group, with blanks pushed to the end of their own group.
   const rows = db
     .prepare(
       `SELECT * FROM medicare_patients ${sql}
-       ORDER BY (${sort} = '') ASC, ${sort} ${dir.toUpperCase()}, patient_id ASC
+       ${medicareOrderBy(sort, dir)}
        LIMIT ? OFFSET ?`,
     )
     .all(...params, limit, offset) as MedicareIndexRow[];
 
   return {
-    rows: rows.map((r) => ({
-      ...r,
-      medicare_valid: r.medicare_valid === null || r.medicare_valid === undefined ? '' : r.medicare_valid,
-      has_expiry: asInt(r.has_expiry, 0),
-      needs_review: asInt(r.needs_review, 0),
-      name_suspect: asInt(r.name_suspect, 0),
-      record_count: asInt(r.record_count, 0),
-      completeness: asInt(r.completeness, 0),
-      medicare_len: asInt(r.medicare_len, 0),
-      sources: splitSources(r.source_files ?? ''),
-    })),
+    rows: rows.map((r) => toMedicarePatient(db, r)),
     total: totalRow.n,
     limit,
     offset,
@@ -588,40 +676,44 @@ export function queryMedicarePatients(db: DatabaseType, q: MedicareQuery = {}): 
   };
 }
 
-/** Every matching row (no pagination) for CSV export. */
+/** Every matching complete row (no pagination) for CSV export, expiry-featured first. */
 export function allMedicarePatients(db: DatabaseType, q: MedicareQuery = {}): MedicarePatient[] {
-  const sort = q.sort && SORTABLE.has(q.sort) ? q.sort : 'patient_id';
+  const sort = q.sort && SORTABLE.has(q.sort) ? q.sort : 'expiry_best_date';
   const dir = q.dir === 'desc' ? 'desc' : 'asc';
   const { sql, params } = buildFilters(q);
   const rows = db
     .prepare(
       `SELECT * FROM medicare_patients ${sql}
-       ORDER BY (${sort} = '') ASC, ${sort} ${dir.toUpperCase()}, patient_id ASC
+       ${medicareOrderBy(sort, dir)}
        LIMIT ${MAX_LIMIT * 40}`,
     )
     .all(...params) as MedicareIndexRow[];
-  return rows.map((r) => ({
-    ...r,
-    medicare_valid: r.medicare_valid === null || r.medicare_valid === undefined ? '' : r.medicare_valid,
-    sources: splitSources(r.source_files ?? ''),
-  }));
+  return rows.map((r) => toMedicarePatient(db, r));
 }
 
-/** One patient plus the normalised source-file list. */
+/** One complete patient plus the normalised source-file list. Incomplete rows are not
+ *  exposed by id either: the tab only contains patients with Medicare number, DOB and name. */
 export function getMedicarePatient(db: DatabaseType, patientId: string): MedicarePatient | null {
   const row = db.prepare('SELECT * FROM medicare_patients WHERE patient_id = ?').get(patientId) as
     MedicareIndexRow | undefined;
-  if (!row) return null;
-  const sources = (
-    db
-      .prepare('SELECT source_file FROM medicare_patient_sources WHERE patient_id = ? ORDER BY source_file')
-      .all(patientId) as Array<{ source_file: string }>
-  ).map((r) => r.source_file);
-  return {
-    ...row,
-    medicare_valid: row.medicare_valid === null || row.medicare_valid === undefined ? '' : row.medicare_valid,
-    sources: sources.length ? sources : splitSources(row.source_files ?? ''),
-  };
+  if (!row || !isCompleteMedicareRow(row)) return null;
+  return toMedicarePatient(db, row, true);
+}
+
+/**
+ * Uniform random pick among VALID, COMPLETE Medicare patients: a Medicare number, a DOB, a
+ * usable full name and a checksum-verified Medicare number (`medicare_valid = 1`).
+ */
+export function getRandomValidMedicarePatient(db: DatabaseType): MedicarePatient | null {
+  const row = db
+    .prepare(
+      `SELECT * FROM medicare_patients
+       WHERE ${MEDICARE_COMPLETE_ROW_SQL} AND medicare_valid = 1
+       ORDER BY RANDOM() LIMIT 1`,
+    )
+    .get() as MedicareIndexRow | undefined;
+  if (!row || !isCompleteMedicareRow(row)) return null;
+  return toMedicarePatient(db, row, true);
 }
 
 export const MEDICARE_SORTABLE_COLUMNS = Array.from(SORTABLE);

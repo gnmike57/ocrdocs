@@ -488,6 +488,8 @@ export interface MedicarePatient {
   needs_review: number;
   name_suspect: number;
   completeness: number;
+  /** True when this complete patient carries an in-window expiry (featured first). */
+  expiry_featured?: boolean;
   sources: string[];
 }
 
@@ -506,6 +508,15 @@ export interface MedicareSummary {
   medicareUnverifiable: number;
   withoutMedicare: number;
   withExpiry: number;
+  /** Listed rows: complete patients (Medicare number + DOB + usable full name). */
+  completePatients: number;
+  completeWithExpiry: number;
+  completeWithoutExpiry: number;
+  completeVerified: number;
+  completeExpiringSoon: number;
+  completeExpired: number;
+  /** Archive patients excluded from the tab because a required fact is missing. */
+  excludedIncomplete: number;
   /**
    * Expiry counts are at MONTH granularity, matching the owner's MM/YY rule: the current
    * month is not "expired", and "expiring soon" means this month plus the next three.
