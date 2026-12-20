@@ -188,7 +188,7 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
           )}
         </div>
         {primary && (
-          <div className="w-full md:w-56 lg:w-72 shrink-0">
+          <div className="w-full md:w-64 lg:w-96 shrink-0">
             <div className="rounded-lg overflow-hidden border border-white/10 hover:border-cyan-500/50 transition-colors bg-black/60">
               <ZoomableImage
                 src={`/api/documents/${primary.documentId}/preview`}

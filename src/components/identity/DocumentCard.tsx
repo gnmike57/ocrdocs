@@ -90,7 +90,7 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
   return (
     <div className="neon-card rounded-xl p-4">
       <div className="flex flex-col sm:flex-row items-start gap-3">
-        <div className="w-full h-64 sm:w-56 sm:h-36 rounded-lg overflow-hidden border border-white/10 bg-black/50 flex items-center justify-center shrink-0">
+        <div className="w-full h-64 sm:w-72 sm:h-44 lg:w-80 lg:h-48 rounded-lg overflow-hidden border border-white/10 bg-black/50 flex items-center justify-center shrink-0">
           {previewable && !previewFailed ? (
             <ZoomableImage
               src={`/api/documents/${document.id}/thumb`}
@@ -99,7 +99,7 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
               alt={document.filename}
               caption={document.filename}
               className="block w-full h-full"
-              imgClassName="w-full h-full object-cover"
+              imgClassName="w-full h-full object-contain"
               onError={() => setPreviewFailed(true)}
             />
           ) : (
