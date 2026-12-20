@@ -44,6 +44,7 @@ import {
   queryMedicarePatients,
   allMedicarePatients,
   getMedicarePatient,
+  getRandomValidMedicarePatient,
   medicareIndexPath,
   MEDICARE_SORTABLE_COLUMNS,
   type MedicareQuery,
@@ -1666,6 +1667,17 @@ function parseMedicareQuery(query: Record<string, unknown>): MedicareQuery {
 
 app.get('/api/medicare/summary', (_req, res) => {
   res.json({ ...getMedicareSummary(db), sortableColumns: MEDICARE_SORTABLE_COLUMNS });
+});
+
+// Button "Choose random valid Medicare": a uniformly random patient that is complete
+// (Medicare number + DOB + usable full name) AND carries a checksum-verified Medicare
+// number. The response is the full patient row (incl. sources) so the UI can open it.
+app.get('/api/medicare/random-valid', (_req, res) => {
+  const patient = getRandomValidMedicarePatient(db);
+  if (!patient) {
+    return res.status(404).json({ error: 'No valid Medicare patient is available' });
+  }
+  return res.json(patient);
 });
 
 app.get('/api/medicare/patients', (req, res) => {

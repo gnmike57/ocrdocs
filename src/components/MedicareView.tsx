@@ -36,6 +36,7 @@ import {
   UserX,
   Copy,
   Check,
+  Shuffle,
 } from 'lucide-react';
 import type { MedicarePatient, MedicareQueryResponse, MedicareSummary } from '../types';
 // The owner's expiry rule, imported so the UI and the importer cannot disagree about
@@ -48,33 +49,24 @@ const PAGE_SIZES = [25, 50, 100, 200];
 
 interface Filters {
   q: string;
-  medicare_state: string;
-  name_status: string;
   expiry_state: string;
   sex: string;
   state: string;
-  needs_review: string;
 }
 
 const EMPTY_FILTERS: Filters = {
   q: '',
-  medicare_state: 'all',
-  name_status: 'all',
   expiry_state: 'all',
   sex: '',
   state: '',
-  needs_review: 'all',
 };
 
 function buildQuery(filters: Filters, sort: string, dir: string, limit: number, offset: number): string {
   const p = new URLSearchParams();
   if (filters.q.trim()) p.set('q', filters.q.trim());
-  if (filters.medicare_state !== 'all') p.set('medicare_state', filters.medicare_state);
-  if (filters.name_status !== 'all') p.set('name_status', filters.name_status);
   if (filters.expiry_state !== 'all') p.set('expiry_state', filters.expiry_state);
   if (filters.sex) p.set('sex', filters.sex);
   if (filters.state) p.set('state', filters.state);
-  if (filters.needs_review !== 'all') p.set('needs_review', filters.needs_review);
   p.set('sort', sort);
   p.set('dir', dir);
   p.set('limit', String(limit));
@@ -223,11 +215,13 @@ export const MedicareView: React.FC = () => {
   const [data, setData] = useState<MedicareQueryResponse | null>(null);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [searchInput, setSearchInput] = useState('');
-  const [sort, setSort] = useState('patient_id');
+  // Default ordering: expiry-featured rows first (soonest expiry first), no-expiry last.
+  const [sort, setSort] = useState('expiry_best_date');
   const [dir, setDir] = useState<'asc' | 'desc'>('asc');
   const [limit, setLimit] = useState(50);
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [randomLoading, setRandomLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<MedicarePatient | null>(null);
   const [copied, setCopied] = useState('');
@@ -324,6 +318,23 @@ export const MedicareView: React.FC = () => {
     }
   };
 
+  /** Button "Choose random valid Medicare": pick a random complete, checksum-verified
+   *  patient server-side and open their detail view. */
+  const chooseRandomValid = useCallback(async () => {
+    setRandomLoading(true);
+    try {
+      const res = await fetch('/api/medicare/random-valid', { cache: 'no-store' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      setSelected(body as MedicarePatient);
+      setError(null);
+    } catch (err) {
+      setError(errorMessage(err) || 'Failed to choose a random valid Medicare patient');
+    } finally {
+      setRandomLoading(false);
+    }
+  }, []);
+
   const sexOptions = useMemo(() => Object.keys(summary?.sexBreakdown ?? {}).filter((k) => k !== '(blank)'), [summary]);
   const stateOptions = useMemo(
     () => Object.keys(summary?.stateBreakdown ?? {}).filter((k) => k !== '(blank)'),
@@ -350,6 +361,8 @@ export const MedicareView: React.FC = () => {
       </button>
     </th>
   );
+
+  const selectedExpiry = selected ? displayExpiry(selected.expiry_best_date) : '';
 
   if (selected) {
     return (
@@ -401,6 +414,35 @@ export const MedicareView: React.FC = () => {
                 )}
               </div>
             </div>
+
+            {selectedExpiry && (
+              <div
+                data-testid="medicare-correlated-expiry"
+                className="mt-4 rounded-lg border border-amber-400/50 bg-amber-950/20 p-3"
+              >
+                <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono font-bold uppercase tracking-widest text-amber-300">
+                  <ShieldCheck className="w-3.5 h-3.5" /> Correlated expiry — name, DOB &amp; Medicare
+                </div>
+                <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1.5 mt-2 text-xs font-mono">
+                  <div className="min-w-0">
+                    <div className="text-[9px] uppercase tracking-widest text-slate-500">Name</div>
+                    <div className="text-slate-100 break-words">{selected.name_display || selected.full_name}</div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[9px] uppercase tracking-widest text-slate-500">DOB</div>
+                    <div className="text-slate-200">{selected.dob_iso || '—'}</div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[9px] uppercase tracking-widest text-slate-500">Medicare</div>
+                    <div className="text-cyan-200">{selected.medicare_number || '—'}</div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[9px] uppercase tracking-widest text-slate-500">Expiry</div>
+                    <div className="text-amber-300">{selectedExpiry}</div>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-5 border-t border-matrix-500/10">
               <StatCard label="Medicare" value={selected.medicare_number || '—'} tone="cyan" />
@@ -498,15 +540,28 @@ export const MedicareView: React.FC = () => {
               Medicare Index
             </h1>
             <p className="text-[11px] sm:text-sm text-slate-400 mt-2 max-w-3xl font-mono leading-relaxed">
-              Every deduplicated patient found across the archive, with their Medicare number, checksum verdict, expiry
-              and the source documents behind each value. Checksum failures and unverified names are flagged rather than
-              hidden. The one exception is the expiry: only an <span className="text-cyan-300">MM/YY or MM/YYYY</span>{' '}
-              date between <span className="text-cyan-300">09/2026 and 09/2031</span> is accepted, and every other
-              detected expiry is cleared as incorrect — the rejected count is shown above, the values are not.
+              Only patients that carry <span className="text-cyan-300">all of a Medicare number, a DOB and a full name</span>{' '}
+              are listed; incomplete archive rows are excluded. Patients with a correlated{' '}
+              <span className="text-cyan-300">expiry</span> are featured first (soonest expiry first) with their name and
+              DOB shown alongside, and patients without an expiry are listed last. Only an{' '}
+              <span className="text-cyan-300">MM/YY or MM/YYYY</span> date between{' '}
+              <span className="text-cyan-300">09/2026 and 09/2031</span> is accepted; every other detected expiry is
+              cleared as incorrect — the rejected count is shown above, the values are not.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              data-testid="medicare-random-valid"
+              onClick={() => void chooseRandomValid()}
+              disabled={randomLoading}
+              className="inline-flex min-h-10 flex-1 sm:flex-none items-center justify-center gap-1.5 px-3.5 py-2 text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider text-amber-300 bg-black/50 hover:bg-amber-950/40 border border-amber-500/30 rounded-lg transition-colors disabled:opacity-50"
+              title="Pick a random complete, checksum-verified Medicare patient and open their details"
+            >
+              <Shuffle className={`w-3.5 h-3.5 ${randomLoading ? 'animate-spin' : ''}`} />
+              Choose random valid Medicare
+            </button>
             <button
               onClick={() => {
                 loadSummary();
@@ -582,39 +637,15 @@ export const MedicareView: React.FC = () => {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-            <FilterSelect
-              label="Medicare"
-              value={filters.medicare_state}
-              onChange={(v) => setFilter({ medicare_state: v })}
-              options={[
-                ['all', 'All'],
-                ['verified', 'Checksum verified'],
-                ['failed', 'Checksum failed'],
-                ['unverifiable', 'Unverifiable'],
-                ['absent', 'No number'],
-              ]}
-            />
-            <FilterSelect
-              label="Name quality"
-              value={filters.name_status}
-              onChange={(v) => setFilter({ name_status: v })}
-              options={[
-                ['all', 'All'],
-                ['ok', 'Usable name'],
-                ['suspect', 'Suspect (prose)'],
-                ['form_label', 'Form label only'],
-                ['missing', 'No name captured'],
-              ]}
-            />
+          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-3 gap-2">
             <FilterSelect
               label="Expiry"
               value={filters.expiry_state}
               onChange={(v) => setFilter({ expiry_state: v })}
               options={[
-                ['all', 'All'],
-                ['with', 'Has expiry (in window)'],
-                ['without', 'No valid expiry'],
+                ['all', 'All (expiry featured first)'],
+                ['with', 'Has expiry (featured first)'],
+                ['without', 'No expiry (shown last)'],
                 ['expiring_soon', 'Expiring ≤ 3 months'],
                 ['expired', 'Already expired'],
               ]}
@@ -634,54 +665,53 @@ export const MedicareView: React.FC = () => {
           </div>
         </div>
 
-        {/* Stats */}
+        {/* Stats — counts for the listed population (complete rows) plus exclusion context. */}
         {summary && (
-          <div className="relative grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-8 gap-2 sm:gap-3 mt-4 sm:mt-5 pt-4 sm:pt-5 border-t border-matrix-500/10">
-            <StatCard label="Patients" value={summary.patients} hint="Deduplicated people in the index" />
+          <div className="relative grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2 sm:gap-3 mt-4 sm:mt-5 pt-4 sm:pt-5 border-t border-matrix-500/10">
             <StatCard
-              label="With Medicare"
-              value={`${summary.withMedicare}`}
+              label="Listed patients"
+              value={summary.completePatients}
+              hint={`${summary.patients} total in archive · ${summary.excludedIncomplete} excluded for missing Medicare number, DOB or full name`}
+            />
+            <StatCard
+              label="With expiry"
+              value={summary.completeWithExpiry}
+              tone="amber"
+              hint="Complete patients with a correlated in-window expiry — featured first with name and DOB"
+              active={filters.expiry_state === 'with'}
+              onClick={() => setFilter({ expiry_state: filters.expiry_state === 'with' ? 'all' : 'with' })}
+            />
+            <StatCard
+              label="No expiry"
+              value={summary.completeWithoutExpiry}
               tone="cyan"
-              hint={`${summary.distinctMedicareNumbers} distinct numbers`}
+              hint="Complete patients with no in-window expiry — shown last"
+              active={filters.expiry_state === 'without'}
+              onClick={() => setFilter({ expiry_state: filters.expiry_state === 'without' ? 'all' : 'without' })}
             />
             <StatCard
               label="Verified"
-              value={summary.medicareVerified}
+              value={summary.completeVerified}
               tone="matrix"
-              hint="Passed the Australian Medicare mod-10 checksum"
-              active={filters.medicare_state === 'verified'}
-              onClick={() => setFilter({ medicare_state: filters.medicare_state === 'verified' ? 'all' : 'verified' })}
-            />
-            <StatCard
-              label="Checksum failed"
-              value={summary.medicareFailed}
-              tone="rose"
-              hint="Digits are probably an OCR misread"
-              active={filters.medicare_state === 'failed'}
-              onClick={() => setFilter({ medicare_state: filters.medicare_state === 'failed' ? 'all' : 'failed' })}
-            />
-            <StatCard
-              label="No Medicare"
-              value={summary.withoutMedicare}
-              hint="Patient identified without a Medicare number"
-              active={filters.medicare_state === 'absent'}
-              onClick={() => setFilter({ medicare_state: filters.medicare_state === 'absent' ? 'all' : 'absent' })}
+              hint="Complete patients whose Medicare number passed the Australian mod-10 checksum"
             />
             <StatCard
               label="Expiring ≤3mo"
-              value={summary.expiringSoon}
+              value={summary.completeExpiringSoon}
               tone="amber"
-              hint="Card expires this month or within the next three (month granularity)"
+              hint="Complete patients whose card expires this month or within the next three (month granularity)"
               active={filters.expiry_state === 'expiring_soon'}
               onClick={() =>
                 setFilter({ expiry_state: filters.expiry_state === 'expiring_soon' ? 'all' : 'expiring_soon' })
               }
             />
             <StatCard
-              label="Expiry in window"
-              value={summary.expiryCensus?.valid ?? 0}
-              tone="cyan"
-              hint="MM/YY or MM/YYYY between 09/2026 and 09/2031"
+              label="Expired"
+              value={summary.completeExpired}
+              tone="rose"
+              hint="Complete patients whose expiry month has already passed"
+              active={filters.expiry_state === 'expired'}
+              onClick={() => setFilter({ expiry_state: filters.expiry_state === 'expired' ? 'all' : 'expired' })}
             />
             {/* Rejected detections are cleared and never displayed; only the count remains,
                 so the operator can see how strict the rule is without seeing bad values. */}
@@ -692,12 +722,10 @@ export const MedicareView: React.FC = () => {
               hint="Outside 09/2026-09/2031 or malformed — cleared, never shown"
             />
             <StatCard
-              label="Needs review"
-              value={summary.needsReview}
+              label="Excluded incomplete"
+              value={summary.excludedIncomplete}
               tone="fuchsia"
-              hint="Unverified name or failed checksum"
-              active={filters.needs_review === 'only'}
-              onClick={() => setFilter({ needs_review: filters.needs_review === 'only' ? 'all' : 'only' })}
+              hint="Archive rows missing a Medicare number, DOB or full name — not listed on this tab"
             />
           </div>
         )}
@@ -759,17 +787,36 @@ export const MedicareView: React.FC = () => {
                   </td>
                 </tr>
               )}
-              {rows.map((row) => (
+              {rows.map((row) => {
+                const expiryFeatured = row.expiry_featured ?? (displayExpiry(row.expiry_best_date) !== '');
+                return (
                 <tr
                   key={row.patient_id}
+                  data-testid="medicare-row"
+                  data-expiry-featured={expiryFeatured ? 'true' : 'false'}
                   onClick={() => setSelected(row)}
-                  className="cursor-pointer hover:bg-white/[0.03] transition-colors"
+                  className={`cursor-pointer transition-colors ${
+                    expiryFeatured
+                      ? 'bg-cyan-950/15 hover:bg-cyan-950/25 border-l-2 border-l-amber-400/70'
+                      : 'hover:bg-white/[0.03]'
+                  }`}
                 >
                   <td className="px-2.5 py-2 text-[11px] font-mono text-slate-500 whitespace-nowrap">
                     {row.patient_id}
                   </td>
                   <td className="px-2.5 py-2 text-xs font-mono">
-                    <NameCell row={row} />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <NameCell row={row} />
+                      {expiryFeatured && (
+                        <span
+                          data-testid="expiry-featured-badge"
+                          className="inline-flex items-center px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded"
+                          title="Has a correlated expiry — featured first with name and DOB"
+                        >
+                          featured expiry
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="px-2.5 py-2 text-xs font-mono whitespace-nowrap">
                     <div className="flex items-center gap-2">
@@ -803,7 +850,8 @@ export const MedicareView: React.FC = () => {
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

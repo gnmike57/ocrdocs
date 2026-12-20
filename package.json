@@ -21,7 +21,7 @@
     "test:worker": "node --test --test-timeout=30000 tests/stage7TestIntegrity.test.mjs",
     "test:browser": "node --test --test-timeout=30000 tests/browser/suiteContract.test.mjs",
     "test:deployment": "node --test --test-timeout=30000 tests/deployment/suiteContract.test.mjs tests/deployment/autoUpdateContract.test.mjs",
-    "test:layout": "node --test --test-timeout=30000 tests/layoutGate.test.mjs tests/rearLinking.test.mjs",
+    "test:layout": "node --test --test-timeout=30000 tests/layoutGate.test.mjs tests/rearLinking.test.mjs tests/medicareTab.test.mjs",
     "test:all": "npm run test:unit && npm run test:integration && npm run test:worker && npm run test:browser && npm run test:deployment && npm run test:layout",
     "test:python": "python -m pytest tests/python -q",
     "audit:live": "node scripts/live_dom_audit.mjs"
