@@ -63,6 +63,37 @@ CLIP_MODEL_DEFAULT = "openai/clip-vit-base-patch32"
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 LICENCE_FIELDS = {"drivers_licence_number", "licence_state", "licence_expiry", "card_number_masked"}
 
+# Evidence read from the rear card crop itself. Used by the server's
+# `placeRears` to link a rear card to the front licence / profile it belongs
+# to (full expiry, the big `MM-YY` month/year mark, licence/card number and
+# any name fragments printed on the back). All fields nullable; the model is
+# told to answer null rather than guess.
+REAR_EVIDENCE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "expiryFull": {"type": ["string", "null"], "description": "Full printed expiry date, e.g. 03-03-1999 or 03/03/1999, or null"},
+        "expiryMonth": {"type": ["integer", "null"], "minimum": 1, "maximum": 12},
+        "expiryYear": {"type": ["integer", "null"], "description": "Four-digit expiry year, e.g. 1999, or null"},
+        "licenceNumber": {"type": ["string", "null"], "description": "Licence number printed on the card, or null"},
+        "cardNumber": {"type": ["string", "null"], "description": "Card number printed on the card if distinct, or null"},
+        "familyName": {"type": ["string", "null"]},
+        "givenName": {"type": ["string", "null"]},
+        "dob": {"type": ["string", "null"], "description": "DOB printed on the card, or null"},
+        "state": {"type": ["string", "null"], "description": "Issuing state, e.g. VIC, or null"},
+    },
+    "required": [
+        "expiryFull",
+        "expiryMonth",
+        "expiryYear",
+        "licenceNumber",
+        "cardNumber",
+        "familyName",
+        "givenName",
+        "dob",
+        "state",
+    ],
+}
+
 REAR_PROMPTS = [
     "a scan or photo of the back of a Victorian driver licence card, with no portrait, conditions, expiry date and a barcode",
     "the reverse side of an Australian driving licence, with large black number groups, CARRY LICENCE WHEN DRIVING, an address-change notice and a barcode",
@@ -106,6 +137,7 @@ VISION_SCHEMA = {
             "minItems": 4,
             "maxItems": 4,
         },
+        "evidence": REAR_EVIDENCE_SCHEMA,
     },
     "required": [
         "category",
@@ -115,9 +147,12 @@ VISION_SCHEMA = {
         "confidence",
         "front_bbox",
         "rear_bbox",
+        "evidence",
     ],
 }
-VISION_PROMPT = """Decide whether the page visibly contains a physical Australian driver-licence CARD, and which side. Default to not_licence. Blank pages, architectural plans, contracts, bleed-through, and documents that merely use the word licence are not_licence. A front_licence must show the actual card and a visible human portrait. A rear_licence must show the actual card, have no portrait, and show printed rear information such as CONDITIONS, CARRY LICENCE WHEN DRIVING, grouped large numbers, expiry, barcode, or change-of-address instructions. Set rear_text_visible only when those marks are visibly printed on the card, not guessed from faint show-through. mixed_licences means distinct actual front and rear cards are both visible. Return tight xyxy boxes normalized 0..1000; null when absent."""
+VISION_PROMPT = """Decide whether the page visibly contains a physical Australian driver-licence CARD, and which side. Default to not_licence. Blank pages, architectural plans, contracts, bleed-through, and documents that merely use the word licence are not_licence. A front_licence must show the actual card and a visible human portrait. A rear_licence must show the actual card, have no portrait, and show printed rear information such as CONDITIONS, CARRY LICENCE WHEN DRIVING, grouped large numbers, expiry, barcode, or change-of-address instructions. Set rear_text_visible only when those marks are visibly printed on the card, not guessed from faint show-through. mixed_licences means distinct actual front and rear cards are both visible. Return tight xyxy boxes normalized 0..1000; null when absent.
+
+Then read evidence from the REAR card only (never from any front card on the same page). Find the big expiry marking that Australian licence backs print prominently as month and two-digit year (e.g. `03-99` = March 1999): put the month and four-digit year in expiryMonth/expiryYear, or null if illegible. If a full date expiry is printed, put it in expiryFull (or null). Copy any licence number, card number, family name, given name, date of birth or state printed on the rear card into the matching field, or null when not visible. Never guess a digit that is not clearly printed."""
 
 
 def log(message: str) -> None:
@@ -507,7 +542,7 @@ def ask_vision(image: Image.Image, args: argparse.Namespace) -> dict:
     body = {
         "model": args.vision_model,
         "temperature": 0,
-        "max_tokens": 120,
+        "max_tokens": 500,
         "chat_template_kwargs": {"enable_thinking": False},
         "response_format": {
             "type": "json_schema",
@@ -573,6 +608,63 @@ def crop_bbox(image: Image.Image, bbox: Sequence[float]) -> Image.Image:
     return image.crop((left, top, right, bottom))
 
 
+def normalise_evidence(raw: Any) -> Dict[str, Any]:
+    """Clean the model's rear-card evidence: valid months/years only, no guesses.
+
+    Mirrors server/services/rearLicenceEvidence.ts so the sidecar never carries
+    an impossible month or a value the server would drop anyway.
+    """
+    out: Dict[str, Any] = {}
+    if not isinstance(raw, dict):
+        return out
+
+    def text(key: str, limit: int = 80) -> Optional[str]:
+        value = raw.get(key)
+        if isinstance(value, str):
+            cleaned = " ".join(value.split()).strip()
+            if cleaned and cleaned.lower() not in {"null", "none", "n/a", "unknown"}:
+                return cleaned[:limit]
+        return None
+
+    def as_int(value: Any) -> Optional[int]:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str) and value.strip().isdigit():
+            return int(value.strip())
+        return None
+
+    expiry_full = text("expiryFull", 40)
+    if expiry_full:
+        out["expiryFull"] = expiry_full
+    month = as_int(raw.get("expiryMonth"))
+    year = as_int(raw.get("expiryYear"))
+    if month is not None and 1 <= month <= 12:
+        out["expiryMonth"] = month
+    if year is not None:
+        if 0 <= year <= 99:
+            year = 2000 + year if year < 30 else 1900 + year
+        if 1900 <= year <= 2100:
+            out["expiryYear"] = year
+    if ("expiryMonth" in out) != ("expiryYear" in out):
+        # A half-read month/year is not evidence: drop both rather than guess.
+        out.pop("expiryMonth", None)
+        out.pop("expiryYear", None)
+    for key, limit in (
+        ("licenceNumber", 40),
+        ("cardNumber", 40),
+        ("familyName", 60),
+        ("givenName", 60),
+        ("dob", 40),
+        ("state", 12),
+    ):
+        value = text(key, limit)
+        if value:
+            out[key] = value
+    return out
+
+
 def output_stem(row: dict) -> str:
     source = Path(row["file"])
     page = int(row.get("page") or 1)
@@ -631,6 +723,7 @@ def verify_candidate(row: dict, args: argparse.Namespace) -> dict:
         elif plausible_rear and has_card and confidence >= args.min_vision_confidence:
             # Keep an uncertain/obscured but real card for manual review rather than silently losing it.
             decision = "review"
+        evidence = normalise_evidence(result.get("evidence"))
         base.update(
             {
                 "decision": decision,
@@ -642,6 +735,7 @@ def verify_candidate(row: dict, args: argparse.Namespace) -> dict:
                 "vision_confidence": round(confidence, 6),
                 "rear_bbox": bbox,
                 "front_bbox": valid_bbox(result.get("front_bbox")),
+                "evidence": evidence,
             }
         )
         if decision in {"confirmed", "review"}:

@@ -415,6 +415,10 @@ def main() -> int:
             "bbox": row.get("rear_bbox") if isinstance(row.get("rear_bbox"), list) else [],
             "modelDecision": decision,
             "modelConfidence": row.get("vision_confidence"),
+            # Evidence read from the rear card CROP itself (expiry, big MM-YY
+            # mark, licence/card number, name fragments). Optional: rows from
+            # an older scan have none and keep matching on whole-page OCR.
+            "extractedFields": row.get("evidence") if isinstance(row.get("evidence"), dict) else None,
         }
         records.append(record)
         provenance.append({**record, "sourcePath": str(source), "sourceSha256": source_hash})

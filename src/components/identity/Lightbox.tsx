@@ -15,7 +15,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
+import { X, ZoomIn, ZoomOut, Maximize2, RotateCw } from 'lucide-react';
 
 interface ZoomableImageProps {
   src: string;
@@ -52,6 +52,7 @@ export const ZoomableImage: React.FC<ZoomableImageProps> = ({
   // natural pixel width (1 = 1:1).
   const [zoom, setZoom] = useState<number | null>(null);
   const [naturalW, setNaturalW] = useState(0);
+  const [rotated, setRotated] = useState(false);
 
   useEffect(() => {
     setCurrent(src);
@@ -60,6 +61,7 @@ export const ZoomableImage: React.FC<ZoomableImageProps> = ({
   const openLightbox = () => {
     setFull(fullSrc || current);
     setZoom(null);
+    setRotated(false);
     setOpen(true);
   };
 
@@ -93,6 +95,7 @@ export const ZoomableImage: React.FC<ZoomableImageProps> = ({
       if (e.key === '+' || e.key === '=') setZoom((z) => Math.min(6, (z ?? 1) * 1.5));
       if (e.key === '-') setZoom((z) => (z === null ? z : Math.max(0.25, z / 1.5)));
       if (e.key === '0') setZoom(null);
+      if (e.key === 'r' || e.key === 'R') setRotated((v) => !v);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -130,6 +133,7 @@ export const ZoomableImage: React.FC<ZoomableImageProps> = ({
                   alt={alt}
                   onLoad={(e) => setNaturalW(e.currentTarget.naturalWidth)}
                   onError={onFullError}
+                  style={rotated ? { transform: 'rotate(90deg)' } : undefined}
                   className="max-w-[94vw] max-h-[86vh] w-auto h-auto object-contain rounded-lg border border-white/10 bg-black"
                 />
               ) : (
@@ -144,6 +148,7 @@ export const ZoomableImage: React.FC<ZoomableImageProps> = ({
                       maxWidth: 'none',
                       maxHeight: 'none',
                       height: 'auto',
+                      ...(rotated ? { transform: 'rotate(90deg)' } : {}),
                     }}
                     className="block"
                   />
@@ -187,6 +192,17 @@ export const ZoomableImage: React.FC<ZoomableImageProps> = ({
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
                   Fit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRotated((v) => !v)}
+                  title="Rotate 90° (R)"
+                  className={`inline-flex items-center gap-1 px-2 py-1.5 rounded bg-black/70 border text-[10px] font-mono font-bold uppercase tracking-wider transition-colors ${
+                    rotated ? 'border-cyan-500/60 text-cyan-300' : 'border-white/15 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  90°
                 </button>
                 {zoom !== null && (
                   <span className="text-[10px] font-mono text-slate-400 px-1">{Math.round(zoom * 100)}%</span>

@@ -68,7 +68,12 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
   const [previewFailed, setPreviewFailed] = useState(false);
   // PDFs get a preview too: the server renders a cached high-res first page
   // via /preview, and most also already carry a worker thumbnail at /thumb.
-  const previewable = !!document.mime_type?.startsWith('image/') || document.mime_type === 'application/pdf';
+  // .docx files preview their largest embedded image when the package has
+  // one; a text-only/broken package 404s and degrades to the explicit tile.
+  const previewable =
+    !!document.mime_type?.startsWith('image/') ||
+    document.mime_type === 'application/pdf' ||
+    document.mime_type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
   const reprocess = async () => {
     setReprocessing(true);

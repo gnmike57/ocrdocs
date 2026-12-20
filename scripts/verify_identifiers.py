@@ -58,6 +58,7 @@ if hasattr(sys.stdout, "reconfigure"):
 IDENTIFIER_FIELDS = {
     "passport": {"passport_details"},
     "licence": {"drivers_licence_number", "drivers_licence"},
+    "licence_card": {"licence_card_number"},
     "medicare": {"medicare_number"},
     "card": {"card_number_masked"},
 }
@@ -76,6 +77,9 @@ LICENCE_LETTER_BUDGET = 2
 MEDICARE_RE = re.compile(r"^[2-6]\d{9,10}$")
 # Masked/tokenised payment-card PAN: 12-19 chars of digits and mask chars, with >=1 digit.
 CARD_MASKED_RE = re.compile(r"^(?=.*\d)[0-9X*]{12,19}$")
+# Driver-licence CARD number printed on the back (e.g. D0736379): 5-16 alphanumerics,
+# at least one digit, no mask chars. Mirrors server/services/identifierKey.ts.
+LICENCE_CARD_RE = re.compile(r"^(?=.*\d)[A-Z0-9]{6,16}$")
 
 
 def strip_country(value: str) -> str:
@@ -108,6 +112,8 @@ def format_ok(kind: str, canonical: str) -> bool:
             return False
         letters = sum(1 for ch in canonical if ch.isalpha())
         return letters <= LICENCE_LETTER_BUDGET and any(ch.isdigit() for ch in canonical)
+    if kind == "licence_card":
+        return bool(LICENCE_CARD_RE.match(canonical))
     if kind == "medicare":
         return bool(MEDICARE_RE.match(canonical))
     if kind == "card":
