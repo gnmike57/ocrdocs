@@ -268,6 +268,11 @@ test('identity detail page layout gate (SSR, synthetic fixtures)', async (t) => 
 
     assert.equal(countOccurrences(html, 'data-testid="key-identifier"'), keyIds.length);
     assert.equal(countOccurrences(html, 'data-testid="copy-identifier"'), keyIds.length);
+    assert.equal(countOccurrences(html, 'data-testid="compare-identifier"'), keyIds.length);
+    assert.ok(
+      !html.includes('data-testid="compare-lightbox"'),
+      'compare dialog should only render when opened, not in the closed SSR panel',
+    );
 
     const stripStart = html.indexOf('data-testid="sticky-key-strip"');
     assert.ok(stripStart >= 0, 'sticky-key-strip should render when identifiers exist');
