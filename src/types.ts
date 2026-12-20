@@ -299,7 +299,7 @@ export interface KeyIdentifier {
   /** How many distinct source documents produced this same canonical value. */
   sourceCount: number;
   /** The exact source files, so the value can be traced back and eyeballed. */
-  sources: Array<{ documentId: string; filename: string }>;
+  sources: Array<{ documentId: string; filename: string; mimeType?: string }>;
 }
 
 /** The credit score the identity page promotes to a top-level heading. */
