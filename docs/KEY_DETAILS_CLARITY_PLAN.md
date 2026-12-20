@@ -275,30 +275,44 @@ captures, 0 horizontal overflow**).
 5. **Truncated filenames/names** on profiles and the identities list now carry
    `title` attributes so the full value is visible on hover.
 
-### 8. Remaining known weak points (out of scope for this pass)
+### 8. Remaining weak points — follow-up status (see `REAR_LICENCE_LINKING_AND_CLARITY_PLAN.md`)
 
-- **Licence card number** is still a boolean (`licencesRead.card` / "LICENCE +
-  CARD READ" badge) rather than a separately stored value; the rear-card crops
-  themselves are already rendered at 435 × 274 from 1800 px originals in the
-  Rear Licence Evidence section (only shown when present). Extracting the card
-  number into its own field needs an extraction-schema change.
-- **41 profiles have no identifier on file** — verified aggregate: all 41 have
-  extracted documents, but none has a real passport/licence/Medicare/card value
-  (the identifier-like field names present are digit-less placeholders such as
-  "N/A", TFNs, expiry/state fields or credit limits). They now show the explicit
-  no-identifier state linking to Source Documents; recovering a number requires
-  re-OCR of those documents upstream.
-- **One `.docx`-only licence record** has no inline image preview; it shows the
-  explicit "Open source file" tile. Office-document conversion is not installed
-  on the GX10 image.
-- **Very large profiles** (e.g. 51 documents) still produce long pages (max
-  height 22,811 px); collapsible document groups / pagination would help.
-- **P2 workflow extras** (sticky key-details strip, automatic bbox crop of the
-  front identifier, side-by-side compare) and the P3 layout regression gate in
-  `tests/` are not implemented yet.
-- **Upstream data quality** remains the larger constraint: 5,109 failed
-  documents, 11,034 unassigned documents, 163 critical values flagged invalid.
-- **GitHub push is unavailable from this machine**: `git@github.com` is denied
-  by SSH key and HTTPS is denied for `gnmike57` on `ttfwap-lang/ocrdocs` (403).
-  The commits are on `/home/nick/ocrdocs-push.git` and deployed on the GX10;
-  local `main` contains the merged history but its `origin/main` push failed.
+Updated 2026-12-21 after the follow-up pass (builds `38d5480` → `95e7239`).
+
+- **Licence card number — schema + promotion done, live data still sparse.**
+  `licence_card_number` ("Driver Licence Card Number", field #92) is now in the
+  catalogue and `keyIdentifiersFor` promotes it as the `licence_card` kind
+  (tier rules unchanged; unit-tested). `scripts/backfill_licence_card.py`
+  scans the 72 sidecar rows safely: **53 single-value cells are skipped**
+  because they are the licence number itself; **1 multi-value cell** was safely
+  split and its `Driver Licence Card Number` row written. That document is
+  currently unassigned, so no profile shows a card-number panel yet; the VLM
+  evidence schema (`cardNumber`) is ready for a fresh rear-crop scan to
+  populate more.
+- **41 profiles with no identifier** — unchanged; all 41 have extracted
+  documents whose identifier-like fields are digit-less placeholders / TFNs /
+  expiry / state / credit limits. The explicit no-identifier state with a jump
+  link remains.
+- **`.docx` preview** — fixed for packages with embedded media: `/preview`
+  serves the largest `word/media/*` image (124 of 157 docx have media; live
+  probe: 200 `image/jpeg`; text-only/broken package: clean 404 → labelled
+  tile). The one `.docx`-only licence record remains the labelled-tile case.
+- **Very large profiles** — collapsible document groups (first group open,
+  rest collapsed, 6 cards + "Show all") and a 24-field breakdown cap + "Show
+  all" are implemented and verified live; sticky key-details strip and
+  lightbox 90° rotate added. Measured page-height reduction: see
+  `REAR_LICENCE_LINKING_AND_CLARITY_PLAN.md` §3.
+- **P2 workflow extras** — sticky key-details strip, collapsible groups,
+  breakdown cap and lightbox rotate done; automatic bbox crop of the front
+  identifier and side-by-side compare remain open.
+- **P3 layout regression gate** — implemented as `tests/layoutGate.test.mjs`
+  (SSR synthetic-fixture gate, 7 tests) wired into `npm run test:layout` and
+  `test:all`.
+- **Upstream data quality** — triaged with `scripts/triage_failed_docs.py`
+  (`docs/FAILED_DOC_TRIAGE.md`): 94% of the 5,109 failed documents are
+  no-text/photo junk; **289 (5.7%) are decode-recoverable** (truncated/corrupt
+  JPEG/PNG/WebP), ~222 of them truncated-tail re-savable. 11,034 unassigned
+  extracted documents and 163 critical invalid values remain.
+- **GitHub push** — still blocked by permissions (`git@github.com` SSH denied;
+  HTTPS 403 for `gnmike57` on `ttfwap-lang/ocrdocs`). Every commit is on the
+  GX10 deploy repo `/home/nick/ocrdocs-push.git` and merged into local `main`.

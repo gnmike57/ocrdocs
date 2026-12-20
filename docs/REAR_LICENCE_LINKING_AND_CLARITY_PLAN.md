@@ -1,9 +1,10 @@
 # Rear-licence linking and clarity follow-ups — comprehensive plan
 
-**Status:** implemented in phases and deployed on the GX10, 2026-12-21.
-Rear evidence/linking + docx media preview + sticky strip/collapsible groups
-live on build `1825d97`; licence-card-number promotion, failed-document triage
-and the SSR layout gate follow in the next build (see §3).
+**Status:** implemented and deployed on the GX10, 2026-12-21.
+Final build `95e7239` carries rear evidence/linking, docx media preview,
+sticky strip/collapsible groups/breakdown cap/lightbox rotate,
+licence-card-number kind + field schema + safe backfill, the SSR layout gate
+and failed-document triage (see the implementation log below and §3).
 **Baseline:** `ocr.local` (GX10, `192.168.1.229`), build `e0606d9`, 136 live profiles
 **Scope:** every remaining item in `docs/KEY_DETAILS_CLARITY_PLAN.md` §8 plus the
 right-hand side of the request: **connect each rear-licence image to its front
@@ -20,6 +21,7 @@ dates, filenames or field values appear in this plan, tests, logs or commits.
 | `38d5480` | `rearLicenceEvidence.ts` parser/normaliser; `RearLicenceEvidence.evidence`; `placeRears` rewritten: expiry full date (`expiry_date`/`expiry_and_name`), big `MM-YY` month/year (`expiry_month_year` / `expiry_month_year_and_name`), rear card evidence wins over page OCR, `name_only` demoted to `needs_review` + candidate hints (never placed), `assignmentEvidence`/`assignmentReason`; queue sorts by expiry month/year then birth month/year; RearLicenceGrid shows link basis | `tests/rearLinking.test.mjs`, `tests/identityConsolidationApi.test.mjs`, `tests/rearLicenceService.test.mjs`; live API |
 | `505ebbf` | VLM `evidence` schema + `normalise_evidence` in `extract_rear_licences.py`; `extractedFields` on sidecar rows (`attach_rear_licences.py`); `scripts/backfill_rear_evidence.py`; backfill applied to the 72 live rows (52 gained `expiryFull`, 3 unparsed, 17 absent, 2 failed extraction) | dry-run + `--apply` on GX10 (backup written); live API shows evidence fields |
 | `1825d97` | **Root-cause fix**: `LICENCE_EXPIRY_FIELD` was missing from the set-based `getLatestSnapshot` field list, so `own.expiry` was always `''` and the expiry ladder never fired. Compact `YYYYMMDD` accepted in `parseFullDate`. `.docx` preview via largest `word/media/*` image (live: media docx → 200 image/jpeg; text-only/broken → 404). Sticky key-details strip, collapsible document groups (first open, others collapsed, 6 + Show all), breakdown cap (24 + Show all), lightbox 90° rotate | `tests/rearLinking.test.mjs`; live UI probe (sticky sticks, doc-group toggle works, breakdown toggle works, rear basis label renders, rotate present, 0 page errors); live docx preview probe; live API measurement |
+| `95e7239` | **C1**: `licence_card_number` field (number 92, name 'Driver Licence Card Number') + `licence_card` identifier kind in TS + Python verifier parity; `scripts/backfill_licence_card.py` (tightened after auditing the 72 rows: 53 single-value cells skipped because they are the licence number itself; 1 safe multi-value cell written; 0 overwrites). **C5**: `tests/layoutGate.test.mjs` SSR layout gate (7 assertions) + `test:layout` script wired into `test:all`. **C6**: `scripts/triage_failed_docs.py` + `docs/FAILED_DOC_TRIAGE.md` (289 recoverable failed docs, 94% junk/no-text) | `tests/bankFields.test.mjs` (92 app fields / 101 total), `tests/identifierKey.test.mjs`, `tests/layoutGate.test.mjs`, `tests/rearLinking.test.mjs`, `tests/identityConsolidationApi.test.mjs` all pass; `tsc --noEmit` clean; backfill dry-run/apply on GX10; triage script live run; live API measurement |
 
 **Measured live after build `1825d97`** (aggregate, 72 sidecar rows, 136 profiles):
 
@@ -371,20 +373,65 @@ Add to `tests/identityConsolidationApi.test.mjs` (or a new
 
 ---
 
-## 3. Measured after-state
+## 3. Measured after-state — final build `95e7239`
 
-*(to be filled after R and C1–C4 deploy; same harness, 136 profiles, aggregates only)*
+Same capture harness as `docs/KEY_DETAILS_CLARITY_PLAN.md`: all **136 profiles**
+opened at 1440×900 headless Chrome, 136 viewport + 136 full-page screenshots,
+**0 page errors, 0 failed full-page captures, 0 horizontal overflow**, median
+capture/render 987 ms. Screenshots carry PII and stay in the local scratch
+folder; only aggregates are recorded here.
 
-| Metric | Baseline (e0606d9) | After |
-|---|---|---|
-| Placed rear rows / profiles | 54 / 27 | |
-| Rear rows with expiry or month/year evidence | 0 | |
-| `name_only` placements | 2 | |
-| Unassigned rear rows | 18 in REST queue (34 sidecar) | |
-| Identifier panels with card number value | 0 | |
-| Max profile page height | 22,811 px | |
-| Profiles rendering any doc image | 134 / 136 | |
-| Page errors / failed captures | 0 / 0 | |
+| Metric | Baseline (e0606d9) | After (95e7239) |
+|---|---:|---:|
+| Placed rear rows / profiles | 54 / 27 | **55 / 28** |
+| Placement basis (`document` / `expiry_date` / `dob_only` / `stored_identity` / `licence_number` / `name_only`) | 35 / 0 / 12 / 3 / 2 / 2 | **35 / 12 / 3 / 3 / 2 / 0** |
+| Sidecar rows carrying `extractedFields.expiryFull` | 0 | **52 / 72** (12 used as placement basis) |
+| `name_only` placements | 2 | **0** (2 demoted to `needs_review` + hints) |
+| Unassigned rear rows (REST queue) | 18 | **15** (13 no unique match, 2 no evidence) |
+| `needs_review` rear rows | 0 | **2** (`name_only_uncorroborated`) |
+| Key identifier panels (passport / licence / Medicare / card) | 160 (71/77/5/7) | **160 (71/77/5/7)** |
+| Profiles with identifier panels + explicit no-id state | 95 + 41 | **95 + 41 = 136** |
+| Identifier panels with loaded source image | 159 / 160 (one `.docx`-only file-link) | **160 / 160** (`.docx` media preview works) |
+| Panel source image | 382×239 (159) | **382×239 (160)**, 36 px copyable value |
+| Identifier panels with Copy / truncated values | 160 / 0 | **160 / 0** |
+| Profiles rendering ≥1 loaded document image | 134 / 136 | **136 / 136 (100%)**; 180 / 181 preview cards loaded |
+| First document image y (median, min–max) | 382 (382–711) | **449 (449–715)** |
+| Profiles with a loaded image above the fold | 134 / 136 | **136 / 136 (100%)** |
+| Source Documents start y (median) | 785 | **852** (sticky strip adds ~40 px) |
+| Page height median / p90 / **max** | 2,164 / 4,248 / **22,811 px** | **2,078 / 2,942 / 6,831 px** (−70% max) |
+| Empty headings (`// 0`) | 0 | **0** |
+| Clipped/truncated elements (profiles) | 24 across 10 (0 key values) | **24 across 10 (0 key values)** |
+| Licence card number panels on profiles | 0 | **0** (schema/kind live; the one safe backfilled row sits on an unassigned doc — see §2 C1) |
+| Page errors / full-page capture failures / overflow | 0 / 0 / 0 | **0 / 0 / 0** |
+
+### Additional verification beyond the capture
+
+- **Live UI interaction probe** (build `1825d97`, 40 profiles): sticky strip
+  present and sticks at viewport top on profiles with identifiers; document
+  group toggle expands a collapsed group and increases rendered cards;
+  breakdown "Show all" toggle increases rendered field cards; rear evidence
+  cards show `Linked by …` basis labels; lightbox rotate control present;
+  **0 page errors**.
+- **`.docx` preview live probe** (build `1825d97`): a docx with `word/media/*`
+  returns `200 image/jpeg`; a text-only/broken docx returns clean `404` (client
+  shows the labelled tile).
+- **Backfill probes** (GX10):
+  - `backfill_rear_evidence.py` dry-run: 72 rows, 52 `expiry_full`, 3 unparsed,
+    17 absent, 2 no extraction → `--apply` wrote backup + index.
+  - `backfill_licence_card.py` dry-run: 49 raw candidates → after audit,
+    **53 single-value cells skipped** (they are the licence number itself), 1
+    multi-value cell split, **1 row written**; 0 overwrites.
+  - `triage_failed_docs.py`: 5,109 failed docs = 4,577 `no_text_or_image` +
+    227 `no_text_detected` (junk/skip) + **289 decode-recoverable**; tail
+    inspection of all 5,109 originals: 385 truncated tails (222 of them in
+    recoverable classes), 0 header mismatches, 0 unreadable.
+- **Layout gate** (`tests/layoutGate.test.mjs`, 7 tests) runs in ~0.45 s and is
+  wired into `npm run test:layout` → `test:all`.
+- **Test suites**: targeted 85/85 pass (`identityConsolidation`, `identities`,
+  `dobKey`, `rearLicenceService`, `identifierKey`, `bankFields`,
+  `identityIdEvidence`, `reviewEndpoints`, `dgxJobEndpoints`); new
+  `rearLinking` + `layoutGate` + `identityConsolidationApi` + `bankFields` run
+  32/32 pass; `tsc --noEmit` clean.
 
 ## 4. Suggested sequencing
 
