@@ -58,6 +58,8 @@ if hasattr(sys.stdout, "reconfigure"):
 IDENTIFIER_FIELDS = {
     "passport": {"passport_details"},
     "licence": {"drivers_licence_number", "drivers_licence"},
+    "medicare": {"medicare_number"},
+    "card": {"card_number_masked"},
 }
 
 # Country / issuing prefixes seen in the corpus that are NOT part of the number.
@@ -70,6 +72,10 @@ LICENCE_RE = re.compile(r"^(?=.*\d)[A-Z0-9]{7,10}$")
 # A licence with a single trailing alpha state code (081793L) still matches; this guards
 # the "few letters" case so a pure word can't pass.
 LICENCE_LETTER_BUDGET = 2
+# Australian Medicare card: 10-digit number (first digit 2-6), optional 1-digit IRN.
+MEDICARE_RE = re.compile(r"^[2-6]\d{9,10}$")
+# Masked/tokenised payment-card PAN: 12-19 chars of digits and mask chars, with >=1 digit.
+CARD_MASKED_RE = re.compile(r"^(?=.*\d)[0-9X*]{12,19}$")
 
 
 def strip_country(value: str) -> str:
@@ -102,6 +108,10 @@ def format_ok(kind: str, canonical: str) -> bool:
             return False
         letters = sum(1 for ch in canonical if ch.isalpha())
         return letters <= LICENCE_LETTER_BUDGET and any(ch.isdigit() for ch in canonical)
+    if kind == "medicare":
+        return bool(MEDICARE_RE.match(canonical))
+    if kind == "card":
+        return bool(CARD_MASKED_RE.match(canonical))
     return False
 
 

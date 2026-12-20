@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
 import { createHash, timingSafeEqual } from 'crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import fs from 'fs';
 import { mkdir, readFile, rename, unlink } from 'fs/promises';
 import { PDFParse } from 'pdf-parse';
@@ -979,6 +979,94 @@ app.get('/api/documents/:id/thumb', (req: express.Request<{ id: string }>, res) 
   res.setHeader('Content-Type', THUMB_MIME[thumbExt] || 'application/octet-stream');
   res.setHeader('Cache-Control', 'private, max-age=86400');
   return res.sendFile(path.basename(thumb), { root: path.dirname(thumb) });
+});
+
+/**
+ * High-resolution preview for the identity page's key-identifier panels and
+ * the lightbox. Images are served straight from the original file at full
+ * resolution. PDFs are rendered to a cached JPEG at up to 1600px on the long
+ * edge with poppler's pdftoppm (present on the GX10 image), because the worker
+ * thumbnail served by /thumb is only ~240px and a licence/passport number is
+ * unreadable at that size. Falls back with a 404 when the original is missing
+ * or the renderer is unavailable, so the client can degrade to /thumb.
+ */
+app.get('/api/documents/:id/preview', (req: express.Request<{ id: string }>, res) => {
+  const document = documentRepo.getById(req.params.id);
+  if (!document) {
+    return res.status(404).json({ error: 'Document not found' });
+  }
+  const absolutePath = path.resolve(document.original_path);
+  if (!existsSync(absolutePath)) {
+    return res.status(404).json({ error: 'Original file is missing from storage' });
+  }
+  const mime = document.mime_type || '';
+  if (mime.startsWith('image/')) {
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    return res.sendFile(path.basename(absolutePath), { root: path.dirname(absolutePath) });
+  }
+  if (mime !== 'application/pdf') {
+    return res.status(404).json({ error: 'No preview available for this document type' });
+  }
+  const cache = path.join(THUMBS_ROOT, `${document.id}.preview.jpg`);
+  try {
+    if (existsSync(cache) && statSync(cache).mtimeMs >= statSync(absolutePath).mtimeMs) {
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'private, max-age=86400');
+      return res.sendFile(path.basename(cache), { root: path.dirname(cache) });
+    }
+  } catch {
+    /* fall through to a fresh render */
+  }
+  try {
+    mkdirSync(THUMBS_ROOT, { recursive: true });
+  } catch {
+    return res.status(404).json({ error: 'Preview cache is unavailable' });
+  }
+  const tmpPrefix = path.join(THUMBS_ROOT, `${document.id}.preview-${process.pid}-${Date.now()}`);
+  const tmpFile = `${tmpPrefix}.jpg`;
+  const render = spawn(
+    'pdftoppm',
+    ['-jpeg', '-f', '1', '-l', '1', '-singlefile', '-scale-to', '1600', absolutePath, tmpPrefix],
+    { stdio: 'ignore' },
+  );
+  let settled = false;
+  const finish = (ok: boolean) => {
+    if (settled) return;
+    settled = true;
+    if (ok && existsSync(tmpFile)) {
+      try {
+        renameSync(tmpFile, cache);
+        res.setHeader('Content-Type', 'image/jpeg');
+        res.setHeader('Cache-Control', 'private, max-age=86400');
+        return res.sendFile(path.basename(cache), { root: path.dirname(cache) });
+      } catch {
+        /* fall through to the error response */
+      }
+    }
+    try {
+      if (existsSync(tmpFile)) unlinkSync(tmpFile);
+    } catch {
+      /* ignore cleanup failure */
+    }
+    if (!res.headersSent) res.status(404).json({ error: 'Preview could not be rendered' });
+  };
+  const timer = setTimeout(() => {
+    try {
+      render.kill('SIGKILL');
+    } catch {
+      /* ignore */
+    }
+    finish(false);
+  }, 20000);
+  render.on('error', () => {
+    clearTimeout(timer);
+    finish(false);
+  });
+  render.on('close', (code) => {
+    clearTimeout(timer);
+    finish(code === 0);
+  });
 });
 
 // Serve a document''s original bytes for inline preview (default) or download
