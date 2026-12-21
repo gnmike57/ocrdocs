@@ -932,7 +932,7 @@ export const MedicareView: React.FC = () => {
       <div
         ref={afterpayPanelRef}
         data-testid="tracked-afterpay-use"
-        className="neon-card rounded-xl p-4 sm:p-6 relative overflow-hidden scroll-mt-24"
+        className="neon-card rounded-xl p-4 sm:p-6 relative overflow-hidden scroll-mt-28"
       >
         <div className="absolute inset-0 crt-scanlines" />
         <div className="relative">
