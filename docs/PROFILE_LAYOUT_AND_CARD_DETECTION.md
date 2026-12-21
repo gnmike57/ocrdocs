@@ -96,9 +96,12 @@ Of the 65 rows: 13 existing values were confirmed by the independent vision
 pass, 15 missing values were added only after two agreeing passes, 5 existing
 values were corrected after two agreeing passes (backed up and audited), 7
 existing values were kept because the vision pass found no valid card number,
-and 25 missing rows stayed empty (18 no valid/format-invalid read, 5 passes
-disagreed, 1 crop not a single card, plus one existing conflict left
-untouched). The sidecar index was backed up on GX10 before replacement.
+24 missing rows stayed empty (18 no valid/format-invalid read, 5 passes
+disagreed, 1 crop not a single card) and one existing conflict was left
+untouched. The sidecar index was backed up on GX10 before replacement. After
+deployment, 38 of the 61 assigned rear rows carry `evidence.cardNumber`, and
+24 profiles show a Tier 1 licence-card panel (up from 11 profiles that had a
+card-number field only).
 
 ## Broker-detail purge extension (profile audit)
 
