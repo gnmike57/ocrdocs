@@ -1,6 +1,8 @@
 # ocr.local always-healthy + continuous live update plan
 
 > Converted to the execution-ready epic plan: `docs/OCR_LOCAL_LIVE_UPDATING_EPIC_PLAN.md` (evidence ledger, decisions, line-anchored tickets, gates, scrutiny and refinement protocol). This file remains the concise status/plan summary.
+>
+> **Execution status (2026-12-22):** implemented and verified live — critical-fields review queue deployed and warning cleared to `invalid: 0`; strict health gate helper active; 3-minute updater timer + `ocrdocs-update.path` push trigger active; Windows `OCRDocsLivePublisher` scheduled task auto-pushing `main`; stale watchdog/mDNS units removed; `/api/health` top status/data status `ok`, warnings `[]`, worker live. The analysis below is the historical pre-implementation baseline; see epic plan §10 for execution close-out and refinement log.
 
 Date: 2026-12-22 (read-only investigation; no live changes made)
 Scope: `ocr.local` (GX10) application server, worker, updater, watchdog, DNS/ingress,

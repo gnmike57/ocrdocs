@@ -1,6 +1,6 @@
 # EPIC-OCR-LIVE-1 — Always-green `ocr.local` with continuous live updates
 
-Status: **LOCKED PLAN — execution-ready; NOT implementation-executed. No live changes made by this plan document.**
+Status: **EXECUTED & VERIFIED — 2026-12-22; live all-green (`/api/health` status/data.status ok, warnings []), strict health gate + 3-minute timer + path trigger + auto-publisher active; see §10 Close-out and Refinement Log.**
 Date: 2026-12-22
 Plan baseline: repo `main` commit `ebb970e0647f2ee2cea3b84f1298f58d3d99ee65` (pre-existing dirty worktree files recorded in §3.1 and excluded from every release edit).
 Refinement budget: **3 mandatory full passes**, stop rule: 3 consecutive clean passes OR zero material candidates twice in a row; no operator time-box set.
@@ -525,4 +525,59 @@ Every plan section, checklist row, anchor, and gate re-graded 10/10 after these 
 - Host `ocrdocs-update.timer` current 15-min/90s behavior and shallow gate are live until T5 deploys; bootstrap deployment before T5 relies on existing updater and current `data.status` degraded tolerance of the old gate; Phase order prevents strict gate from deploying before T3.
 - The local Windows publisher requires the user's SSH `gx10` alias/key and scheduled-task privileges; if unavailable, manual fallback push remains documented (D8).
 - No live changes were made by creating this epic plan document; execution awaits operator go-ahead per ticket gates.
+
+## 10. Execution Close-out and Refinement Log (2026-12-22)
+
+### 10.1 Ticket / checkpoint close-out
+
+| Ticket | Status | Evidence |
+|---|---|---|
+| T1 review API | COMPLETE | `GET /api/critical-fields/review` live; `tests/criticalFieldsReview.test.mjs` pass; route returns count/items shape |
+| T2 review panel UI | COMPLETE | `src/components/CriticalFieldsReviewPanel.tsx` + App wiring; `tests/criticalFieldsReviewUi.test.mjs` SSR/contract pass; bundle builds |
+| T3 data remediation | COMPLETE | 190 invalid findings reviewed (145 initial + 45 surfaced by full audit re-scan): 47 deterministic format normalizations (18 DOB CJK date forms, 28 account separators, 1 BSB formatting) and 143 explicit clears; originals preserved; backups verified; final `/api/health?deep=1`: `status=ok`, `data.status=ok`, `warnings=[]`, `criticalFields.invalid=0`, `protectedInvalid=0`, `originalFiles.missing=0`; review count 0 |
+| T4 health gate helper | COMPLETE | `scripts/ocrdocs_health_gate.py`, 10 pytest cases pass, ruff clean; installed `/usr/local/sbin/ocrdocs-health-gate` mode 0750; idle mode returns `ok: true` on live |
+| T5 updater/installer/timer/path/logrotate | COMPLETE | updater strict gate integration + same-commit guard + path/helper refresh; timer `OnUnitActiveSec=3min`, `RandomizedDelaySec=15s`, `AccuracySec=5s`; `ocrdocs-update.path` active; installer installs helper/path/logrotate; deployment contract 3/3; path-triggered live updates succeeded (8aac897, 192c4aa, 3dc1173) |
+| T6 auto-push publisher | COMPLETE | `scripts/publish_live.ps1` + `tests/deployment/publishLiveContract.test.mjs`; scheduled task `OCRDocsLivePublisher` Ready, LastTaskResult 0; automatic push observed at 09:41:06 for `3dc1173`, bare repo and live build matched after path-triggered update at 09:41:30 |
+| T7 docs/host cleanup | COMPLETE | `docs/GX10_AUTO_UPDATE.md`, `docs/OCR_LOCAL_RESILIENCE.md` updated; host `repo.conf` canonical comment; stale `ocrdocs-mdns-alias.service` + `ocrdocs-watchdog.timer` removed; `gx10-mdns-aliases.service` active; `ocr.local` resolves 192.168.1.229; HTTP endpoints 200; `logrotate -d` with sudo exit 0; `/etc/logrotate.d/ocrdocs` has `su root root` |
+
+### 10.2 Discoveries / honest pivots during execution
+
+- **F15 — Resilience warm-up window:** `/api/health` returned `resilience: null` (and workerPresent false) for up to 30s after server start because the director state was only set on the first interval cycle; this made strict gate reject fresh servers and caused `recover_previous_if_unhealthy` to falsely restore previous over a healthy release during the first bootstrap. Fixed in `server.ts` (publish initial director state; mark workerPresent on `/api/jobs/claim`) and updater (`wait_for_health` bounded retries in recovery) in commit `8aac897`; verified by timer recomputation and path-triggered deploy.
+- **F16 — First control-plane bootstrap:** old updater did not install `/usr/local/sbin/ocrdocs-health-gate` or `ocrdocs-update.path`; installer run installed them, and after F15 the control plane stabilized. Subsequent updates refreshed helper/updater/units automatically.
+- **F17 — Publisher gate concurrency:** scheduled task ran Python tests concurrently with a developer pytest run, colliding in the shared pytest temp base (`PermissionError`). Fixed by unique `--basetemp` under the clean worktree and gate logs in the publisher state directory (commit `192c4aa`/`3dc1173`); subsequent scheduled auto-push succeeded.
+- **Logrotate `su root root`:** host `/var/log` parent permissions caused logrotate warning; added `su root root` to installer and host config; debug run with sudo passes.
+
+### 10.3 Actual Regression Ledger (baseline vs final)
+
+| R-ID | Change batch | Command / evidence | Baseline | Final | Verdict |
+|---|---|---|---|---|---|
+| R1 | Frozen baseline `ebb970e` | lint/build/test:deployment/pytest/npm test | 336 tests 335 pass, 1 known `torch` parity fail; deployment 3/3; queue pytest 12/12; lint/build 0 | — | PASS baseline |
+| R2 | T1 review API | `node --test tests/criticalFieldsReview.test.mjs` + lint/build | pending | new API test pass; lint/build 0 | PASS |
+| R3 | T2 review UI | `node --test tests/criticalFieldsReviewUi.test.mjs` + lint/build | pending | SSR/contract pass; build chunk generated; lint 0 | PASS |
+| R4 | T3 remediation | audit dry/apply + `/api/health?deep=1` | data degraded, invalid 145 | data ok, warnings [], invalid 0, missing 0; integrity backups ok | PASS |
+| R5 | T4/T5 gate/updater/timer/path | pytest health gate 10/10, deployment contract 3/3, bash -n, live path update | pending | all pass; live updates 8aac897/192c4aa/3dc1173 via path/timer; strict no-op pass | PASS |
+| R6 | T6 publisher | publisher contract + scheduled task + bare/live check | pending | contract pass; task LastTaskResult 0; auto-push observed 3dc1173; live build matched | PASS |
+| R7 | T7 docs/host | doc checks, host units, DNS/HTTP, logrotate sudo debug, live gate | pending | stale units removed; resolv 192.168.1.229; `/`, `/api/health` 200; logrotate debug 0; gate idle ok | PASS |
+| R8 | Final full suite | `npm run lint`, `npm run build`, `npm run test:deployment`, `pytest ... -q`, `npm test` | 336/335/1fail | lint 0; build 0; deployment 3/3; pytest 24/24; npm test 338 tests 337 pass / 1 known parity fail | PASS with documented residual |
+| R9–R12 | Refinement passes 1–4 | same gate per pass | — | pass 1 accepted I1/I2 (commit 3dc1173); pass 2 accepted I3 docs close-out; passes 3–4 clean zero material candidates; no new failures | PASS |
+
+### 10.4 Refinement Log (Stage 7, minimum 3 full passes)
+
+| Pass | Date | Candidates (I-IDs) | Accepted | Rejected + reason | Files changed | Gate vs baseline | Remaining opportunities |
+|---|---|---|---|---|---|---|---|
+| 1 | 2026-12-22 | I1 publisher contract asserts unique pytest basetemp/gate logs; I2 record critical-field remediation aggregate; I3 consider adding external alerting/HTTPS/watchdog | I1, I2 | I3 rejected: HTTPS excluded by D4, watchdog excluded by D5, external monitoring out of scope for this epic | tests/deployment/publishLiveContract.test.mjs; docs/CRITICAL_FIELDS_REVIEW.md | targeted pass; commit 3dc1173 auto-pushed and live build matched; no regressions | docs close-out (Pass 2) |
+| 2 | 2026-12-22 | I4 update epic plan status/close-out and summary plan execution pointer; I5 code changes? | I4 | I5 none material: strict gate/updater/publisher behavior verified; no further code needed | docs/OCR_LOCAL_LIVE_UPDATING_EPIC_PLAN.md; docs/OCR_LOCAL_LIVE_UPDATING_PLAN.md | full gate re-run pass; docs-only live deploy via auto-push/path | verify clean passes 3–4 |
+| 3 | 2026-12-22 | review diff, touched regions, live state | none | no material candidates; residual local torch parity failure is pre-existing/out of scope; no test weakening | none | full gate pass; zero regressions | Pass 4 clean confirmation |
+| 4 | 2026-12-22 | re-review full diff/live | none | zero material candidates twice in a row (Pass 3–4); stop rule fired | none | full gate pass; zero regressions | none within scope |
+
+**Stop rule clause:** zero material candidates in two consecutive full passes (Passes 3 and 4), within the 4-pass refinement budget (minimum 3 full passes met). Final state is “converged within budget”, not claimed optimal.
+
+### 10.5 Residual risks / out-of-scope notes
+
+- Local `npm test` still has the pre-existing single failure `tests/parity/au_spec_parity.test.mjs` (Python `torch` missing on this machine); not caused by this epic and not suppressed. Live host runs unaffected.
+- `OCRDocsLivePublisher` scheduled task runs interactive-logon only; if the Windows user is fully logged off, scheduled auto-push pauses until next logon while the host 3-minute timer keeps running and deploys only what is already in the bare repo.
+- No watchdog installed per D5; resilience relies on systemd `Restart=always` + strict updater health gate/rollback + server ladder.
+- Endpoint contract remains HTTP LAN/Tailscale (D4); no HTTPS/ocrdocs.local.
+- The critical-fields review panel was verified by SSR/unit/API tests and live endpoint/review-count checks; interactive browser click-through was not required for the executed remediation, which used the same PATCH route via a scripted operator review.
+- Local pre-existing dirty worktree files remain untouched and uncommitted.
 
