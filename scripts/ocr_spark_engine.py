@@ -692,9 +692,8 @@ def run_pass_ocr(image: Image.Image, pass_num: int) -> Tuple[str, List[str], Dic
     # while local Tesseract is present. This is the last-resort local OCR path
     # when models/GPU/services are down.
     if not engines_used and pytesseract is not None:
-        try:
-            fallback_lines = []
-            if ocr_hybrid is not None and hasattr(ocr_hybrid, "tesseract_lines"):
+        if ocr_hybrid is not None and hasattr(ocr_hybrid, "tesseract_lines"):
+            try:
                 fallback_lines = _run_with_timeout(
                     ocr_hybrid.tesseract_lines, enhanced_img, timeout=ENGINE_TIMEOUT_SECONDS
                 )
@@ -702,7 +701,10 @@ def run_pass_ocr(image: Image.Image, pass_num: int) -> Tuple[str, List[str], Dic
                     _merge(ln.text, ln.conf)
                 if fallback_lines:
                     engines_used.append("Tesseract")
-            if not engines_used:
+            except Exception as e:  # noqa: BLE001 - try the plain Tesseract path next
+                logging.warning(f"[!] Hybrid Tesseract fallback failed on pass {pass_num}: {e}")
+        if not engines_used:
+            try:
                 conf_map: Dict[str, float] = {}
                 try:
                     conf_map = _run_with_timeout(
@@ -719,8 +721,8 @@ def run_pass_ocr(image: Image.Image, pass_num: int) -> Tuple[str, List[str], Dic
                         _merge(clean, conf_map.get(clean, 0.65))
                 if collected:
                     engines_used.append("Tesseract")
-        except Exception as e:  # noqa: BLE001 - local Tesseract fallback is best-effort
-            logging.warning(f"[!] Local Tesseract fallback failed on pass {pass_num}: {e}")
+            except Exception as e:  # noqa: BLE001 - local Tesseract fallback is best-effort
+                logging.warning(f"[!] Local Tesseract fallback failed on pass {pass_num}: {e}")
 
     try:
         if torch.cuda.is_available():
