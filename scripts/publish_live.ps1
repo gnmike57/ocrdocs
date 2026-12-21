@@ -63,21 +63,30 @@ function Write-Status {
 
 function Invoke-Git {
   param([string[]]$GitArgs)
-  $output = & git -C $Repo @GitArgs 2>&1
-  $code = $LASTEXITCODE
+  $oldEap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $output = & git -C $Repo @GitArgs 2>&1
+    $code = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $oldEap
+  }
   return @{ Code = $code; Output = ($output | Out-String).Trim() }
 }
 
 function Invoke-Gate {
   param([string]$Name, [string]$Exe, [string[]]$GateArgs, [string]$WorkingDirectory)
   $oldLocation = Get-Location
+  $oldEap = $ErrorActionPreference
   try {
+    $ErrorActionPreference = 'Continue'
     Set-Location -LiteralPath $WorkingDirectory
     & $Exe @GateArgs *> (Join-Path $WorkingDirectory ".gate-$Name.log")
     $code = $LASTEXITCODE
   } catch {
     $code = 1
   } finally {
+    $ErrorActionPreference = $oldEap
     Set-Location -LiteralPath $oldLocation
   }
   return @{ name = $Name; exitCode = $code }
@@ -181,13 +190,19 @@ try {
     $gates += Invoke-Gate 'test_deployment' 'npm' @('--prefix', $tmp, 'run', 'test:deployment') $tmp
     $gates += Invoke-Gate 'python_tests' 'python' @('-m', 'pytest', 'tests/python/test_critical_field_rules.py', 'tests/python/test_ocrdocs_health_gate.py', 'tests/python/test_queue_image_cleanup.py', '-q') $tmp
   } finally {
-    if ($worktreeAdded) {
-      & git -C $Repo worktree remove --force $tmp *> $null
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      if ($worktreeAdded) {
+        & git -C $Repo worktree remove --force $tmp *> $null
+      }
+      if (Test-Path -LiteralPath $tmp) {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+      }
+      & git -C $Repo worktree prune *> $null
+    } finally {
+      $ErrorActionPreference = $oldEap
     }
-    if (Test-Path -LiteralPath $tmp) {
-      Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    & git -C $Repo worktree prune *> $null
   }
   $status.gates = $gates
   $failed = @($gates | Where-Object { $_.exitCode -ne 0 })
