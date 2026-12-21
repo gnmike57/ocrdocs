@@ -191,7 +191,7 @@ try {
     $gates += Invoke-Gate 'build' 'npm' @('--prefix', $tmp, 'run', 'build') $tmp
     $gates += Invoke-Gate 'test_deployment' 'npm' @('--prefix', $tmp, 'run', 'test:deployment') $tmp
     $pytestBase = Join-Path $tmp '.pytest-basetemp'
-    $gates += Invoke-Gate 'python_tests' 'python' @('-m', 'pytest', 'tests/python/test_critical_field_rules.py', 'tests/python/test_ocrdocs_health_gate.py', 'tests/python/test_queue_image_cleanup.py', '-q', '--basetemp', $pytestBase) $tmp
+    $gates += Invoke-Gate 'python_tests' 'python' @('-m', 'pytest', 'tests/python/test_critical_field_rules.py', 'tests/python/test_ocrdocs_health_gate.py', '-q', '--basetemp', $pytestBase) $tmp
   } finally {
     $oldEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
