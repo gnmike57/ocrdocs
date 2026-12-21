@@ -576,7 +576,7 @@ export const MedicareView: React.FC = () => {
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" /> Used for Afterpay
                 </span>
-              ) : (
+              ) : selectedExpiry ? (
                 <button
                   type="button"
                   data-testid="medicare-detail-mark-afterpay"
@@ -587,6 +587,10 @@ export const MedicareView: React.FC = () => {
                   <ClipboardCheck className="w-3.5 h-3.5" />
                   {markingAfterpay ? 'Marking...' : 'Mark as used for Afterpay'}
                 </button>
+              ) : (
+                <span className="text-[10px] font-mono text-slate-500">
+                  No valid expiry on file — not eligible to mark
+                </span>
               )}
             </div>
 
@@ -928,7 +932,7 @@ export const MedicareView: React.FC = () => {
       <div
         ref={afterpayPanelRef}
         data-testid="tracked-afterpay-use"
-        className="neon-card rounded-xl p-4 sm:p-6 relative overflow-hidden scroll-mt-4"
+        className="neon-card rounded-xl p-4 sm:p-6 relative overflow-hidden scroll-mt-24"
       >
         <div className="absolute inset-0 crt-scanlines" />
         <div className="relative">
@@ -942,9 +946,9 @@ export const MedicareView: React.FC = () => {
               </h2>
               <p className="text-[11px] sm:text-sm text-slate-400 mt-1.5 max-w-3xl font-mono leading-relaxed">
                 Press <span className="text-amber-300 font-bold">Tracked Afterpay Use</span> to display an unused
-                checksum-verified Medicare record — Medicare number, expiry, full name, DOB and optional address — then
-                click <span className="text-amber-300 font-bold">Mark as used for Afterpay</span>. Marked records are
-                tracked below and excluded from future picks.
+                checksum-verified Medicare record with a valid expiry — Medicare number, expiry, full name, DOB and
+                optional address — then click <span className="text-amber-300 font-bold">Mark as used for Afterpay</span>.
+                Marked records are tracked below and excluded from future picks.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1080,7 +1084,7 @@ export const MedicareView: React.FC = () => {
             <div className="mt-4 rounded-lg border border-amber-500/20 bg-black/30 p-4 text-xs font-mono text-slate-400">
               No Medicare record selected yet. Press{' '}
               <span className="text-amber-300 font-bold">TRACKED AFTERPAY USE</span> above to display an unused record
-              and mark it used for Afterpay.
+              with a valid expiry and mark it used for Afterpay.
             </div>
           )}
 

@@ -9,13 +9,17 @@ old "Choose random valid Medicare" button/flow on the page:
 
 1. Press **Tracked Afterpay Use** in the Medicare header. It calls
    `GET /api/medicare/afterpay/next` and returns a random unused,
-   checksum-verified, complete Medicare record.
+   checksum-verified, complete Medicare record with a valid in-window expiry
+   (address remains optional).
 2. The tracker panel displays only the fields needed for the Afterpay step:
    - **Full Name**
    - **Medicare Number**
    - **Expiry**
    - **Date of Birth**
    - **Address** when available (shown as optional / "Not available (optional)")
+   The picker and `Available` count only include records that have all four
+   required facts (Medicare number, full name, DOB, valid expiry), so the
+   expiry slot is never empty for a picked record.
 3. Press **Mark as used for Afterpay** (`POST /api/medicare/afterpay/mark`).
    The mark is stored persistently and the record appears in the tracked-used
    history below with its timestamp; the button flips to **Used for Afterpay**
@@ -45,8 +49,8 @@ rows cannot re-offer the same number.
 | Method | Route | Purpose |
 |---|---|---|
 | `GET` | `/api/medicare/afterpay/used` | `{ used, available, records[] }` (history newest first) |
-| `GET` | `/api/medicare/afterpay/next` | Random unused valid complete patient, `404` when none left |
-| `POST` | `/api/medicare/afterpay/mark` | Body `{ patientId }`; idempotent `{ record, alreadyUsed }` |
+| `GET` | `/api/medicare/afterpay/next` | Random unused valid complete patient with a valid expiry, `404` when none left |
+| `POST` | `/api/medicare/afterpay/mark` | Body `{ patientId }`; idempotent `{ record, alreadyUsed }` (requires complete + valid expiry) |
 | `DELETE` | `/api/medicare/afterpay/mark/:patientId` | Undo a mark `{ removed, patientId }` |
 | `GET` | `/api/medicare/summary` | Includes `afterpayUsed`, `afterpayAvailable` |
 | `GET` | `/api/medicare/patients` | Supports `afterpay_state=all\|unused\|used`; rows include `afterpay_used`, `afterpay_used_at` |

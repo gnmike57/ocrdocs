@@ -386,12 +386,13 @@ test('Medicare tab: complete rows only, expiry featured first, Tracked Afterpay 
     const initial = await getJson('/api/medicare/afterpay/used');
     assert.equal(initial.status, 200);
     assert.equal(initial.body.used, 0);
-    assert.equal(initial.body.available, 9);
+    assert.equal(initial.body.available, 4, 'only checksum-verified complete records with a valid expiry are eligible');
     assert.deepEqual(initial.body.records, []);
 
     const pick = await getJson('/api/medicare/afterpay/next');
     assert.equal(pick.status, 200);
     assert.ok(VALID_COMPLETE_IDS.has(pick.body.patient_id));
+    assert.ok(pick.body.expiry_best_date, 'picked record always carries a valid expiry');
     assert.equal(pick.body.afterpay_used, false);
     assert.ok(pick.body.medicare_number && pick.body.dob_iso && pick.body.full_name);
     const firstId = pick.body.patient_id;
@@ -423,11 +424,11 @@ test('Medicare tab: complete rows only, expiry featured first, Tracked Afterpay 
 
     const summaryOne = await getJson('/api/medicare/summary');
     assert.equal(summaryOne.body.afterpayUsed, 1);
-    assert.equal(summaryOne.body.afterpayAvailable, 8);
+    assert.equal(summaryOne.body.afterpayAvailable, 3);
 
     const usedOne = await getJson('/api/medicare/afterpay/used');
     assert.equal(usedOne.body.used, 1);
-    assert.equal(usedOne.body.available, 8);
+    assert.equal(usedOne.body.available, 3);
     assert.equal(usedOne.body.records[0].patient_id, firstId);
     assert.equal(usedOne.body.records[0].full_name, pick.body.full_name);
     assert.equal(usedOne.body.records[0].medicare_number, pick.body.medicare_number);
@@ -441,36 +442,39 @@ test('Medicare tab: complete rows only, expiry featured first, Tracked Afterpay 
     assert.equal(missingBody.status, 400);
     const incomplete = await postMark('p5');
     assert.equal(incomplete.status, 404);
+    const noExpiry = await postMark('p3');
+    assert.equal(noExpiry.status, 404, 'a record without a valid expiry is not eligible');
 
-    // Mark every remaining checksum-verified complete record; picks never repeat.
+    // Mark every remaining eligible record (valid complete + valid expiry); picks never repeat.
     const seen = new Set([firstId]);
-    for (let i = 0; i < 8; i += 1) {
+    for (let i = 0; i < 3; i += 1) {
       const next = await getJson('/api/medicare/afterpay/next');
       assert.equal(next.status, 200);
       assert.ok(VALID_COMPLETE_IDS.has(next.body.patient_id), 'next must be checksum-verified complete');
+      assert.ok(next.body.expiry_best_date, 'next must carry a valid expiry');
       assert.ok(!seen.has(next.body.patient_id), 'next must never repeat a marked record');
       assert.equal(next.body.afterpay_used, false);
       seen.add(next.body.patient_id);
       const marked = await postMark(next.body.patient_id);
       assert.equal(marked.status, 200);
     }
-    assert.equal(seen.size, 9);
+    assert.equal(seen.size, 4);
     const exhausted = await getJson('/api/medicare/afterpay/next');
-    assert.equal(exhausted.status, 404, 'no unused valid record remains after all are marked');
+    assert.equal(exhausted.status, 404, 'no unused eligible record remains after all are marked');
     const summaryAll = await getJson('/api/medicare/summary');
-    assert.equal(summaryAll.body.afterpayUsed, 9);
+    assert.equal(summaryAll.body.afterpayUsed, 4);
     assert.equal(summaryAll.body.afterpayAvailable, 0);
     const usedAll = await getJson('/api/medicare/afterpay/used');
-    assert.equal(usedAll.body.used, 9);
+    assert.equal(usedAll.body.used, 4);
     assert.equal(usedAll.body.available, 0);
-    assert.equal(usedAll.body.records.length, 9);
+    assert.equal(usedAll.body.records.length, 4);
 
     // Undo releases the record and it becomes pickable again.
     const undoRes = await fetch(`${baseUrl}/api/medicare/afterpay/mark/${firstId}`, { method: 'DELETE' });
     assert.equal(undoRes.status, 200);
     assert.equal((await undoRes.json()).removed, true);
     const summaryUndo = await getJson('/api/medicare/summary');
-    assert.equal(summaryUndo.body.afterpayUsed, 8);
+    assert.equal(summaryUndo.body.afterpayUsed, 3);
     assert.equal(summaryUndo.body.afterpayAvailable, 1);
     const nextAfterUndo = await getJson('/api/medicare/afterpay/next');
     assert.equal(nextAfterUndo.status, 200);

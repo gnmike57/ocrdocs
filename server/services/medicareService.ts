@@ -565,7 +565,7 @@ export function getMedicareSummary(db: DatabaseType): MedicareSummary {
   const afterpayUsed = one('SELECT COUNT(*) AS n FROM medicare_afterpay_use');
   const afterpayAvailable = one(
     `SELECT COUNT(*) AS n FROM medicare_patients
-     WHERE ${MEDICARE_COMPLETE_ROW_SQL} AND medicare_valid = 1 AND NOT ${AFTERPAY_USED_EXISTS_SQL}`,
+     WHERE ${MEDICARE_COMPLETE_ROW_SQL} AND medicare_valid = 1 AND has_expiry = 1 AND NOT ${AFTERPAY_USED_EXISTS_SQL}`,
   );
 
   // Judge the RAW source values so the counters explain what the rule removed, rather
@@ -812,7 +812,11 @@ export function getRandomValidMedicarePatient(
   db: DatabaseType,
   opts: { unusedForAfterpay?: boolean } = {},
 ): MedicarePatient | null {
-  const afterpayClause = opts.unusedForAfterpay ? ` AND NOT ${AFTERPAY_USED_EXISTS_SQL}` : '';
+  // Tracked Afterpay Use requires the four displayed facts: Medicare number,
+  // full name, DOB and a valid in-window expiry (address stays optional).
+  const afterpayClause = opts.unusedForAfterpay
+    ? ` AND has_expiry = 1 AND NOT ${AFTERPAY_USED_EXISTS_SQL}`
+    : '';
   const row = db
     .prepare(
       `${PATIENT_SELECT_WITH_AFTERPAY}
@@ -860,7 +864,7 @@ export function getMedicareAfterpayState(db: DatabaseType, limit = 500): Medicar
   const availableRow = db
     .prepare(
       `SELECT COUNT(*) AS n FROM medicare_patients
-       WHERE ${MEDICARE_COMPLETE_ROW_SQL} AND medicare_valid = 1 AND NOT ${AFTERPAY_USED_EXISTS_SQL}`,
+       WHERE ${MEDICARE_COMPLETE_ROW_SQL} AND medicare_valid = 1 AND has_expiry = 1 AND NOT ${AFTERPAY_USED_EXISTS_SQL}`,
     )
     .get() as { n: number };
   return {
@@ -871,10 +875,10 @@ export function getMedicareAfterpayState(db: DatabaseType, limit = 500): Medicar
 }
 
 /**
- * Mark one complete Medicare patient as used for Afterpay. Idempotent: if the
- * patient (or the same Medicare number) is already marked, the existing record
- * is returned with `alreadyUsed: true`. Returns null when the patient is not
- * found or is incomplete (same visibility rule as the Medicare tab).
+ * Mark one complete Medicare patient with a valid in-window expiry as used for
+ * Afterpay. Idempotent: if the patient (or the same Medicare number) is already
+ * marked, the existing record is returned with `alreadyUsed: true`. Returns
+ * null when the patient is not found, incomplete, or has no valid expiry.
  */
 export function markMedicareAfterpayUsed(
   db: DatabaseType,
@@ -883,7 +887,7 @@ export function markMedicareAfterpayUsed(
   const row = db
     .prepare(`${PATIENT_SELECT_WITH_AFTERPAY} WHERE medicare_patients.patient_id = ?`)
     .get(patientId) as MedicareIndexRow | undefined;
-  if (!row || !isCompleteMedicareRow(row)) return null;
+  if (!row || !isCompleteMedicareRow(row) || !displayExpiry(String(row.expiry_best_date ?? ''))) return null;
   const medicareNumber = String(row.medicare_number ?? '').trim();
   const existing = db
     .prepare(
