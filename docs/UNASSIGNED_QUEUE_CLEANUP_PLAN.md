@@ -1,7 +1,7 @@
 # Unassigned Queue Image Cleanup Plan
 
 Date: 2026-12-21 (dry-runs 2026-12-22; Stages 1, 2A, and 2B executed 2026-12-22)
-Status: **EXECUTED — Stages 1, 2A, and 2B applied back-to-back after all dry-run gates passed; originals and thumbnails are retained in quarantine for rollback/retention (no permanent purge).**
+Status: **EXECUTED — Stages 1, 2A, and 2B applied back-to-back after all dry-run gates passed; quarantined originals and thumbnails were permanently purged on 2026-12-22 after explicit operator approval (see §14). Only the restricted move manifests and SQLite backups remain.**
 Scope: The Identities tab **Unassigned Queue** (`unassigned` API total started at **16,393**), not the OCR job queue.
 Authority for this document: read-only SQLite (`mode=ro`, `PRAGMA query_only=ON`) and GET API requests for the audit/dry-runs; apply ran in a maintenance window with services stopped, using frozen manifests and verified SQLite backups. No patient-level rows, filenames, ids, raw text, or field values are included here; only aggregate counts and fixed labels.
 
@@ -28,7 +28,7 @@ Run a **staged, quarantine-first, full-document cleanup** with an explicit dry-r
 Stage 1 + Stage 2A would remove **2,325 images / 1,924,118,259 bytes (~1.79 GiB)** and reduce the queue total from 16,393 to 14,068.
 Deleting all non-sidecar extracted images plus Stage 1 (Stage 1 + Stage 2A + 2B) would remove **2,958 images / 2,384,490,285 bytes (~2.22 GiB)** and reduce the queue to 13,435; this is listed only as an explicit high-risk option, not recommended for blind approval.
 
-**Cleanup semantics:** use full document cleanup (quarantine originals/thumbnails, then remove the document row and all DB dependencies/audit rows) rather than file-only deletion. File-only deletion would leave queue rows pointing at missing originals and break previews, retries, and evidence checks. No permanent deletion happened: files moved to quarantine on the same filesystem with restricted manifests and rollback paths.
+**Cleanup semantics:** use full document cleanup (quarantine originals/thumbnails, then remove the document row and all DB dependencies/audit rows) rather than file-only deletion. File-only deletion would leave queue rows pointing at missing originals and break previews, retries, and evidence checks. During the staged cleanup no permanent deletion happened: files moved to quarantine on the same filesystem with restricted manifests and rollback paths. A later explicit operator-approved permanent purge removed the quarantined media (§14).
 
 ### 1.1 Execution outcome (2026-12-22)
 
@@ -397,6 +397,22 @@ Any unexpected drift outside these exact totals was treated as a stop-and-escala
 
 ## 12. Execution Record and Remaining Deferred Work
 
-Stages 1, 2A, and 2B were executed on 2026-12-22 back-to-back; all stage post-apply gates passed, services were restarted after each stage, `/api/health` is `ok` on build `adac2b820c7cb57ab8f897c755d7d5388414d32d`, and the final Unassigned Queue total is **13,435**. No permanent purge has been done; the three SQLite backups and all quarantine folders remain in place for rollback/retention decisions.
+Stages 1, 2A, and 2B were executed on 2026-12-22 back-to-back; all stage post-apply gates passed, services were restarted after each stage, `/api/health` is `ok` on build `adac2b820c7cb57ab8f897c755d7d5388414d32d`, and the final Unassigned Queue total is **13,435**. At completion of those stages no permanent purge had been done; the three SQLite backups and all quarantine folders remained in place. The quarantined media was permanently purged later that day under separate explicit operator approval (§14).
 
 Deferred work still held outside the completed stages (no deletion authority): the 4,070 non-confirmed failed images, the 71 sidecar-protected queue docs, 12 confirmed-irrelevant PDFs, extracted PDFs/non-image docs, 17 failed DOCX, second-look VLM reclassification of first-pass photo/blank labels, survey of recent uploads, and repair evaluation for 289 decode-error images. A future permanent-purge decision requires separate explicit operator approval after quarantine retention.
+
+## 14. Permanent Quarantine Media Purge (2026-12-22)
+
+After explicit operator approval to delete all photos and documents found to be useless from the GX10 quarantine folder, all media under `/home/flak3dd/ocrdocs/quarantine/queue-image-cleanup-stage{1,2a,2b}/{originals,thumbs}` was permanently unlinked:
+
+| Stage | Files deleted | Bytes deleted |
+|---|---:|---:|
+| Stage 1 | 2,544 (1,272 originals + 1,272 thumbs) | 1,158,781,410 |
+| Stage 2A | 1,890 (1,053 originals + 837 thumbs) | 773,784,577 |
+| Stage 2B | 992 (633 originals + 359 thumbs) | 461,835,172 |
+| **Total** | **5,426** | **2,394,401,159** |
+
+- Retained: three restricted `moves.jsonl` manifests (`stage1` 995,579 B; `stage2a` 742,126 B; `stage2b` 390,358 B), the empty quarantine subdirectories, and the three pre-apply SQLite backups in `data/backups/`.
+- Pre-delete verification: manifest line counts equaled media file counts for every stage (2,544 / 1,890 / 992); no symlinks or unexpected entries existed; all paths were under the three allowed quarantine stage folders.
+- Post-delete verification: **0** media files remain; quarantine size is **2.5 MB** (manifests only); `/api/health` remains `ok/ok` with warnings `[]`, documents 13,710, missing originals 0, Medicare patients/sourceRows 3,532/3,532.
+- Because the quarantined media is permanently unlinked, file-level rollback of the 2,958 removed documents is no longer possible; DB backups and move manifests remain as the audit record.
