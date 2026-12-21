@@ -1,0 +1,9 @@
+[Unit]
+Description=Trigger OCRDocs update when the on-host bare main refs change
+
+[Path]
+PathChanged=/home/nick/ocrdocs-push.git/refs/heads
+Unit=ocrdocs-update.service
+
+[Install]
+WantedBy=paths.target

@@ -3,8 +3,9 @@ Description=Check for OCRDocs GX10 application updates
 
 [Timer]
 OnBootSec=3min
-OnUnitActiveSec=15min
-RandomizedDelaySec=90s
+OnUnitActiveSec=3min
+RandomizedDelaySec=15s
+AccuracySec=5s
 Persistent=true
 Unit=ocrdocs-update.service
 

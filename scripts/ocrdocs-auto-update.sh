@@ -19,7 +19,7 @@ set -Eeuo pipefail
 umask 027
 
 # Defaults may be overridden by the root-owned /etc/default/ocrdocs-update.
-REPO_URL="${OCRDOCS_UPDATE_REPO:-https://github.com/ttfwap-lang/ocrdocs.git}"
+REPO_URL="${OCRDOCS_UPDATE_REPO:-/home/nick/ocrdocs-push.git}"
 BRANCH="${OCRDOCS_UPDATE_BRANCH:-main}"
 DATA_ROOT="${OCRDOCS_DATA_ROOT:-/home/flak3dd/ocrdocs}"
 RELEASES_ROOT="${OCRDOCS_RELEASES_ROOT:-/home/flak3dd/ocrdocs-releases}"
@@ -41,6 +41,7 @@ WORKER_DRAIN_RETRIES="${OCRDOCS_WORKER_DRAIN_RETRIES:-40}"
 WORKER_DRAIN_INTERVAL_SECONDS="${OCRDOCS_WORKER_DRAIN_INTERVAL_SECONDS:-15}"
 LOG_FILE="${OCRDOCS_UPDATE_LOG:-/var/log/ocrdocs-auto-update.log}"
 LOCK_FILE="${OCRDOCS_UPDATE_LOCK:-/run/lock/ocrdocs-auto-update.lock}"
+HEALTH_GATE_SCRIPT="${OCRDOCS_HEALTH_GATE_SCRIPT:-/usr/local/sbin/ocrdocs-health-gate}"
 
 if [[ -r /etc/default/ocrdocs-update ]]; then
   # This file is installed root-owned by the installer.
@@ -78,7 +79,7 @@ require_command() {
   command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
 }
 
-for command_name in curl flock git npm node runuser systemctl systemd-analyze tar install; do
+for command_name in curl flock git npm node python3 runuser systemctl systemd-analyze tar install; do
   require_command "$command_name"
 done
 
@@ -153,7 +154,8 @@ atomic_state_link() {
 }
 
 health_available() {
-  curl -fsS --max-time 4 "$HEALTH_URL" >/dev/null 2>&1
+  local commit="${1:-$(current_commit)}"
+  [[ -n "$commit" ]] && health_matches_commit "$commit"
 }
 
 database_backup() {
@@ -205,7 +207,7 @@ recover_previous_if_unhealthy() {
   log WARN "current release ${commit} is not healthy; restoring durable previous release"
   atomic_link "$previous" || fail "could not restore previous release"
   systemctl restart "$SERVER_SERVICE" || fail "previous release server did not restart"
-  health_available || fail "previous release did not become healthy"
+  health_available "$(current_commit)" || fail "previous release did not become healthy"
   log INFO "previous release restored successfully"
 }
 
@@ -318,12 +320,8 @@ restart_worker_when_safe() {
 
 health_matches_commit() {
   local commit="$1"
-  local body
-  body="$(curl -fsS --max-time 4 "$HEALTH_URL" 2>/dev/null || true)"
-  [[ -n "$body" ]] || return 1
-  # Express emits compact JSON. The build marker is non-secret and lets the
-  # updater distinguish a healthy old process from the newly switched one.
-  printf '%s' "$body" | grep -Fq '"build_commit":"'"$commit"'"'
+  [[ -n "$commit" && -x "$HEALTH_GATE_SCRIPT" ]] || return 1
+  python3 "$HEALTH_GATE_SCRIPT" --url "$HEALTH_URL" --expected-commit "$commit" --mode deploy >/dev/null 2>&1
 }
 
 wait_for_health() {
@@ -365,6 +363,21 @@ refresh_control_plane() {
   local release_dir="$1"
   local candidate_unit temporary log_target
 
+  # Install the health gate helper first: the next timer run invokes it from
+  # health_matches_commit(), and bash -n/python syntax checks keep a broken
+  # helper from replacing the working copy.
+  if [[ -s "$release_dir/scripts/ocrdocs_health_gate.py" ]] && python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$release_dir/scripts/ocrdocs_health_gate.py"; then
+    temporary="/usr/local/sbin/.ocrdocs-health-gate.$$"
+    if install -m 0750 "$release_dir/scripts/ocrdocs_health_gate.py" "$temporary" && mv -Tf "$temporary" "$HEALTH_GATE_SCRIPT"; then
+      log INFO "installed the release's health gate helper for the next timer run"
+    else
+      rm -f "$temporary"
+      log WARN "could not refresh health gate helper; keeping the current copy"
+    fi
+  else
+    log WARN "release health gate helper failed syntax validation; keeping the current copy"
+  fi
+
   # The updater must be able to repair future updater bugs without requiring a
   # second manual deployment. The running shell keeps its open script inode;
   # the next timer invocation uses this atomically replaced copy.
@@ -382,10 +395,7 @@ refresh_control_plane() {
 
   # Unit changes are uncommon, but refresh them too when systemd can validate
   # them. A bad future unit must not take down the already-running application.
-  # The watchdog units are included so this file's self-healing layer ships with
-  # the release that defines it, instead of drifting until someone re-runs the
-  # installer by hand.
-  for unit in ocrdocs-update.service ocrdocs-update.timer ocrdocs-watchdog.service ocrdocs-watchdog.timer; do
+  for unit in ocrdocs-update.service ocrdocs-update.timer ocrdocs-update.path; do
     candidate_unit="$release_dir/deploy/$unit"
     [[ -s "$candidate_unit" ]] || continue
     if systemd-analyze verify "$candidate_unit" >/dev/null 2>&1; then
@@ -401,6 +411,10 @@ refresh_control_plane() {
     fi
   done
   systemctl daemon-reload || log WARN "systemd daemon-reload failed after unit refresh"
+  for unit in ocrdocs-update.timer ocrdocs-update.path; do
+    systemctl is-enabled --quiet "$unit" || systemctl enable "$unit" || log WARN "could not enable ${unit}"
+    systemctl is-active --quiet "$unit" || systemctl start "$unit" || log WARN "could not start ${unit}"
+  done
 }
 
 # If a previous power loss left an unverified release selected, recover from
@@ -449,14 +463,18 @@ COMMIT="$(git -C "$SOURCE_ROOT" rev-parse FETCH_HEAD)"
 git -C "$SOURCE_ROOT" checkout --detach --force "$COMMIT" >/dev/null
 
 PREVIOUS_COMMIT="$(current_commit)"
-if [[ "$PREVIOUS_COMMIT" == "$COMMIT" ]] && health_matches_commit "$COMMIT"; then
-  log INFO "already on current commit ${COMMIT}; refreshing worker if needed"
-  restart_worker_when_safe "$COMMIT"
-  refresh_lite_workers
-  atomic_state_link "$(current_target)" "$LAST_GOOD_LINK" || log WARN "could not persist last-good release pointer"
-  prune_releases
-  printf '%s\n' "$COMMIT" >"$STATE_ROOT/last-success-commit"
-  exit 0
+if [[ "$PREVIOUS_COMMIT" == "$COMMIT" ]]; then
+  if health_matches_commit "$COMMIT"; then
+    log INFO "already on current commit ${COMMIT}; refreshing worker if needed"
+    restart_worker_when_safe "$COMMIT"
+    refresh_lite_workers
+    atomic_state_link "$(current_target)" "$LAST_GOOD_LINK" || log WARN "could not persist last-good release pointer"
+    prune_releases
+    printf '%s\n' "$COMMIT" >"$STATE_ROOT/last-success-commit"
+    exit 0
+  fi
+  log ERROR "current commit ${COMMIT} failed strict health gate; refusing to rebuild the same commit"
+  exit 1
 fi
 
 log INFO "building release ${COMMIT}"
