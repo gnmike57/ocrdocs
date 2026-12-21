@@ -9,6 +9,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 
 from purge_broker_details import (  # noqa: E402
+    is_broker_address_component,
     is_broker_own_page,
     is_broker_row,
     is_fragment_row,
@@ -58,6 +59,31 @@ def test_fragment_rows():
     # A genuine value is never a fragment.
     assert is_fragment_row("Occupation / Industry", "CHARTERED ACCOUNTANT - CA 483921") is False
     assert is_fragment_row("Marital / Relationship Status", "Married") is False
+
+
+def test_broker_address_component_helpers():
+    assert is_broker_address_component("Street Number", "2") is True
+    assert is_broker_address_component("Street Number", "12") is False
+    assert is_broker_address_component("Suburb / Locality", "WARRANDYTE") is True
+    assert is_broker_address_component("Suburb / Locality", "WARRANTYTE") is True
+    assert is_broker_address_component("Suburb / Locality", "HAWTHORN") is False
+    assert is_broker_address_component("Australian Postcode", "3113") is True
+    assert is_broker_address_component("Australian Postcode", "3122") is True
+    assert is_broker_address_component("Australian Postcode", "3000") is False
+    assert is_broker_address_component("State / Territory Code", "VIC") is True
+    assert is_broker_address_component("State / Territory Code", "V I C") is True
+    assert is_broker_address_component("State / Territory Code", "NSW") is False
+    # Street Name is already handled by is_broker_row, not the component helper.
+    assert is_broker_address_component("Street Name and Type", "AYLESBURY WAY") is False
+
+
+def test_fragment_rows_html_and_email():
+    assert is_fragment_row("Asset Holdings & Net Worth", "value</td>") is True
+    assert is_fragment_row("Monthly Living Expenses (HEM)", "<b>amount</b>") is True
+    assert is_fragment_row("Email Address", "not-an-email") is True
+    assert is_fragment_row("Email Address", "fixture@example.com") is False
+    assert is_fragment_row("Residency / Citizenship Status", "Australian citizen www.example.com") is True
+    assert is_fragment_row("Email Address", "www.example.com") is True
 
 
 def test_broker_own_pages_are_kept():

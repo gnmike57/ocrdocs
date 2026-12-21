@@ -131,7 +131,17 @@ test('rear licences link by expiry date, expiry month/year (MM-YY), evidence and
   await ingest(
     baseUrl,
     'b-front.png',
-    'Licence No: 22222222\nGiven Name: BELLA\nFamily Name: BRAVO\nDOB: 14-09-1981\nLicence Expiry: 05-02-2001',
+    [
+      'Licence No: 22222222',
+      'Given Name: BELLA',
+      'Family Name: BRAVO',
+      'DOB: 14-09-1981',
+      'Licence Expiry: 05-02-2001',
+      'Residential Address: 12 Fixture Street, Testville VIC 3000',
+      'Occupation: Fixture Engineer',
+      'Employer Name: Fixture Labs Pty Ltd',
+      'Employment Status: Full-time',
+    ].join('\n'),
   );
   await ingest(
     baseUrl,
@@ -194,7 +204,11 @@ test('rear licences link by expiry date, expiry month/year (MM-YY), evidence and
     path.join(rearDir, 'index.jsonl'),
     [
       // Unique month/year: only Bravo's front expires 02-2001 (05-02-2001).
-      row('rear-bravo-monthyear', rear['rear-bravo-monthyear'], { expiryMonth: 2, expiryYear: 2001 }),
+      row('rear-bravo-monthyear', rear['rear-bravo-monthyear'], {
+        expiryMonth: 2,
+        expiryYear: 2001,
+        cardNumber: 'P1234567',
+      }),
       // Shared month/year 03-1999 (Alpha 03-03-1999, Charlie 20-03-1999); the
       // rear's family name reduces to Charlie only.
       row('rear-shared-month-name', rear['rear-shared-month-name'], {
@@ -230,6 +244,22 @@ test('rear licences link by expiry date, expiry month/year (MM-YY), evidence and
   assert.equal(basisOf(bravo)['rear-bravo-monthyear'], 'expiry_month_year');
   const bravoRow = bravo.rearLicences.find((r) => r.occurrenceKey === 'rear-bravo-monthyear');
   assert.deepEqual(bravoRow.assignmentEvidence, ['expiryMonthYear']);
+  // The rear evidence cardNumber is promoted into keyIdentifiers with the
+  // rear crop as its source preview, and the card-read flag lights up.
+  const bravoCard = bravo.keyIdentifiers.find(
+    (k) => k.kind === 'licence_card' && k.canonical === 'P1234567',
+  );
+  assert.ok(bravoCard, 'licence_card key identifier should be promoted from rear evidence');
+  assert.equal(bravoCard.tier, 'single_source');
+  assert.equal(bravoCard.sources[0].previewUrl, '/rear-licences/assets/cards/rear-bravo-monthyear.jpg');
+  assert.equal(bravoCard.sources[0].previewLabel, 'Rear licence card crop');
+  assert.equal(bravo.licencesRead.card, true);
+  // Tier 1 address and Tier 2 employment summaries are computed server-side.
+  assert.equal(bravo.currentAddress?.value, '12 Fixture Street, Testville VIC 3000');
+  assert.equal(bravo.currentAddress?.sourceField, 'Residential Address');
+  assert.equal(bravo.employment?.jobTitle, 'Fixture Engineer');
+  assert.equal(bravo.employment?.company, 'Fixture Labs Pty Ltd');
+  assert.equal(bravo.employment?.employmentStatus, 'Full-time');
 
   const charlie = await detailFor('Charlie');
   assert.equal(basisOf(charlie)['rear-shared-month-name'], 'expiry_month_year_and_name');

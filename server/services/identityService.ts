@@ -66,6 +66,17 @@ const PASSPORT_FIELD = displayNameFor('passport_details');
 const LICENCE_FIELD = displayNameFor('drivers_licence');
 const LICENCE_CARD_FIELD = displayNameFor('licence_card_number');
 const CARD_NUMBER_FIELD = displayNameFor('card_number_masked');
+const RESIDENTIAL_ADDRESS_FIELD = displayNameFor('residential_address');
+const POSTAL_ADDRESS_FIELD = displayNameFor('postal_address');
+const UNIT_FIELD = displayNameFor('unit_level');
+const STREET_NUMBER_FIELD = displayNameFor('street_number');
+const STREET_NAME_FIELD = displayNameFor('street_name_type');
+const SUBURB_FIELD = displayNameFor('suburb_locality');
+const STATE_FIELD = displayNameFor('state_territory');
+const POSTCODE_FIELD = displayNameFor('postcode');
+const OCCUPATION_FIELD = displayNameFor('occupation_industry');
+const EMPLOYER_FIELD = displayNameFor('employer_details');
+const EMPLOYMENT_STATUS_FIELD = displayNameFor('employment_status');
 const CREDIT_SCORE_FIELD = displayNameFor('credit_score');
 
 /**
@@ -298,6 +309,9 @@ export interface KeyIdentifier {
     bbox?: NormalizedBBox;
     /** Which generator produced `bbox` (e.g. 'auto-tesseract'), when present. */
     bboxSource?: string;
+    /** Optional direct preview URL (e.g. a rear-licence card crop instead of a page). */
+    previewUrl?: string;
+    previewLabel?: string;
   }>;
 }
 
@@ -309,19 +323,40 @@ export interface CreditScoreSummary {
   filename: string;
 }
 
+/** The person's current residential address, promoted to Tier 1 on the profile page. */
+export interface IdentityAddressSummary {
+  value: string;
+  sourceField?: string;
+  documentId?: string;
+  documentFilename?: string;
+}
+
+/** The work sub-heading: current job title + company, deciphered when needed. */
+export interface IdentityEmploymentSummary {
+  jobTitle: string;
+  company: string;
+  employmentStatus: string;
+  documentId?: string;
+  documentFilename?: string;
+  decipheredFromText?: boolean;
+}
+
 export interface IdentityDetail extends IdentitySummary {
   documents: IdentityDocumentDetail[];
   fieldBreakdown: IdentityFieldEntry[];
   /** Every head photo extracted across this person's documents (verified first). */
   photos: IdentityPhoto[];
   /**
-   * Passport and driver's-licence values with their verification tier, corroboration
-   * count and exact source files. These are the key details the identity page promotes;
-   * every other field stays in `fieldBreakdown`.
+   * Passport, driver's-licence, licence-card and other identifier values with
+   * their verification tier, corroboration count and exact source files.
    */
   keyIdentifiers: KeyIdentifier[];
   /** The credit score, if any document for this person carried one. */
   creditScore: CreditScoreSummary | null;
+  /** Current residential address promoted to Tier 1 (null when none was extracted). */
+  currentAddress?: IdentityAddressSummary | null;
+  /** Work sub-heading: current job title and company (attempted from fields then raw text). */
+  employment?: IdentityEmploymentSummary | null;
 }
 
 function normalizeText(value: string): string {
@@ -642,6 +677,413 @@ export function createIdentityService(
       }
     }
     return null;
+  }
+
+  function cleanProfileValue(raw: unknown): string {
+    return String(raw ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^[,;:\-–]+\s*/, '')
+      .replace(/\s+[,;:\-–]+$/, '');
+  }
+
+  function isJunkProfileValue(value: string): boolean {
+    if (!value || value.length < 2 || value.length > 180) return true;
+    if (!/[A-Za-z]/.test(value)) return true;
+    if (/^(?:n\/?a|nil|none|unknown|not\s+(?:stated|provided|available|applicable)|[-—/]+)$/i.test(value)) return true;
+    if (/https?:\/\/|www\./i.test(value)) return true;
+    if (/\b(?:field\s*name|given\s*names?|family\s*name|date\s*of\s*birth|residential\s*address|occupation|employer)\b.*\b(?:label|value)\b/i.test(value))
+      return true;
+    return false;
+  }
+
+  interface FieldCandidate {
+    value: string;
+    confidence: number;
+    approved: boolean;
+    documentId: string;
+    documentFilename: string;
+  }
+
+  const ADDRESS_COMPONENT_FIELDS = new Set([
+    UNIT_FIELD,
+    STREET_NUMBER_FIELD,
+    STREET_NAME_FIELD,
+    SUBURB_FIELD,
+    STATE_FIELD,
+    POSTCODE_FIELD,
+  ]);
+
+  /** Every non-empty value of one field across all of a person's documents. */
+  function fieldCandidatesAcrossDocuments(
+    documents: IdentityDocumentDetail[],
+    fieldName: string,
+  ): FieldCandidate[] {
+    const out: FieldCandidate[] = [];
+    for (const detail of documents) {
+      const extraction = detail.extraction;
+      if (!extraction) continue;
+      for (const f of extraction.fields) {
+        if (f.name !== fieldName) continue;
+        const value = cleanProfileValue(f.correctedValue ?? f.value ?? '');
+        if (!value) continue;
+        out.push({
+          value,
+          confidence: Number.isFinite(f.confidence) ? Number(f.confidence) : 0,
+          approved: Boolean(f.approved),
+          documentId: detail.document.id,
+          documentFilename: detail.document.filename,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Approved first, then higher confidence; stable for equal candidates. */
+  function byCandidatePreference(a: FieldCandidate, b: FieldCandidate): number {
+    return Number(b.approved) - Number(a.approved) || b.confidence - a.confidence;
+  }
+
+  /** A value we are willing to promote as an address rather than showing junk. */
+  function isPlausibleAddressValue(raw: string): boolean {
+    const value = cleanProfileValue(raw);
+    if (!value || value.length < 8 || value.length > 240) return false;
+    if (isJunkProfileValue(value)) return false;
+    if (/\b\d{1,2}:\d{2}\b/.test(value)) return false; // clock/timestamp headers
+    if (/https?:\/\/|www\.|@/i.test(value)) return false;
+    const words = value.match(/[A-Za-z]{2,}/g) ?? [];
+    if (words.length < 2) return false;
+    if (!/\d/.test(value)) return false;
+    return true;
+  }
+
+  function normaliseStateCode(raw: string): string {
+    const compact = raw.replace(/\s+/g, '').toUpperCase();
+    if (/^(?:NSW|VIC|QLD|WA|SA|TAS|ACT|NT)$/.test(compact)) return compact;
+    return raw;
+  }
+
+  function composeAddressParts(parts: {
+    unit: string;
+    streetNumber: string;
+    streetName: string;
+    suburb: string;
+    state: string;
+    postcode: string;
+  }): string {
+    const street = [parts.streetNumber, parts.streetName].filter(Boolean).join(' ');
+    let value = [parts.unit ? `Unit ${parts.unit}` : '', street].filter(Boolean).join(' ');
+    if (parts.suburb) value += `${value ? ', ' : ''}${parts.suburb}`;
+    const tail = [parts.state, parts.postcode].filter(Boolean).join(' ');
+    if (tail) value += `${value ? ' ' : ''}${tail}`;
+    return cleanProfileValue(value);
+  }
+
+  /**
+   * Tier 1 current address: the best plausible Residential Address across the
+   * person's documents, otherwise an address composed from the structured
+   * components of ONE document (never mixing fields from different pages).
+   * Postal address is only a last-resort fallback when it reads as a street
+   * address. Junk values like a bare postcode, timestamp or OCR fragment are
+   * rejected instead of being promoted.
+   */
+  function currentAddressFor(documents: IdentityDocumentDetail[]): IdentityAddressSummary | null {
+    const direct = fieldCandidatesAcrossDocuments(documents, RESIDENTIAL_ADDRESS_FIELD)
+      .filter((c) => isPlausibleAddressValue(c.value))
+      .sort(byCandidatePreference)[0];
+    if (direct) {
+      return {
+        value: direct.value,
+        sourceField: RESIDENTIAL_ADDRESS_FIELD,
+        documentId: direct.documentId,
+        documentFilename: direct.documentFilename,
+      };
+    }
+
+    let bestComponent: { value: string; score: number; documentId: string; documentFilename: string } | null = null;
+    for (const detail of documents) {
+      const extraction = detail.extraction;
+      if (!extraction) continue;
+      const byName = new Map<string, { value: string; confidence: number; approved: boolean }>();
+      for (const f of extraction.fields) {
+        if (!ADDRESS_COMPONENT_FIELDS.has(f.name)) continue;
+        const value = cleanProfileValue(f.correctedValue ?? f.value ?? '');
+        if (!value) continue;
+        if (
+          f.name === STREET_NUMBER_FIELD ||
+          f.name === UNIT_FIELD ||
+          f.name === POSTCODE_FIELD
+        ) {
+          // Numeric components ("12", "3000") are meaningful even without letters.
+          if (!/\d/.test(value) || value.length > 16) continue;
+        } else if (isJunkProfileValue(value)) {
+          continue;
+        }
+        const candidate = { value, confidence: Number(f.confidence) || 0, approved: Boolean(f.approved) };
+        const existing = byName.get(f.name);
+        if (
+          !existing ||
+          (candidate.approved && !existing.approved) ||
+          (candidate.approved === existing.approved && candidate.confidence > existing.confidence)
+        ) {
+          byName.set(f.name, candidate);
+        }
+      }
+      const streetName = byName.get(STREET_NAME_FIELD)?.value ?? '';
+      if (!streetName) continue;
+      const postcodeRaw = byName.get(POSTCODE_FIELD)?.value ?? '';
+      const postcode = /^(?:0[2-9]\d{2}|[1-9]\d{3})$/.test(postcodeRaw.replace(/\s+/g, ''))
+        ? postcodeRaw.replace(/\s+/g, '')
+        : '';
+      const parts = {
+        unit: byName.get(UNIT_FIELD)?.value ?? '',
+        streetNumber: byName.get(STREET_NUMBER_FIELD)?.value ?? '',
+        streetName,
+        suburb: byName.get(SUBURB_FIELD)?.value ?? '',
+        state: normaliseStateCode(byName.get(STATE_FIELD)?.value ?? ''),
+        postcode,
+      };
+      if (!parts.streetNumber && !parts.suburb && !parts.postcode) continue;
+      const value = composeAddressParts(parts);
+      if (!isPlausibleAddressValue(value)) continue;
+      const present = [parts.unit, parts.streetNumber, parts.streetName, parts.suburb, parts.state, parts.postcode].filter(Boolean).length;
+      const confidenceSum = [...byName.values()].reduce((sum, c) => sum + c.confidence, 0);
+      const approvedBonus = [...byName.values()].some((c) => c.approved) ? 5 : 0;
+      const score = present * 10 + approvedBonus + confidenceSum / Math.max(1, byName.size);
+      if (!bestComponent || score > bestComponent.score) {
+        bestComponent = {
+          value,
+          score,
+          documentId: detail.document.id,
+          documentFilename: detail.document.filename,
+        };
+      }
+    }
+    if (bestComponent) {
+      return {
+        value: bestComponent.value,
+        sourceField: 'Address components',
+        documentId: bestComponent.documentId,
+        documentFilename: bestComponent.documentFilename,
+      };
+    }
+
+    const postal = fieldCandidatesAcrossDocuments(documents, POSTAL_ADDRESS_FIELD)
+      .filter((c) => isPlausibleAddressValue(c.value))
+      .sort(byCandidatePreference)[0];
+    if (postal) {
+      return {
+        value: postal.value,
+        sourceField: POSTAL_ADDRESS_FIELD,
+        documentId: postal.documentId,
+        documentFilename: postal.documentFilename,
+      };
+    }
+    return null;
+  }
+
+  const JOB_LABEL_RE =
+    /\b(?:occupation(?:\s*\/\s*industry)?|job\s*title|profession|current\s+(?:job|role|position|occupation)|position\s+held|employment\s+role)\s*[:\-–]\s*([^\r\n]{2,100})/gi;
+  const COMPANY_LABEL_RE =
+    /\b(?:employer(?:\s*\/\s*company\s*name|\s*name)?|company\s*name|business\s*name)\s*[:\-–]\s*([^\r\n]{2,100})/gi;
+  const EMPLOYER_PHRASE_RE =
+    /\b(?:works?\s+(?:at|for)|employed\s+(?:by|at|with))\s+([^\r\n]{2,100})/gi;
+  const EMPLOYMENT_FRAGMENT_RE =
+    /\b(?:tribunal|agreement|complaint|verif|credit\s+provider|responsibility|for\s+more\s+details|payments\s+they\s+made|online\s+verification|homeaffairs|licen[cs]e\s*(?:no|number)|telephone|solicitor|conveyancer|abn|acn|tfn|bsb|www\.|@)\b/i;
+
+  function cleanEmploymentValue(raw: string): string {
+    let value = cleanProfileValue(raw);
+    // Stop at the next inline label on the same line.
+    value = value.split(/\s{2,}|\s+(?=(?:employer|company|occupation|job\s*title|abn|phone|email)\s*[:=-])/i)[0];
+    // Drop a leading redundant label the OCR matcher kept ("Name: ...").
+    value = cleanProfileValue(value.replace(/^(?:name|employer|company|business)\s*[:=-]\s*/i, ''));
+    if (isJunkProfileValue(value)) return '';
+    if (value.length > 90) return '';
+    if (value.split(/\s+/).filter(Boolean).length > 8) return '';
+    if (/^(?:full[- ]?time|part[- ]?time|casual|contractor|self[- ]?employed|unemployed)$/i.test(value)) return '';
+    if (/^[\d\s.,-]+$/.test(value)) return '';
+    if (EMPLOYMENT_FRAGMENT_RE.test(value)) return '';
+    // A raw-text sentence ("operates as ...", "the company ...") is not a job/company.
+    const words = value.split(/\s+/).filter(Boolean);
+    if (words.length >= 2 && words.filter((w) => /^[a-z]/.test(w)).length >= 2) return '';
+    if (/[.!?;]\s+\S/.test(value)) return '';
+    return value;
+  }
+
+  function cleanEmploymentStatus(raw: string): string {
+    const value = cleanProfileValue(raw);
+    if (isJunkProfileValue(value)) return '';
+    if (value.length > 60) return '';
+    if (EMPLOYMENT_FRAGMENT_RE.test(value)) return '';
+    if (value.split(/\s+/).filter(Boolean).length > 8) return '';
+    return value;
+  }
+
+  function decipherEmployment(rawText: string): { jobTitle: string; company: string } {
+    let jobTitle = '';
+    let company = '';
+    if (!rawText) return { jobTitle, company };
+    for (const m of rawText.matchAll(JOB_LABEL_RE)) {
+      const candidate = cleanEmploymentValue(m[1] ?? '');
+      if (candidate) {
+        jobTitle = candidate;
+        break;
+      }
+    }
+    for (const rx of [COMPANY_LABEL_RE, EMPLOYER_PHRASE_RE]) {
+      if (company) break;
+      for (const m of rawText.matchAll(rx)) {
+        const candidate = cleanEmploymentValue(m[1] ?? '');
+        if (candidate) {
+          company = candidate;
+          break;
+        }
+      }
+    }
+    return { jobTitle, company };
+  }
+
+  function bestCleanedField(
+    documents: IdentityDocumentDetail[],
+    fieldName: string,
+    cleaner: (raw: string) => string,
+  ): { value: string; documentId?: string; documentFilename?: string } {
+    const candidates = fieldCandidatesAcrossDocuments(documents, fieldName)
+      .sort(byCandidatePreference)
+      .map((c) => ({ ...c, cleaned: cleaner(c.value) }))
+      .filter((c) => c.cleaned);
+    const best = candidates[0];
+    if (!best) return { value: '' };
+    return {
+      value: best.cleaned,
+      documentId: best.documentId,
+      documentFilename: best.documentFilename,
+    };
+  }
+
+  /**
+   * Tier 2 work sub-heading: current job title + company. Reads the best
+   * plausible Occupation/Employer fields across all documents first; when
+   * either is missing, tries strictly-labelled lines in document raw text.
+   * Honest: returns null when no usable value exists rather than inventing one.
+   */
+  function employmentFor(documents: IdentityDocumentDetail[]): IdentityEmploymentSummary | null {
+    const jobEntry = bestCleanedField(documents, OCCUPATION_FIELD, cleanEmploymentValue);
+    const companyEntry = bestCleanedField(documents, EMPLOYER_FIELD, cleanEmploymentValue);
+    const statusEntry = bestCleanedField(documents, EMPLOYMENT_STATUS_FIELD, cleanEmploymentStatus);
+    let jobTitle = jobEntry.value;
+    let company = companyEntry.value;
+    let documentId = jobEntry.documentId ?? companyEntry.documentId ?? statusEntry.documentId;
+    let documentFilename = jobEntry.documentFilename ?? companyEntry.documentFilename ?? statusEntry.documentFilename;
+    let decipheredFromText = false;
+    if (!jobTitle || !company) {
+      for (const detail of documents) {
+        const rawText = detail.extraction?.rawText ?? '';
+        if (!rawText) continue;
+        const found = decipherEmployment(rawText);
+        if (!jobTitle && found.jobTitle) {
+          jobTitle = found.jobTitle;
+          documentId = documentId ?? detail.document.id;
+          documentFilename = documentFilename ?? detail.document.filename;
+          decipheredFromText = true;
+        }
+        if (!company && found.company) {
+          company = found.company;
+          documentId = documentId ?? detail.document.id;
+          documentFilename = documentFilename ?? detail.document.filename;
+          decipheredFromText = true;
+        }
+        if (jobTitle && company) break;
+      }
+    }
+    // If the occupation value reads "Role at Company", split out the company
+    // when no separate employer was extracted.
+    if (jobTitle && !company) {
+      const m = /^(.{2,70}?)\s+(?:at|@)\s+(.{2,80})$/i.exec(jobTitle);
+      if (m) {
+        const splitCompany = cleanEmploymentValue(m[2]);
+        const splitTitle = cleanEmploymentValue(m[1]);
+        if (splitCompany && splitTitle) {
+          jobTitle = splitTitle;
+          company = splitCompany;
+        }
+      }
+    }
+    if (!jobTitle && !company && !statusEntry.value) return null;
+    return {
+      jobTitle,
+      company,
+      employmentStatus: statusEntry.value,
+      ...(documentId ? { documentId } : {}),
+      ...(documentFilename ? { documentFilename } : {}),
+      ...(decipheredFromText ? { decipheredFromText: true } : {}),
+    };
+  }
+
+  /**
+   * Merge licence-card numbers read off rear-card evidence into the promoted
+   * key identifiers, so a card number detected on the back of the licence (the
+   * top-right CARD NO. on VIC cards / equivalent) shows up as a Tier 1 value
+   * with the rear crop as its source preview.
+   */
+  function mergeRearLicenceCardIdentifiers(
+    keyIds: KeyIdentifier[],
+    rears: PlacedRearLicence[],
+  ): KeyIdentifier[] {
+    const identifiers: KeyIdentifier[] = keyIds.map((k) => ({
+      ...k,
+      sources: (k.sources ?? []).map((s) => ({ ...s })),
+    }));
+    const licenceCanonicals = new Set(
+      identifiers.filter((k) => k.kind === 'licence').map((k) => k.canonical),
+    );
+    for (const rear of rears) {
+      const raw = String(rear.evidence?.cardNumber ?? '').trim();
+      if (!raw) continue;
+      const canonical = canonicaliseIdentifier(raw);
+      if (!canonical || !/\d/.test(canonical)) continue;
+      if (licenceCanonicals.has(canonical)) continue;
+      const source = {
+        documentId: rear.documentId ?? '',
+        filename: rear.document || 'rear-licence',
+        mimeType: 'image/jpeg',
+        previewUrl: rear.cardUrl,
+        previewLabel: 'Rear licence card crop',
+      };
+      let entry = identifiers.find((k) => k.kind === 'licence_card' && k.canonical === canonical);
+      if (!entry) {
+        const tier = verificationTier('licence_card', canonical, 1);
+        const reported = tier === 'absent' ? 'format_fail' : tier;
+        entry = {
+          kind: 'licence_card',
+          label: 'Licence Card Number',
+          value: raw,
+          canonical,
+          tier: reported,
+          explanation: tierExplanation(reported, 1),
+          sourceCount: 1,
+          sources: [source],
+        };
+        identifiers.push(entry);
+      } else {
+        const duplicate = entry.sources.some(
+          (s) => (s.previewUrl && s.previewUrl === source.previewUrl) || (!s.previewUrl && source.documentId && s.documentId === source.documentId),
+        );
+        if (!duplicate) entry.sources.push(source);
+        entry.sourceCount = entry.sources.length;
+        const tier = verificationTier('licence_card', canonical, entry.sourceCount);
+        entry.tier = tier === 'absent' ? 'format_fail' : tier;
+        entry.explanation = tierExplanation(entry.tier, entry.sourceCount);
+      }
+    }
+    for (const entry of identifiers) {
+      if (entry.kind !== 'licence_card') continue;
+      // Prefer the rear card crop as the first source preview.
+      entry.sources.sort((a, b) => Number(Boolean(b.previewUrl)) - Number(Boolean(a.previewUrl)));
+    }
+    return identifiers.sort(
+      (a, b) => IDENTIFIER_KIND_ORDER.indexOf(a.kind) - IDENTIFIER_KIND_ORDER.indexOf(b.kind),
+    );
   }
 
   interface GroupSnapshot {
@@ -1323,8 +1765,8 @@ export function createIdentityService(
    * AND is attributed to exactly one profile corpus-wide (leading-zero
    * normalized, so `038608335` and `38608335` are the same read). The card
    * flag means the licence CARD's own number was read off a card scan: a
-   * rear occurrence placed on this profile whose document OCR carries the
-   * card's number.
+   * format-valid `cardNumber` in the evidence of a rear occurrence placed on
+   * this profile (or a format-valid card-number field on its documents).
    *
    * Also returns every root a rear occurrence was placed on at all — the
    * "licence BACK scan" evidence the identity-search filter needs, which
@@ -1367,8 +1809,8 @@ export function createIdentityService(
       const placed = placements.get(rear.occurrenceKey);
       if (!placed?.identityId) continue;
       rearRoots.add(placed.identityId);
-      const ownLicence = rear.documentId ? (snapshot.linkFields.get(rear.documentId)?.licence ?? '') : '';
-      if (licenceKeysOf(ownLicence).length > 0) cardRoots.add(placed.identityId);
+      const card = canonicaliseIdentifier(String(rear.evidence?.cardNumber ?? ''));
+      if (card && isValidIdentifier('licence_card', card)) cardRoots.add(placed.identityId);
     }
     const flags = new Map<string, { licence: boolean; card: boolean }>();
     for (const [root, keys] of clusterLicences) {
@@ -1612,19 +2054,28 @@ export function createIdentityService(
 
     const placements = placeRears(snapshot, rears);
     const { flags, rearRoots } = readFlags(snapshot, rears);
+    const placedRearLicences = applyPlacements(rears, placements).filter((r) => r.identityId === identityId);
+    const keyIdentifiers = mergeRearLicenceCardIdentifiers(keyIdentifiersFor(documents), placedRearLicences);
+    const readState = flags.get(identityId) ?? { licence: false, card: false };
+    const summary = toSummary(
+      identityId,
+      group,
+      {
+        licence: readState.licence,
+        card: readState.card || keyIdentifiers.some((k) => k.kind === 'licence_card' && k.tier !== 'format_fail'),
+      },
+      rearRoots.has(identityId),
+    );
     return {
-      ...toSummary(
-        identityId,
-        group,
-        flags.get(identityId) ?? { licence: false, card: false },
-        rearRoots.has(identityId),
-      ),
+      ...summary,
       documents,
       fieldBreakdown: Array.from(bestByField.values()).sort(byCatalogueOrder),
       photos: photosForGroup(group),
-      rearLicences: applyPlacements(rears, placements).filter((r) => r.identityId === identityId),
-      keyIdentifiers: keyIdentifiersFor(documents),
+      rearLicences: placedRearLicences,
+      keyIdentifiers,
       creditScore: creditScoreFor(documents),
+      currentAddress: currentAddressFor(documents),
+      employment: employmentFor(documents),
     };
   }
 

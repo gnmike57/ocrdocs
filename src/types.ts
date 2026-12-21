@@ -347,7 +347,31 @@ export interface KeyIdentifier {
     bbox?: { x: number; y: number; w: number; h: number };
     /** Generator label for `bbox`, e.g. 'auto-tesseract'. */
     bboxSource?: string;
+    /** Optional direct preview URL (e.g. a rear-licence card crop instead of a page). */
+    previewUrl?: string;
+    previewLabel?: string;
   }>;
+}
+
+/** The person's current residential address, promoted to Tier 1 on the profile page. */
+export interface IdentityAddressSummary {
+  value: string;
+  sourceField?: string;
+  documentId?: string;
+  documentFilename?: string;
+}
+
+/**
+ * The person's work sub-heading: current job title + company, deciphered from
+ * the extracted fields or, when those are absent, from document text lines.
+ */
+export interface IdentityEmploymentSummary {
+  jobTitle: string;
+  company: string;
+  employmentStatus: string;
+  documentId?: string;
+  documentFilename?: string;
+  decipheredFromText?: boolean;
 }
 
 /** The credit score the identity page promotes to a top-level heading. */
@@ -396,6 +420,10 @@ export interface IdentityDetail extends IdentitySummary {
    */
   keyIdentifiers: KeyIdentifier[];
   creditScore: CreditScoreSummary | null;
+  /** Current residential address promoted to Tier 1 (null when none was extracted). */
+  currentAddress?: IdentityAddressSummary | null;
+  /** Work sub-heading: current job title and company (attempted from fields then raw text). */
+  employment?: IdentityEmploymentSummary | null;
 }
 
 /** Raw `fields` row shape, as returned by GET /api/extractions/:id/fields. */

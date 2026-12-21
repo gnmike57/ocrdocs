@@ -90,7 +90,12 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
     }
   };
 
-  const visibleFields = extraction?.fields.filter((f) => f.value) ?? [];
+  // Show the effective value: a reviewer correction wins, and a cleared value
+  // (correctedValue === '') hides the purged raw extraction from the card.
+  const visibleFields =
+    extraction?.fields
+      .map((f) => ({ ...f, displayValue: f.correctedValue ?? f.value }))
+      .filter((f) => Boolean(f.displayValue)) ?? [];
 
   return (
     <div className="neon-card rounded-xl p-4">
@@ -195,7 +200,7 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
               >
                 <span className="text-slate-400 font-mono break-words shrink-0 max-w-[55%]">{f.name}:</span>
                 <span className="font-mono font-semibold text-matrix-300 break-words text-right whitespace-pre-wrap">
-                  {f.value}
+                  {f.displayValue}
                 </span>
               </div>
             ))}

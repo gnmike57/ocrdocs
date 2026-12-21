@@ -641,7 +641,7 @@ export const IdentitiesView: React.FC = () => {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
+          <div className="grid w-full shrink-0 grid-cols-2 gap-2 sm:gap-2.5 lg:w-[440px]">
             <button
               onClick={() => {
                 void fetchIdentities();
@@ -921,7 +921,13 @@ export const IdentitiesView: React.FC = () => {
                   review only — not assigned to a person
                 </span>
               </div>
-              <div className="p-2 sm:p-3 grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2 max-h-72 overflow-y-auto">
+              <div
+                className={`p-2 sm:p-3 grid gap-2 max-h-72 overflow-y-auto ${
+                  evidence.length <= 8
+                    ? 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-4'
+                    : 'grid-cols-4 sm:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10'
+                }`}
+              >
                 {evidence.map((item) => {
                   const imageUrl = item.url || item.cardUrl;
                   // Face-match suggestion: resolve the profile name(s) from the
@@ -970,7 +976,7 @@ export const IdentitiesView: React.FC = () => {
                             alt={item.document || item.kind}
                             caption={`${item.kind} ${item.assignmentState}${item.document ? ` ${item.document}` : ''}`}
                             className="block w-full h-full"
-                            imgClassName="w-full h-full object-cover"
+                            imgClassName={`w-full h-full ${item.kind === 'rear_licence' ? 'object-contain' : 'object-cover'}`}
                           />
                         ) : (
                           <span className="w-full h-full flex items-center justify-center text-[9px] font-mono text-slate-600">
@@ -978,7 +984,7 @@ export const IdentitiesView: React.FC = () => {
                           </span>
                         )}
                       </span>
-                      <span className="block mt-1 text-[9px] font-mono uppercase text-slate-500 truncate">
+                      <span className="block mt-1 text-[10px] font-mono uppercase text-slate-400 truncate">
                         {item.kind === 'headshot' ? 'head' : 'rear'} ·{' '}
                         {item.assignmentState === 'unassigned' ? 'unassigned' : 'review'}
                       </span>

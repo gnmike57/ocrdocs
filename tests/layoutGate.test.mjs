@@ -378,6 +378,223 @@ test('identity detail page layout gate (SSR, synthetic fixtures)', async (t) => 
     assert.ok(!oneGroupHtml.includes('licence-doc-8.png'));
   });
 
+  await t.test('tiered profile: name + work sub-heading, Tier 1 address/card, Tier 2 employment, Tier 3 remainder', () => {
+    const cardNumber = 'P1234567';
+    const keyIds = [
+      makeKeyId('licence', "Driver's Licence Number", '043192383', 'doc-licence-1', 'licence-front.png'),
+      {
+        ...makeKeyId('licence_card', 'Licence Card Number', cardNumber, 'doc-rear-1', 'rear-fixture.png'),
+        sources: [
+          {
+            documentId: 'doc-rear-1',
+            filename: 'rear-fixture.png',
+            mimeType: 'image/jpeg',
+            previewUrl: '/api/rear/rear-fixture-1/card',
+            previewLabel: 'Rear licence card crop',
+          },
+        ],
+      },
+    ];
+    const fields = [
+      {
+        name: 'Residential Address',
+        value: '12 Fixture Street, Testville VIC 3000',
+        confidence: 96,
+        approved: true,
+        documentId: 'doc-1',
+        documentFilename: 'doc-1.png',
+      },
+      {
+        name: 'Occupation / Industry',
+        value: 'Fixture Engineer',
+        confidence: 95,
+        approved: true,
+        documentId: 'doc-1',
+        documentFilename: 'doc-1.png',
+      },
+      {
+        name: 'Employer / Company Name',
+        value: 'Fixture Labs Pty Ltd',
+        confidence: 94,
+        approved: true,
+        documentId: 'doc-1',
+        documentFilename: 'doc-1.png',
+      },
+      {
+        name: 'Employment Status / Type',
+        value: 'Full-time',
+        confidence: 93,
+        approved: false,
+        documentId: 'doc-1',
+        documentFilename: 'doc-1.png',
+      },
+      {
+        name: 'Email Address',
+        value: 'fixture@example.com',
+        confidence: 92,
+        approved: false,
+        documentId: 'doc-1',
+        documentFilename: 'doc-1.png',
+      },
+      {
+        name: 'Email Address',
+        value: 'not-an-email',
+        confidence: 91,
+        approved: false,
+        documentId: 'doc-2',
+        documentFilename: 'doc-2.png',
+      },
+      {
+        name: 'Fixture Remaining Detail',
+        value: 'fixture-remaining-value',
+        confidence: 90,
+        approved: false,
+        documentId: 'doc-1',
+        documentFilename: 'doc-1.png',
+      },
+    ];
+    const html = renderer.render(
+      makeIdentity({
+        keyIdentifiers: keyIds,
+        fieldBreakdown: fields,
+        currentAddress: {
+          value: '12 Fixture Street, Testville VIC 3000',
+          sourceField: 'Residential Address',
+          documentId: 'doc-1',
+          documentFilename: 'doc-1.png',
+        },
+        employment: {
+          jobTitle: 'Fixture Engineer',
+          company: 'Fixture Labs Pty Ltd',
+          employmentStatus: 'Full-time',
+          documentId: 'doc-1',
+          documentFilename: 'doc-1.png',
+        },
+        rearLicences: [makeRear({ evidence: { expiryMonth: 3, expiryYear: 2029, cardNumber } })],
+      }),
+    );
+    const text = visibleText(html);
+    assert.ok(html.includes('data-testid="tier-1-name"'));
+    assert.ok(html.includes('data-testid="employment-subheading"'));
+    assert.ok(html.includes('Fixture Engineer'));
+    assert.ok(html.includes('Fixture Labs Pty Ltd'));
+    assert.equal(countOccurrences(html, 'data-testid="current-address"'), 1);
+    assert.ok(html.includes('12 Fixture Street, Testville VIC 3000'));
+    assert.ok(html.includes('data-testid="tier-2"'));
+    assert.ok(html.includes('data-testid="tier-3"'));
+    assert.ok(html.includes('Tier 3 // Remaining Details // 1 fields'));
+    assert.ok(html.includes('fixture-remaining-value'));
+    // Malformed email is not promoted to Tier 2; promoted fields do not repeat in Tier 3.
+    assert.ok(!text.includes('not-an-email'));
+    const tier3Html = html.slice(html.indexOf('data-testid="tier-3"'));
+    assert.ok(!tier3Html.includes('Residential Address'));
+    assert.ok(!tier3Html.includes('Occupation / Industry'));
+    assert.ok(!tier3Html.includes('Employer / Company Name'));
+    // The card identifier shows the rear card crop preview and hides Compare for a direct preview.
+    assert.ok(html.includes(`>${cardNumber}<`));
+    assert.ok(html.includes('src="/api/rear/rear-fixture-1/card"'));
+    assert.equal(countOccurrences(html, 'data-testid="key-identifier"'), 2);
+    assert.equal(countOccurrences(html, 'data-testid="compare-identifier"'), 1);
+    // The rear grid also prints the detected card number.
+    assert.ok(html.includes('data-testid="rear-card-number"'));
+    assert.ok(html.includes(`Card No. <span class="text-matrix-200">${cardNumber}</span>`));
+  });
+
+  await t.test('implausible address values are rejected; partial address components do not compose', () => {
+    const junkHtml = renderer.render(
+      makeIdentity({
+        currentAddress: null,
+        fieldBreakdown: [
+          {
+            name: 'Residential Address',
+            value: '3000',
+            confidence: 92,
+            approved: false,
+            documentId: 'doc-1',
+            documentFilename: 'doc-1.png',
+          },
+          {
+            name: 'Street Number',
+            value: '2',
+            confidence: 92,
+            approved: false,
+            documentId: 'doc-1',
+            documentFilename: 'doc-1.png',
+          },
+          {
+            name: 'Suburb / Locality',
+            value: 'TESTVILLE',
+            confidence: 92,
+            approved: false,
+            documentId: 'doc-1',
+            documentFilename: 'doc-1.png',
+          },
+          {
+            name: 'State / Territory Code',
+            value: 'VIC',
+            confidence: 92,
+            approved: false,
+            documentId: 'doc-1',
+            documentFilename: 'doc-1.png',
+          },
+          {
+            name: 'Australian Postcode',
+            value: '3000',
+            confidence: 92,
+            approved: false,
+            documentId: 'doc-1',
+            documentFilename: 'doc-1.png',
+          },
+        ],
+      }),
+    );
+    // Backend said null (no plausible address); the current-address value node
+    // must not appear and the partial components must not leak into Tier 3.
+    assert.ok(!junkHtml.includes('data-testid="current-address"'));
+    assert.ok(!visibleText(junkHtml).includes('TESTVILLE'));
+    // Legacy payload without currentAddress uses the same plausibility checks.
+    const legacyHtml = renderer.render(
+      makeIdentity({
+        fieldBreakdown: [
+          {
+            name: 'Residential Address',
+            value: '3000',
+            confidence: 92,
+            approved: false,
+            documentId: 'doc-1',
+            documentFilename: 'doc-1.png',
+          },
+          {
+            name: 'Street Name and Type',
+            value: 'Fixture Street',
+            confidence: 92,
+            approved: false,
+            documentId: 'doc-1',
+            documentFilename: 'doc-1.png',
+          },
+          {
+            name: 'Street Number',
+            value: '12',
+            confidence: 92,
+            approved: false,
+            documentId: 'doc-1',
+            documentFilename: 'doc-1.png',
+          },
+          {
+            name: 'Suburb / Locality',
+            value: 'Testville',
+            confidence: 92,
+            approved: false,
+            documentId: 'doc-1',
+            documentFilename: 'doc-1.png',
+          },
+        ],
+      }),
+    );
+    assert.ok(legacyHtml.includes('data-testid="current-address"'));
+    assert.ok(visibleText(legacyHtml).includes('12 Fixture Street, Testville'));
+  });
+
   await t.test('name and DOB use legible mono, never the Orbitron glitch-heading face', () => {
     const html = renderer.render(makeIdentity({}));
     assert.ok(!html.includes('glitch-heading'), 'rendered page must not use glitch-heading');

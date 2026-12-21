@@ -17,11 +17,15 @@ reliable enough to store:
   * labelled card number: 14 rows produced a single candidate across four
     OCR passes, 10 of them with the SAME token agreed by >=2 passes; those
     are stored here as `cardNumber` (still unverified evidence, never
-    overwriting an existing key).
+    overwriting an existing key). The pass now auto-orients on all four
+    rotations when OSD returns no angle and adds a focused, upscaled TOP-RIGHT
+    crop (where Victorian cards print "CARD NO.") plus OCR-misread label
+    normalisation ("CARDN0" -> "CARD NO").
 
 Acceptance rule (conservative):
-  1. collect label matches across four OCR source groups (raw psm 11, raw
-     psm 6, upscaled+autocontrast psm 11/6, OSD-rotated upscaled psm 11/3);
+  1. collect label matches across source groups (raw psm 11/6, upscaled
+     pre-orientation psm 11/6, oriented full-card psm 6/11, and the upscaled
+     top-right crop psm 6/11);
   2. the union of distinct tokens must have size 1;
   3. that single token must appear in >= 2 source groups;
   4. the token must pass the card-number format check (6-16 alphanumerics,
@@ -53,10 +57,35 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from backfill_licence_card import is_format_valid  # noqa: E402
 
 CARD_LINE = re.compile(
-    r"(?:card\s*(?:no|number|#)|licen[cs]e\s*card)[^A-Za-z0-9]{0,8}([A-Za-z0-9]{6,16})\b",
+    r"(?:card\s*(?:no|number|#)|licen[cs]e\s*card(?:\s*(?:no|number|#))?)"
+    r"[^A-Za-z0-9]{0,8}(?!(?:NUMBER|NUM|CARD|NO)\b)([A-Za-z0-9]{6,16})\b",
     re.I,
 )
 ROTATE_RE = re.compile(r"Rotate:\s*(\d+)")
+ORIENT_KEYWORDS = (
+    "LICENCE", "CARD", "DRIVING", "CONDITIONS", "EXPIRY", "VICTORIA",
+    "VICROADS", "DRIVER", "VALID", "DATE", "BIRTH", "ADDRESS", "STATE",
+)
+
+
+def normalise_card_text(text: str) -> str:
+    """Collapse common OCR misreads around the CARD NO. label."""
+    out = (text or "").upper()
+    out = re.sub(r"CARD\s*N[0O]\b", "CARD NO", out)
+    return out
+
+
+def _text_score(text: str) -> int:
+    if not text:
+        return 0
+    upper = text.upper()
+    return sum(1 for ch in text if ch.isalnum()) + 30 * sum(
+        1 for word in ORIENT_KEYWORDS if word in upper
+    )
+
+
+def _card_label_tokens(text: str) -> set[str]:
+    return {m.group(1).upper() for m in CARD_LINE.finditer(normalise_card_text(text))}
 
 
 def _ocr(path: Path, psm: str, timeout: int = 40) -> str:
@@ -87,7 +116,8 @@ def _preprocess(card: Path, tmp: Path, stem: str) -> tuple[Path, Path] | None:
         img.save(pre)
     except Exception:
         return None
-    # Orientation via tesseract OSD; fall back to the unrotated image.
+    # Orientation: first try tesseract OSD; many phone photos return no angle,
+    # so fall back to scoring all four rotations for upright licence keywords.
     angle = 0
     try:
         out = subprocess.run(
@@ -101,6 +131,24 @@ def _preprocess(card: Path, tmp: Path, stem: str) -> tuple[Path, Path] | None:
             angle = int(m.group(1)) % 360
     except Exception:
         angle = 0
+    if angle not in (90, 180, 270):
+        # Score a downscaled copy of all four rotations for upright keywords.
+        try:
+            small = img.copy()
+            small.thumbnail((900, 900))
+            scores: dict[int, int] = {}
+            for candidate in (0, 90, 180, 270):
+                rotated = small.rotate(-candidate, expand=True) if candidate else small
+                probe = tmp / f"{stem}_probe_{candidate}.png"
+                rotated.save(probe)
+                scores[candidate] = _text_score(_ocr(probe, "6"))
+                try:
+                    probe.unlink()
+                except OSError:
+                    pass
+            angle = max((0, 90, 180, 270), key=lambda a: (scores.get(a, 0), -a))
+        except Exception:
+            angle = 0
     rot = tmp / f"{stem}_rot.png"
     try:
         if angle in (90, 180, 270):
@@ -122,20 +170,37 @@ def extract_for_card(card: Path, occurrence_prefix: str) -> dict[str, set[str]]:
         raw11 = _ocr(card, "11")
         raw6 = _ocr(card, "6")
         for name, text in (("raw11", raw11), ("raw6", raw6)):
-            found = {m.group(1).upper() for m in CARD_LINE.finditer(text)}
+            found = _card_label_tokens(text)
             if found:
                 groups[name] = found
         prepared = _preprocess(card, tmp, occurrence_prefix)
         if prepared:
             pre, rot = prepared
             pre_text = _ocr(pre, "11") + "\n" + _ocr(pre, "6")
-            rot_text = _ocr(rot, "11") + "\n" + _ocr(rot, "3")
-            found = {m.group(1).upper() for m in CARD_LINE.finditer(pre_text)}
+            rot_text = _ocr(rot, "6") + "\n" + _ocr(rot, "11")
+            found = _card_label_tokens(pre_text)
             if found:
                 groups["pre"] = found
-            found = {m.group(1).upper() for m in CARD_LINE.finditer(rot_text)}
+            found = _card_label_tokens(rot_text)
             if found:
                 groups["rot"] = found
+            # Focused TOP-RIGHT crop of the oriented card: where Victorian
+            # licences print "CARD NO. XXXXXXX". Upscaled so the small label
+            # resolves even when the full-card pass misses it.
+            try:
+                upright = Image.open(rot).convert("L")
+                w, h = upright.size
+                crop = upright.crop((int(w * 0.42), 0, w, max(1, int(h * 0.50))))
+                crop = crop.resize((max(1, crop.width * 2), max(1, crop.height * 2)), Image.LANCZOS)
+                crop = ImageOps.autocontrast(crop)
+                crop_path = tmp / f"{occurrence_prefix}_topright.png"
+                crop.save(crop_path)
+                tr_text = _ocr(crop_path, "6") + "\n" + _ocr(crop_path, "11")
+                found = _card_label_tokens(tr_text)
+                if found:
+                    groups["topright"] = found
+            except Exception:
+                pass
     return groups
 
 

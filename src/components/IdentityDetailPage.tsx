@@ -27,6 +27,9 @@ import {
   Copy,
   Check,
   Columns2,
+  Briefcase,
+  Building2,
+  MapPin,
 } from 'lucide-react';
 import type {
   IdentityDetail,
@@ -166,12 +169,19 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
   const candidates =
     identifier.sources.length > 0 && identifier.sources[0].mimeType === undefined
       ? [identifier.sources[0]]
-      : identifier.sources.filter((s) => isPreviewableMime(s.mimeType));
+      : identifier.sources.filter((s) => Boolean(s.previewUrl) || isPreviewableMime(s.mimeType));
   const [candidateIdx, setCandidateIdx] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const primary = candidates[candidateIdx] ?? identifier.sources[0] ?? null;
   const showImage = !!primary && candidates.length > 0 && !imgFailed;
+  const primaryPreviewSrc = primary
+    ? primary.previewUrl ?? `/api/documents/${primary.documentId}/preview`
+    : '';
+  const primaryFallbackSrc = primary
+    ? primary.previewUrl ?? `/api/documents/${primary.documentId}/thumb`
+    : '';
+  const primaryFileHref = primary && primary.documentId ? `/api/documents/${primary.documentId}/file` : null;
   return (
     <div className="neon-card rounded-xl p-4 sm:p-5" data-testid="key-identifier">
       <div className="flex flex-col gap-4 md:flex-row md:items-start">
@@ -197,18 +207,25 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
               </div>
               <ul className="space-y-1">
                 {identifier.sources.map((s) => (
-                  <li key={s.documentId} className="text-[11px] font-mono">
-                    <a
-                      href={`/api/documents/${s.documentId}/file`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 text-cyan-300 hover:text-cyan-200 transition-colors hover:underline underline-offset-2 max-w-full"
-                      title={`${s.filename} — open the exact source file this value came from`}
-                    >
-                      <FileText className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{s.filename}</span>
-                      <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-70" />
-                    </a>
+                  <li key={`${s.documentId}-${s.previewUrl ?? s.filename}`} className="text-[11px] font-mono">
+                    {s.documentId ? (
+                      <a
+                        href={`/api/documents/${s.documentId}/file`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 text-cyan-300 hover:text-cyan-200 transition-colors hover:underline underline-offset-2 max-w-full"
+                        title={`${s.filename} — open the exact source file this value came from`}
+                      >
+                        <FileText className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{s.filename}</span>
+                        <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-70" />
+                      </a>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 text-slate-400 max-w-full">
+                        <FileText className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{s.filename}</span>
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -218,32 +235,39 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
         {primary && (
           <div className="w-full md:w-64 lg:w-96 shrink-0">
             {!showImage ? (
-              <a
-                href={`/api/documents/${primary.documentId}/file`}
-                target="_blank"
-                rel="noreferrer"
-                className="flex flex-col items-center justify-center gap-2 aspect-[1.6] rounded-lg border border-white/10 hover:border-cyan-500/50 transition-colors bg-black/60 text-xs font-mono text-slate-400 hover:text-cyan-300 px-4 text-center"
-                title={`Open ${primary.filename}`}
-              >
-                <FileText className="w-7 h-7" />
-                <span>
-                  {candidates.length > 0 && imgFailed
-                    ? 'Preview could not be loaded'
-                    : 'Preview unavailable for this document type'}
-                </span>
-                <span className="inline-flex items-center gap-1 text-cyan-300">
-                  Open source file <ExternalLink className="w-3 h-3" />
-                </span>
-              </a>
+              primaryFileHref ? (
+                <a
+                  href={primaryFileHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex flex-col items-center justify-center gap-2 aspect-[1.6] rounded-lg border border-white/10 hover:border-cyan-500/50 transition-colors bg-black/60 text-xs font-mono text-slate-400 hover:text-cyan-300 px-4 text-center"
+                  title={`Open ${primary.filename}`}
+                >
+                  <FileText className="w-7 h-7" />
+                  <span>
+                    {candidates.length > 0 && imgFailed
+                      ? 'Preview could not be loaded'
+                      : 'Preview unavailable for this document type'}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-cyan-300">
+                    Open source file <ExternalLink className="w-3 h-3" />
+                  </span>
+                </a>
+              ) : (
+                <div className="flex flex-col items-center justify-center gap-2 aspect-[1.6] rounded-lg border border-white/10 bg-black/60 text-xs font-mono text-slate-400 px-4 text-center">
+                  <FileText className="w-7 h-7" />
+                  <span>Preview unavailable for this identifier source</span>
+                </div>
+              )
             ) : (
               <div className="relative rounded-lg overflow-hidden border border-white/10 hover:border-cyan-500/50 transition-colors bg-black/60">
                 <ZoomableImage
-                  src={`/api/documents/${primary.documentId}/preview`}
-                  fallbackSrc={`/api/documents/${primary.documentId}/thumb`}
-                  fullSrc={`/api/documents/${primary.documentId}/preview`}
+                  src={primaryPreviewSrc}
+                  fallbackSrc={primaryFallbackSrc}
+                  fullSrc={primaryPreviewSrc}
                   alt={`${identifier.label} source document`}
                   title={`Open ${primary.filename} at high resolution`}
-                  caption={`${identifier.label} — ${primary.filename}`}
+                  caption={`${identifier.label} — ${primary.previewLabel ?? primary.filename}`}
                   className="block w-full"
                   imgClassName="w-full aspect-[1.6] object-contain bg-black"
                   onError={() => {
@@ -253,26 +277,28 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
                 />
                 {/* Side-by-side compare: full page + zoomed crop of a saved,
                     reviewer-positioned region (no server bbox per identifier). */}
-                <button
-                  type="button"
-                  data-testid="compare-identifier"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setCompareOpen(true);
-                  }}
-                  title={`Compare ${identifier.label} side-by-side with a zoomed crop of ${primary.filename}`}
-                  aria-label={`Compare ${identifier.label} with a zoomed crop of its source document`}
-                  aria-haspopup="dialog"
-                  aria-expanded={compareOpen}
-                  className="absolute top-1.5 right-1.5 z-10 inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-cyan-200 bg-black/80 hover:bg-cyan-950/70 border border-cyan-500/40 hover:border-cyan-400 rounded shadow-[0_2px_8px_rgba(0,0,0,0.6)] transition-colors"
-                >
-                  <Columns2 className="w-3 h-3" />
-                  Compare / crop
-                </button>
+                {!primary.previewUrl && primary.documentId && (
+                  <button
+                    type="button"
+                    data-testid="compare-identifier"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCompareOpen(true);
+                    }}
+                    title={`Compare ${identifier.label} side-by-side with a zoomed crop of ${primary.filename}`}
+                    aria-label={`Compare ${identifier.label} with a zoomed crop of its source document`}
+                    aria-haspopup="dialog"
+                    aria-expanded={compareOpen}
+                    className="absolute top-1.5 right-1.5 z-10 inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-cyan-200 bg-black/80 hover:bg-cyan-950/70 border border-cyan-500/40 hover:border-cyan-400 rounded shadow-[0_2px_8px_rgba(0,0,0,0.6)] transition-colors"
+                  >
+                    <Columns2 className="w-3 h-3" />
+                    Compare / crop
+                  </button>
+                )}
               </div>
             )}
             <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] font-mono text-slate-500">
-              <span className="truncate" title={primary.filename}>{primary.filename}</span>
+              <span className="truncate" title={primary.filename}>{primary.previewLabel ?? primary.filename}</span>
               <span className="shrink-0 text-cyan-400">{showImage ? 'click to zoom' : 'file link'}</span>
             </div>
           </div>
@@ -280,7 +306,7 @@ const KeyIdentifierPanel: React.FC<{ identifier: KeyIdentifier }> = ({ identifie
       </div>
       {/* Only mounted while open, so no dialog markup / extra <img> exists in
           the closed panel (SSR fixtures and the source-preview capture). */}
-      {compareOpen && showImage && primary && (
+      {compareOpen && showImage && primary && !primary.previewUrl && primary.documentId && (
         <CompareLightbox
           src={`/api/documents/${primary.documentId}/preview`}
           fallbackSrc={`/api/documents/${primary.documentId}/thumb`}
@@ -424,11 +450,203 @@ function RearLicenceGrid({ items }: { items: RearLicenceEvidence[] }) {
                 {monthYear ? ` · ${monthYear}` : ''}
               </div>
             )}
+            {item.evidence?.cardNumber && (
+              <div
+                className="px-2 pb-2 text-[11px] font-mono font-bold text-matrix-300 leading-snug break-words"
+                data-testid="rear-card-number"
+              >
+                Card No. <span className="text-matrix-200">{item.evidence.cardNumber}</span>
+              </div>
+            )}
           </div>
         );
       })}
     </div>
   );
+}
+
+/** Tier 2: work, contact and secondary licence context (the few others). */
+const TIER2_FIELD_ORDER = [
+  'Occupation / Industry',
+  'Employer / Company Name',
+  'Employment Status / Type',
+  'Employment Tenure (Time in Job)',
+  'Email Address',
+  'Mobile Phone Number',
+  'Australian Business Number (ABN)',
+  'Driver Licence Expiry Date',
+  'Driver Licence State / Territory',
+  'Preferred Contact Method',
+];
+const TIER2_FIELD_SET = new Set(TIER2_FIELD_ORDER);
+const ADDRESS_COMPONENT_FIELDS = [
+  'Unit / Level / Apartment Number',
+  'Street Number',
+  'Street Name and Type',
+  'Suburb / Locality',
+  'State / Territory Code',
+  'Australian Postcode',
+];
+/** Fields promoted into Tier 1 (name/DOB/address/credit score/key identifier panels). */
+const TIER1_PROMOTED_FIELDS = new Set([
+  'Title / Salutation',
+  'Given Names / First Name',
+  'Middle Name / Initials',
+  'Family Name / Surname',
+  'Date of Birth (DOB)',
+  'Residential Address',
+  ...ADDRESS_COMPONENT_FIELDS,
+  'Credit Score',
+  'Driver’s Licence Details',
+  'Passport / Travel Document',
+  'Driver Licence Card Number',
+  'Medicare Number',
+  'Card Number (Masked)',
+]);
+
+function cleanUiValue(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isJunkUiValue(value: string): boolean {
+  if (!value || value.length < 2 || value.length > 180) return true;
+  if (!/[A-Za-z]/.test(value)) return true;
+  if (/^(?:n\/?a|nil|none|unknown|not\s+(?:stated|provided|available|applicable)|[-—/]+)$/i.test(value)) return true;
+  return /https?:\/\/|www\./i.test(value);
+}
+
+function isPlausibleUiAddress(raw: string): boolean {
+  const value = cleanUiValue(raw);
+  if (!value || value.length < 8 || value.length > 240) return false;
+  if (isJunkUiValue(value)) return false;
+  if (/\b\d{1,2}:\d{2}\b/.test(value)) return false;
+  if (/https?:\/\/|www\.|@/i.test(value)) return false;
+  const words = value.match(/[A-Za-z]{2,}/g) ?? [];
+  return words.length >= 2 && /\d/.test(value);
+}
+
+function normaliseUiState(raw: string): string {
+  const compact = raw.replace(/\s+/g, '').toUpperCase();
+  return /^(?:NSW|VIC|QLD|WA|SA|TAS|ACT|NT)$/.test(compact) ? compact : raw;
+}
+
+function composeUiAddress(parts: {
+  unit: string;
+  streetNumber: string;
+  streetName: string;
+  suburb: string;
+  state: string;
+  postcode: string;
+}): string {
+  const street = [parts.streetNumber, parts.streetName].filter(Boolean).join(' ');
+  let value = [parts.unit ? `Unit ${parts.unit}` : '', street].filter(Boolean).join(' ');
+  if (parts.suburb) value += `${value ? ', ' : ''}${parts.suburb}`;
+  const tail = [parts.state, parts.postcode].filter(Boolean).join(' ');
+  if (tail) value += `${value ? ' ' : ''}${tail}`;
+  return cleanUiValue(value);
+}
+
+function fieldValueByName(
+  breakdown: Array<{ name: string; value: string; documentId?: string; documentFilename?: string }>,
+  name: string,
+): { value: string; documentId?: string; documentFilename?: string } | null {
+  const entry = breakdown.find((f) => f.name === name);
+  if (!entry) return null;
+  const value = cleanUiValue(entry.value);
+  return value ? { value, documentId: entry.documentId, documentFilename: entry.documentFilename } : null;
+}
+
+function fallbackAddress(
+  breakdown: Array<{ name: string; value: string; documentId?: string; documentFilename?: string }>,
+): IdentityDetail['currentAddress'] {
+  const direct = fieldValueByName(breakdown, 'Residential Address');
+  if (direct && isPlausibleUiAddress(direct.value)) {
+    return { value: direct.value, sourceField: 'Residential Address', ...direct };
+  }
+  const pick = (name: string, allowNumeric = false) => {
+    const value = fieldValueByName(breakdown, name)?.value ?? '';
+    if (allowNumeric) return value.length <= 16 ? value : '';
+    return isJunkUiValue(value) ? '' : value;
+  };
+  const streetName = pick('Street Name and Type');
+  if (streetName) {
+    const postcodeRaw = pick('Australian Postcode', true).replace(/\s+/g, '');
+    const postcode = /^(?:0[2-9]\d{2}|[1-9]\d{3})$/.test(postcodeRaw) ? postcodeRaw : '';
+    const parts = {
+      unit: pick('Unit / Level / Apartment Number', true),
+      streetNumber: pick('Street Number', true),
+      streetName,
+      suburb: pick('Suburb / Locality'),
+      state: normaliseUiState(pick('State / Territory Code')),
+      postcode,
+    };
+    if (parts.streetNumber || parts.suburb || parts.postcode) {
+      const value = composeUiAddress(parts);
+      if (isPlausibleUiAddress(value)) return { value, sourceField: 'Address components' };
+    }
+  }
+  const postal = fieldValueByName(breakdown, 'Postal / Mailing Address');
+  if (postal && isPlausibleUiAddress(postal.value)) {
+    return { value: postal.value, sourceField: 'Postal / Mailing Address', ...postal };
+  }
+  return null;
+}
+
+const UI_EMPLOYMENT_FRAGMENT_RE =
+  /\b(?:tribunal|agreement|complaint|verif|credit\s+provider|responsibility|for\s+more\s+details|payments\s+they\s+made|online\s+verification|homeaffairs|licen[cs]e\s*(?:no|number)|telephone|solicitor|conveyancer|abn|acn|tfn|bsb|www\.|@)\b/i;
+
+function cleanUiEmployment(raw: string): string {
+  const value = cleanUiValue(raw).replace(/^(?:name|employer|company|business)\s*[:=-]\s*/i, '').trim();
+  if (isJunkUiValue(value) || value.length > 90) return '';
+  if (value.split(/\s+/).filter(Boolean).length > 8) return '';
+  if (/^(?:full[- ]?time|part[- ]?time|casual|contractor|self[- ]?employed|unemployed)$/i.test(value)) return '';
+  if (UI_EMPLOYMENT_FRAGMENT_RE.test(value)) return '';
+  const words = value.split(/\s+/).filter(Boolean);
+  if (words.length >= 2 && words.filter((w) => /^[a-z]/.test(w)).length >= 2) return '';
+  if (/[.!?;]\s+\S/.test(value)) return '';
+  return value;
+}
+
+function cleanUiStatus(raw: string): string {
+  const value = cleanUiValue(raw);
+  if (isJunkUiValue(value) || value.length > 60) return '';
+  if (UI_EMPLOYMENT_FRAGMENT_RE.test(value)) return '';
+  if (value.split(/\s+/).filter(Boolean).length > 8) return '';
+  return value;
+}
+
+function fallbackEmployment(
+  breakdown: Array<{ name: string; value: string; documentId?: string; documentFilename?: string }>,
+): IdentityDetail['employment'] {
+  const job = fieldValueByName(breakdown, 'Occupation / Industry');
+  const company = fieldValueByName(breakdown, 'Employer / Company Name');
+  const status = fieldValueByName(breakdown, 'Employment Status / Type');
+  const jobValue = job ? cleanUiEmployment(job.value) : '';
+  const companyValue = company ? cleanUiEmployment(company.value) : '';
+  const statusValue = status ? cleanUiStatus(status.value) : '';
+  if (!jobValue && !companyValue && !statusValue) return null;
+  const source = jobValue ? job : companyValue ? company : status;
+  return {
+    jobTitle: jobValue,
+    company: companyValue,
+    employmentStatus: statusValue,
+    ...(source?.documentId ? { documentId: source.documentId } : {}),
+    ...(source?.documentFilename ? { documentFilename: source.documentFilename } : {}),
+  };
+}
+
+/** Tier 2 values that must pass their own basic shape check to be promoted. */
+function tier2ValueIsUseful(name: string, value: string): boolean {
+  if (!value) return false;
+  if (name === 'Email Address') return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  if (name === 'Mobile Phone Number') return (value.match(/\d/g) ?? []).length >= 8;
+  if (name === 'Australian Business Number (ABN)') return (value.match(/\d/g) ?? []).length === 11;
+  if (name === 'Driver Licence State / Territory') return value.length <= 20;
+  if (name === 'Driver Licence Expiry Date') return value.length <= 40 && /\d/.test(value);
+  if (name === 'Employment Tenure (Time in Job)' || name === 'Preferred Contact Method') return value.length <= 40;
+  return true;
 }
 
 export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selection, onBack }) => {
@@ -600,12 +818,59 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
   const score = identity.creditScore ?? null;
   const rearLicences = identity.rearLicences ?? [];
   const breakdown = identity.fieldBreakdown ?? [];
-  const isKeyBreakdownField = (name: string) => /licen[cs]e|passport|medicare|card number|tax file|\btfn\b/i.test(name);
-  // Key identity fields lead the breakdown; everything else follows in catalogue order.
-  const orderedFields = [
-    ...breakdown.filter((f) => isKeyBreakdownField(f.name)),
-    ...breakdown.filter((f) => !isKeyBreakdownField(f.name)),
-  ];
+  const currentAddress =
+    identity.currentAddress !== undefined ? identity.currentAddress : fallbackAddress(breakdown);
+  const employment = identity.employment !== undefined ? identity.employment : fallbackEmployment(breakdown);
+  const employmentSubheading = [employment?.jobTitle?.trim(), employment?.company?.trim()].filter(Boolean).join(' · ');
+  // Tier 3 = everything not already promoted into Tier 1 or Tier 2. The postal
+  // address joins Tier 1 only when it is what the Current Address card shows.
+  const promotedFields = new Set(TIER1_PROMOTED_FIELDS);
+  if (currentAddress?.sourceField === 'Postal / Mailing Address') promotedFields.add('Postal / Mailing Address');
+  const remainingFields = breakdown.filter(
+    (f) => !promotedFields.has(f.name) && !TIER2_FIELD_SET.has(f.name),
+  );
+  // Tier 2 cards: employment values (including text-deciphered ones) first, then
+  // the other secondary fields in the defined order, deduplicated by label.
+  const tier2Cards: Array<{
+    name: string;
+    value: string;
+    documentId?: string;
+    documentFilename?: string;
+    deciphered?: boolean;
+  }> = [];
+  const seenTier2 = new Set<string>();
+  const addTier2 = (
+    name: string,
+    value: string,
+    extra?: { documentId?: string; documentFilename?: string; deciphered?: boolean },
+  ) => {
+    const cleaned = cleanUiValue(value);
+    if (!cleaned || seenTier2.has(name) || !tier2ValueIsUseful(name, cleaned)) return;
+    seenTier2.add(name);
+    tier2Cards.push({ name, value: cleaned, ...extra });
+  };
+  if (employment) {
+    addTier2('Job Title / Occupation', cleanUiEmployment(employment.jobTitle), {
+      documentId: employment.documentId,
+      documentFilename: employment.documentFilename,
+      deciphered: employment.decipheredFromText,
+    });
+    addTier2('Company / Employer', cleanUiEmployment(employment.company), {
+      documentId: employment.documentId,
+      documentFilename: employment.documentFilename,
+      deciphered: employment.decipheredFromText,
+    });
+    addTier2('Employment Status / Type', cleanUiStatus(employment.employmentStatus), {
+      documentId: employment.documentId,
+      documentFilename: employment.documentFilename,
+    });
+  }
+  for (const name of TIER2_FIELD_ORDER) {
+    if (name === 'Occupation / Industry' || name === 'Employer / Company Name' || name === 'Employment Status / Type')
+      continue;
+    const found = fieldValueByName(breakdown, name);
+    if (found) addTier2(name, found.value, found);
+  }
 
   return (
     <div className="space-y-6">
@@ -631,7 +896,7 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
 
       {/* Sticky key-details strip: keeps the identifier numbers (and a copy
           button) in view while scrolling a long profile. */}
-      {keyIds.length > 0 && (
+      {(keyIds.length > 0 || !!currentAddress) && (
         <div
           data-testid="sticky-key-strip"
           className="sticky top-0 z-30 -mx-1 px-3 py-2 rounded-lg border border-cyan-500/25 bg-black/85 backdrop-blur-md shadow-[0_8px_24px_-12px_rgba(0,0,0,0.9)] flex flex-wrap items-center gap-x-4 gap-y-1"
@@ -639,89 +904,128 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
           <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">Key IDs</span>
           {keyIds.map((k) => (
             <span key={`strip-${k.kind}-${k.canonical}`} className="inline-flex items-center gap-1.5 min-w-0">
-              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500">{k.kind}</span>
+              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500">
+                {({ passport: 'Passport', licence: 'Licence', licence_card: 'Card', medicare: 'Medicare', card: 'Card' } as Record<string, string>)[k.kind] ?? k.kind}
+              </span>
               <span className="text-xs font-mono font-bold text-matrix-300 break-all">{k.value}</span>
               <CopyButton value={k.value} label={k.label} testId="copy-identifier-sticky" />
             </span>
           ))}
+          {currentAddress && (
+            <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500">Address</span>
+              <span className="text-xs font-mono text-slate-200 truncate max-w-[360px]" title={currentAddress.value}>
+                {currentAddress.value}
+              </span>
+            </span>
+          )}
         </div>
       )}
 
-      {/* ---- The three real headings: Name, Date of Birth, Credit Score ----
-           These are peers, so they are laid out as three equal cells at the same type
-           size. DOB previously sat inside the name's block at text-xl and read as a
-           sub-item, while credit score was text-4xl and dwarfed both; that hierarchy did
-           not match the intent that these three are the only real headings. */}
+      {/* ---- TIER 1: Name, identity numbers, DOB, current address, credit score ----
+           Each of these is a primary heading; the work/company sub-heading sits
+           directly under the name; identifiers are paired with their source image. */}
       <div className="neon-card rounded-xl p-4 sm:p-6 relative overflow-hidden">
         <div className="absolute inset-0 crt-scanlines" />
         <div className="relative">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
-            {/* Name */}
-            <div className="flex items-start gap-4 min-w-0">
-              <FaceThumb
-                url={identity.thumbnailUrl}
-                name={identity.fullName}
-                size={96}
-                rounded={false}
-                zoomable
-                className="hidden sm:flex"
-              />
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-matrix-400 mb-2">
-                  <User className="w-5 h-5" />
-                  <h1 className="text-[11px] font-mono font-bold uppercase tracking-widest text-slate-400">Name</h1>
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <div className="text-[11px] sm:text-xs font-mono font-bold uppercase tracking-widest text-matrix-300">
+              Tier 1 // Identity &amp; Key Details
+            </div>
+            <span className="text-[9px] sm:text-[10px] font-mono uppercase tracking-widest text-slate-500">
+              Primary
+            </span>
+          </div>
+
+          {/* Name heading + work sub-heading */}
+          <div className="flex items-start gap-4 min-w-0" data-testid="tier-1-name">
+            <FaceThumb
+              url={identity.thumbnailUrl}
+              name={identity.fullName}
+              size={96}
+              rounded={false}
+              zoomable
+              className="hidden sm:flex"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-matrix-400 mb-2">
+                <User className="w-5 h-5" />
+                <h1 className="text-[11px] font-mono font-bold uppercase tracking-widest text-slate-400">Name</h1>
+              </div>
+              {/* Plain legible mono — the Orbitron display face (`glitch-heading`)
+                  made the person's name harder to read than the numbers. */}
+              <div className="font-mono text-lg sm:text-2xl font-bold tracking-wide uppercase text-matrix-300 break-words leading-tight">
+                {identity.fullName}
+              </div>
+              {employmentSubheading && (
+                <div
+                  data-testid="employment-subheading"
+                  className="mt-2 inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 max-w-full text-xs sm:text-sm font-mono font-bold text-cyan-200"
+                >
+                  <Briefcase className="w-4 h-4 shrink-0 text-cyan-400" />
+                  <span className="break-words">{employment?.jobTitle || employment?.company}</span>
+                  {employment?.jobTitle && employment?.company && (
+                    <>
+                      <span className="text-slate-500">·</span>
+                      <span className="inline-flex items-center gap-1 text-amber-200">
+                        <Building2 className="w-3.5 h-3.5 shrink-0 text-amber-300" />
+                        <span className="break-words">{employment?.company}</span>
+                      </span>
+                    </>
+                  )}
                 </div>
-                {/* Plain legible mono — the Orbitron display face (`glitch-heading`)
-                    made the person's name harder to read than the numbers. */}
-                <div className="font-mono text-lg sm:text-2xl font-bold tracking-wide uppercase text-matrix-300 break-words leading-tight">
-                  {identity.fullName}
-                </div>
-                {identity.licencesRead?.licence && identity.licencesRead?.card && (
-                  <span
-                    className="inline-flex items-center gap-1.5 mt-2 text-[10px] font-mono font-bold text-emerald-300 bg-emerald-950/40 border border-emerald-500/30 rounded px-2 py-0.5"
-                    title="Licence number read and licence card number read off the card"
-                    data-testid="licence-card-badge"
-                  >
-                    <IdCard className="w-3 h-3" />
-                    LICENCE + CARD READ
+              )}
+              {identity.licencesRead?.licence && identity.licencesRead?.card && (
+                <span
+                  className="inline-flex items-center gap-1.5 mt-2 text-[10px] font-mono font-bold text-emerald-300 bg-emerald-950/40 border border-emerald-500/30 rounded px-2 py-0.5"
+                  title="Licence number read and licence card number read off the card"
+                  data-testid="licence-card-badge"
+                >
+                  <IdCard className="w-3 h-3" />
+                  LICENCE + CARD READ
+                </span>
+              )}
+              <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono text-slate-500 mt-3">
+                <span className="flex items-center gap-1.5">
+                  <FileStack className="w-3 h-3 text-matrix-400" />
+                  {identity.documentCount} document{identity.documentCount === 1 ? '' : 's'}
+                </span>
+                <span className="flex items-center gap-1.5 text-matrix-400">
+                  <CheckCircle2 className="w-3 h-3" />
+                  {identity.extractedCount} extracted
+                </span>
+                {identity.pendingCount > 0 && (
+                  <span className="flex items-center gap-1.5 text-amber-300">
+                    <Clock className="w-3 h-3" />
+                    {identity.pendingCount} pending
                   </span>
                 )}
-                <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono text-slate-500 mt-3">
-                  <span className="flex items-center gap-1.5">
-                    <FileStack className="w-3 h-3 text-matrix-400" />
-                    {identity.documentCount} document{identity.documentCount === 1 ? '' : 's'}
+                {identity.failedCount > 0 && (
+                  <span className="flex items-center gap-1.5 text-rose-400">
+                    <XCircle className="w-3 h-3" />
+                    {identity.failedCount} failed
                   </span>
-                  <span className="flex items-center gap-1.5 text-matrix-400">
-                    <CheckCircle2 className="w-3 h-3" />
-                    {identity.extractedCount} extracted
-                  </span>
-                  {identity.pendingCount > 0 && (
-                    <span className="flex items-center gap-1.5 text-amber-300">
-                      <Clock className="w-3 h-3" />
-                      {identity.pendingCount} pending
-                    </span>
-                  )}
-                  {identity.failedCount > 0 && (
-                    <span className="flex items-center gap-1.5 text-rose-400">
-                      <XCircle className="w-3 h-3" />
-                      {identity.failedCount} failed
-                    </span>
-                  )}
-                  {identity.photoCount > 0 && (
-                    <a
-                      href="#head-photos"
-                      className="flex items-center gap-1.5 text-cyan-300 hover:text-cyan-200 transition-colors underline underline-offset-2"
-                    >
-                      <Images className="w-3 h-3" />
-                      {identity.photoCount} photo{identity.photoCount === 1 ? '' : 's'}
-                    </a>
-                  )}
-                </div>
+                )}
+                {identity.photoCount > 0 && (
+                  <a
+                    href="#head-photos"
+                    className="flex items-center gap-1.5 text-cyan-300 hover:text-cyan-200 transition-colors underline underline-offset-2"
+                  >
+                    <Images className="w-3 h-3" />
+                    {identity.photoCount} photo{identity.photoCount === 1 ? '' : 's'}
+                  </a>
+                )}
               </div>
             </div>
+          </div>
 
+          {/* Tier 1 fact cards: DOB, Credit Score, Current Address */}
+          <div
+            data-testid="tier-1-facts"
+            className="mt-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3"
+          >
             {/* Date of Birth */}
-            <div className="min-w-0">
+            <div className="rounded-xl border border-cyan-500/20 bg-black/40 p-4 min-w-0" data-testid="current-dob">
               <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase tracking-widest text-slate-400 mb-2">
                 <Calendar className="w-3.5 h-3.5 text-cyan-400" />
                 Date of Birth
@@ -730,7 +1034,7 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
             </div>
 
             {/* Credit Score */}
-            <div className="min-w-0">
+            <div className="rounded-xl border border-matrix-500/20 bg-black/40 p-4 min-w-0" data-testid="current-credit-score">
               <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase tracking-widest text-slate-400 mb-2">
                 Credit Score
               </div>
@@ -755,13 +1059,59 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
                 <div className="font-mono text-sm text-slate-600 pt-1">No credit report on file</div>
               )}
             </div>
+
+            {/* Current Address — prominent, full-width on 2-col layouts */}
+            <div
+              className="rounded-xl border border-cyan-500/25 bg-cyan-950/10 p-4 min-w-0 md:col-span-2 xl:col-span-2"
+              data-testid="current-address-card"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono font-bold uppercase tracking-widest text-slate-400 mb-2">
+                <span className="flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-cyan-400" />
+                  Current Address
+                </span>
+                {currentAddress?.sourceField && (
+                  <span className="text-[9px] font-normal normal-case tracking-normal text-slate-500">
+                    {currentAddress.sourceField}
+                  </span>
+                )}
+              </div>
+              {currentAddress ? (
+                <>
+                  <div
+                    data-testid="current-address"
+                    className="font-mono font-bold text-base sm:text-xl text-slate-100 break-words leading-snug"
+                  >
+                    {currentAddress.value}
+                  </div>
+                  {currentAddress.documentId && currentAddress.documentFilename && (
+                    <a
+                      href={`/api/documents/${currentAddress.documentId}/file`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 mt-2 text-[10px] font-mono text-cyan-300 hover:text-cyan-200 transition-colors hover:underline underline-offset-2 max-w-full"
+                      title="Open the document this address came from"
+                    >
+                      <FileText className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{currentAddress.documentFilename}</span>
+                      <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-70" />
+                    </a>
+                  )}
+                </>
+              ) : (
+                <div className="font-mono text-sm text-slate-600 pt-1">No current address extracted yet</div>
+              )}
+            </div>
           </div>
 
-          {/* ---- Key identifiers: passport, licence, Medicare and card numbers,
-               each paired with its source document image. ---- */}
-          <div className="mt-6 pt-5 border-t border-white/5" id="key-identifiers">
-            <div className="text-[12px] font-mono font-bold uppercase tracking-widest text-slate-400 mb-3">
-              Key Identifiers // trace-sourced &amp; triple-check verified
+          {/* ---- Key identifiers: passport, licence, licence-card, Medicare and
+               card numbers, each paired with its source document image. ---- */}
+          <div className="mt-5 pt-5 border-t border-white/5" id="key-identifiers">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="text-[12px] font-mono font-bold uppercase tracking-widest text-slate-300">
+                Key Identifiers // trace-sourced &amp; triple-check verified
+              </div>
+              <span className="text-[9px] font-mono uppercase tracking-widest text-slate-500">Tier 1</span>
             </div>
             {keyIds.length > 0 ? (
               <div className="grid grid-cols-1 gap-4">
@@ -802,6 +1152,58 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
           </div>
         </div>
       </div>
+
+      {/* ---- TIER 2: job title + company (sub-heading/heading) and a few others ---- */}
+      {tier2Cards.length > 0 && (
+        <div className="neon-card rounded-xl p-4 sm:p-5" data-testid="tier-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h2 className="text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider sm:tracking-widest text-cyan-300 flex items-center gap-2">
+              <Briefcase className="w-4 h-4" /> Tier 2 // Job Title, Company &amp; Secondary Details
+            </h2>
+            {employment?.decipheredFromText && (
+              <span className="text-[9px] font-mono uppercase tracking-widest text-amber-300">
+                deciphered from document text
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            {tier2Cards.map((card) => {
+              const isWorkHeading = card.name.startsWith('Job Title') || card.name.startsWith('Company');
+              return (
+                <div
+                  key={card.name}
+                  className={`rounded-xl p-3.5 border min-w-0 ${
+                    isWorkHeading
+                      ? 'border-cyan-500/25 bg-cyan-950/10'
+                      : 'border-white/5 bg-black/40'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400 mb-1.5">
+                    <span className="break-words">{card.name}</span>
+                    {card.deciphered && (
+                      <span className="shrink-0 text-[8px] font-normal normal-case tracking-normal text-amber-300">
+                        text
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    className={`font-mono font-bold break-words whitespace-pre-wrap leading-snug ${
+                      isWorkHeading ? 'text-base sm:text-lg text-cyan-100' : 'text-sm text-matrix-300'
+                    }`}
+                  >
+                    {card.value}
+                  </div>
+                  {card.documentFilename && (
+                    <div className="text-[9px] font-mono text-slate-500 mt-1 truncate" title={card.documentFilename}>
+                      {card.documentFilename}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Source documents lead: the profile is for eyeballing the numbers
           against the scans before reading the long fields table. */}
@@ -857,53 +1259,50 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
         })}
       </div>
 
-      <div className="neon-card rounded-xl p-4 sm:p-5">
-        <h2 className="text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider sm:tracking-widest text-matrix-300 mb-3">
-          Consolidated Breakdown // {breakdown.length} fields
-        </h2>
-        {breakdown.length === 0 ? (
+      {/* ---- TIER 3: remaining details ---- */}
+      <div className="neon-card rounded-xl p-4 sm:p-5" data-testid="tier-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 className="text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider sm:tracking-widest text-slate-300">
+            Tier 3 // Remaining Details // {remainingFields.length} fields
+          </h2>
+          <span className="text-[9px] font-mono uppercase tracking-widest text-slate-500">
+            all others
+          </span>
+        </div>
+        {remainingFields.length === 0 ? (
           <div className="text-xs font-mono text-slate-500">
-            No fields extracted across this person's documents yet.
+            No additional fields remaining beyond the promoted Tier 1 and Tier 2 details.
           </div>
         ) : (
           <>
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
-              {(breakdownExpanded ? orderedFields : orderedFields.slice(0, 24)).map((f) => {
-                const keyField = isKeyBreakdownField(f.name);
-                return (
-                  <div
-                    key={f.name}
-                    className={`p-2.5 rounded border text-xs ${
-                      keyField
-                        ? 'bg-cyan-950/20 border-cyan-500/40'
-                        : f.approved
-                          ? 'bg-matrix-950/30 border-matrix-500/40'
-                          : 'bg-black/40 border-white/5'
-                    }`}
-                  >
-                    <div className="text-[10px] font-mono text-slate-400 break-words">{f.name}</div>
-                    <div
-                      className={`font-mono font-semibold break-words whitespace-pre-wrap ${
-                        keyField ? 'text-cyan-200 text-sm' : 'text-matrix-300'
-                      }`}
-                    >
-                      {f.value}
-                    </div>
-                    <div className="text-[9px] font-mono text-slate-500 mt-0.5 truncate" title={f.documentFilename}>
-                      {Math.round(f.confidence)}% · {f.approved ? 'approved' : 'unapproved'} · {f.documentFilename}
-                    </div>
+              {(breakdownExpanded ? remainingFields : remainingFields.slice(0, 24)).map((f) => (
+                <div
+                  key={f.name}
+                  className={`p-2.5 rounded border text-xs ${
+                    f.approved
+                      ? 'bg-matrix-950/30 border-matrix-500/40'
+                      : 'bg-black/40 border-white/5'
+                  }`}
+                >
+                  <div className="text-[10px] font-mono text-slate-400 break-words">{f.name}</div>
+                  <div className="font-mono font-semibold break-words whitespace-pre-wrap text-matrix-300">
+                    {f.value}
                   </div>
-                );
-              })}
+                  <div className="text-[9px] font-mono text-slate-500 mt-0.5 truncate" title={f.documentFilename}>
+                    {Math.round(f.confidence)}% · {f.approved ? 'approved' : 'unapproved'} · {f.documentFilename}
+                  </div>
+                </div>
+              ))}
             </div>
-            {orderedFields.length > 24 && (
+            {remainingFields.length > 24 && (
               <button
                 type="button"
                 onClick={() => setBreakdownExpanded((v) => !v)}
                 data-testid="breakdown-toggle"
                 className="mt-3 w-full py-2 text-[11px] font-mono font-bold uppercase tracking-wider text-cyan-300 bg-black/40 hover:bg-cyan-950/30 border border-cyan-500/25 rounded-lg transition-colors"
               >
-                {breakdownExpanded ? 'Show first 24 fields' : `Show all ${orderedFields.length} fields`}
+                {breakdownExpanded ? 'Show first 24 fields' : `Show all ${remainingFields.length} fields`}
               </button>
             )}
           </>

@@ -199,6 +199,18 @@ FOOTER_FIELDS = (
     "Work / Business Phone Number",
     "Email Address",
 )
+# Components that belong to the broker's home address when the SAME extraction
+# also carries a purged broker address row (Street Number 2, Warrandyte / its
+# OCR variants, postcodes 3113/3122, VIC). Without this, the full address is
+# cleared but its leftover components survive in the profile breakdown and can
+# be re-assembled as the applicant's "current address".
+BROKER_ADDRESS_COMPONENT_FIELDS = (
+    "Unit / Level / Apartment Number",
+    "Street Number",
+    "Suburb / Locality",
+    "State / Territory Code",
+    "Australian Postcode",
+)
 FRAGMENT_FIELDS = (
     "Employment Status / Type",
     "Occupation / Industry",
@@ -211,6 +223,7 @@ FRAGMENT_FIELDS = (
     "Personal Loans, Car Loans & HECS/HELP",
     "Business Structure / Entity Type",
     "Rental Income (Gross / Net)",
+    "Residency / Citizenship Status",
 )
 FRAGMENT_RE = re.compile(
     r"(tribunal|agreement|complaint|verif|credit provider|responsibility of the|"
@@ -227,10 +240,41 @@ FRAGMENT_RE = re.compile(
 )
 
 
+HTML_TAG_RE = re.compile(
+    r"</?(?:td|th|tr|table|tbody|thead|tfoot|span|div|b|u|strong|em|p|br|li|ul|ol|a|img|input)\b[^>]*>",
+    re.I,
+)
+EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+
+
+def is_broker_address_component(field_name: str, value: str) -> bool:
+    """A leftover component of the broker's Warrandyte home address."""
+    raw = (value or "").strip()
+    if not raw or field_name not in BROKER_ADDRESS_COMPONENT_FIELDS:
+        return False
+    low = raw.lower()
+    if field_name == "Street Number":
+        return re.sub(r"\D", "", raw) == "2"
+    if field_name == "Suburb / Locality":
+        return "warr" in low
+    if field_name == "Australian Postcode":
+        return re.sub(r"\D", "", raw) in BROKER_ADDRESS_POSTCODES
+    if field_name == "State / Territory Code":
+        return re.sub(r"\s+", "", raw).upper() in ("VIC", "VICTORIA")
+    return False
+
+
 def is_fragment_row(field_name: str, value: str) -> bool:
     raw = (value or "").strip()
     if not raw:
         return False
+    if HTML_TAG_RE.search(raw):
+        return True
+    if field_name == "Email Address":
+        parts = [p.strip() for p in re.split(r"[;,]", raw) if p.strip()]
+        if not parts or any(not EMAIL_RE.match(p) for p in parts):
+            return True
+        return bool(re.search(r"(www\.|homeaffairs|telephone:|\bverif)", raw, re.I))
     if field_name in FOOTER_FIELDS:
         # A web address or hotline footer inside a contact field is never a
         # real contact value.
@@ -353,7 +397,7 @@ def main() -> int:
         placeholders = ",".join("?" for _ in PURGE_FIELDS)
         rows = db.execute(
             f"""
-            SELECT f.id AS fid, f.field_name, f.field_value, f.corrected_value, f.approved,
+            SELECT f.id AS fid, f.extraction_id, f.field_name, f.field_value, f.corrected_value, f.approved,
                    d.filename,
                    MAX(CASE WHEN s.field_name = 'Given Names / First Name' THEN COALESCE(s.corrected_value, s.field_value) END) AS given,
                    MAX(CASE WHEN s.field_name = 'Family Name / Surname' THEN COALESCE(s.corrected_value, s.field_value) END) AS family,
@@ -366,6 +410,24 @@ def main() -> int:
             """,
             PURGE_FIELDS,
         ).fetchall()
+        # Extractions that actually carry a broker home-address row. Their
+        # leftover Street Number / Suburb / Postcode / State components belong
+        # to the broker's address too and must be cleared with it.
+        broker_address_extractions: set[str] = set()
+        for row in rows:
+            if row["field_name"] not in (
+                "Residential Address",
+                "Postal / Mailing Address",
+                "Employer / Workplace Address",
+                "Previous / Past Address",
+                "Street Name and Type",
+            ):
+                continue
+            # Use the original extraction value: earlier purge runs stored
+            # corrected_value = '' but kept field_value on record.
+            raw_original = str(row["field_value"] or "")
+            if raw_original and is_broker_row(row["field_name"], raw_original):
+                broker_address_extractions.add(str(row["extraction_id"]))
         # Third-party contacts: an email whose address appears on documents of
         # TWO OR MORE differently-named people belongs to neither (the
         # accountant's, the broker's, a shared office box). Clear it from
@@ -398,6 +460,18 @@ def main() -> int:
                     verdict, reason = "protected", "broker value but corrected/approved"
                 else:
                     verdict, reason = "purged", "the broker's value in another person's field"
+                    db.execute(
+                        "UPDATE fields SET corrected_value = '', validated = 0, validation_status = 'invalid' WHERE id = ?",
+                        (row["fid"],),
+                    )
+            elif (
+                row["extraction_id"] in broker_address_extractions
+                and is_broker_address_component(row["field_name"], raw_value)
+            ):
+                if protected:
+                    verdict, reason = "protected_component", "broker address component but corrected/approved"
+                else:
+                    verdict, reason = "purged", "component of the broker's address on the same page as a purged broker address"
                     db.execute(
                         "UPDATE fields SET corrected_value = '', validated = 0, validation_status = 'invalid' WHERE id = ?",
                         (row["fid"],),

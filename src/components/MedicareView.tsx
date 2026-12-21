@@ -212,7 +212,7 @@ function StatCard({
       } ${active ? 'ring-1 ring-current' : ''} ${onClick ? 'hover:bg-white/[0.04] cursor-pointer' : 'cursor-default'}`}
       title={hint}
     >
-      <div className="text-[9px] sm:text-[10px] font-mono font-bold text-slate-500 uppercase tracking-wider sm:tracking-widest truncate">{label}</div>
+      <div className="text-[9px] sm:text-[10px] font-mono font-bold text-slate-500 uppercase tracking-wider sm:tracking-widest leading-tight">{label}</div>
       <div className="text-lg sm:text-2xl font-bold mt-0.5 font-mono truncate">{value}</div>
     </button>
   );
@@ -741,10 +741,10 @@ export const MedicareView: React.FC = () => {
               hint="Outside 09/2026-09/2031 or malformed — cleared, never shown"
             />
             <StatCard
-              label="Excluded incomplete"
+              label="Excluded"
               value={summary.excludedIncomplete}
               tone="fuchsia"
-              hint="Archive rows missing a Medicare number, DOB or full name — not listed on this tab"
+              hint={`${summary.excludedIncomplete} archive rows missing a Medicare number, DOB or full name — not listed on this tab`}
             />
           </div>
         )}

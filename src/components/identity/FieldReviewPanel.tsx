@@ -179,10 +179,14 @@ export const FieldReviewPanel: React.FC<FieldReviewPanelProps> = ({ extractionId
                 <div className="font-mono">
                   {f.corrected_value !== null ? (
                     <div className="flex flex-col gap-0.5">
-                      <span className="text-amber-300 truncate">{f.corrected_value}</span>
-                      <span className="text-[10px] text-slate-600 line-through truncate">
-                        was: {f.field_value ?? '(empty)'}
+                      <span className={f.corrected_value === '' ? 'text-slate-400' : 'text-amber-300 truncate'}>
+                        {f.corrected_value === '' ? '(cleared by audit — not this person\'s value)' : f.corrected_value}
                       </span>
+                      {f.corrected_value !== '' && (
+                        <span className="text-[10px] text-slate-600 line-through truncate">
+                          was: {f.field_value ?? '(empty)'}
+                        </span>
+                      )}
                     </div>
                   ) : (
                     <span className={f.field_value ? 'text-matrix-300' : 'text-slate-600 italic'}>
