@@ -2205,6 +2205,14 @@ app.get('/api/jobs/claim', requireWorkerAuth, (_req, res) => {
   // process is polling us right now. Recorded before the work so a worker that
   // polls while the queue is empty still counts as alive.
   lastWorkerPollAtMs = Date.now();
+  if (resilienceState) {
+    resilienceState = {
+      ...resilienceState,
+      workerPresent: true,
+      workerPollAgeSeconds: 0,
+      lastDecisionAtMs: lastWorkerPollAtMs,
+    };
+  }
 
   // Expire dead workers' leases before claiming, so a job orphaned by a
   // crashed worker is retried instead of sitting in 'processing' forever.
@@ -2636,6 +2644,10 @@ async function startServer(options?: {
   const resilienceConfig = directorConfigFromEnv();
   if (resilienceConfig.enabled) {
     const director = createOcrFallbackDirector(resilienceConfig);
+    // Publish the initial director state immediately so /api/health never has
+    // a 30s null-resilience warm-up window after a server restart. Worker
+    // polls update workerPresent in /api/jobs/claim until the first cycle runs.
+    resilienceState = director.state();
     const runCycle = async () => {
       if (resilienceRunning) return;
       resilienceRunning = true;

@@ -199,7 +199,7 @@ recover_previous_if_unhealthy() {
   current="$(current_target)"
   commit="$(current_commit)"
   [[ -n "$current" && -n "$commit" ]] || return 0
-  health_matches_commit "$commit" && return 0
+  wait_for_health "$commit" 10 && return 0
   previous="$(state_link_target "$PREVIOUS_LINK")"
   if [[ -z "$previous" || ! -d "$previous" || "$previous" == "$current" ]]; then
     return 0
@@ -207,7 +207,7 @@ recover_previous_if_unhealthy() {
   log WARN "current release ${commit} is not healthy; restoring durable previous release"
   atomic_link "$previous" || fail "could not restore previous release"
   systemctl restart "$SERVER_SERVICE" || fail "previous release server did not restart"
-  health_available "$(current_commit)" || fail "previous release did not become healthy"
+  wait_for_health "$(current_commit)" || fail "previous release did not become healthy"
   log INFO "previous release restored successfully"
 }
 
@@ -326,8 +326,9 @@ health_matches_commit() {
 
 wait_for_health() {
   local commit="$1"
+  local retries="${2:-$HEALTH_RETRIES}"
   local attempt
-  for ((attempt = 1; attempt <= HEALTH_RETRIES; attempt++)); do
+  for ((attempt = 1; attempt <= retries; attempt++)); do
     if health_matches_commit "$commit"; then
       return 0
     fi
