@@ -1,5 +1,7 @@
 # ocr.local always-healthy + continuous live update plan
 
+> Converted to the execution-ready epic plan: `docs/OCR_LOCAL_LIVE_UPDATING_EPIC_PLAN.md` (evidence ledger, decisions, line-anchored tickets, gates, scrutiny and refinement protocol). This file remains the concise status/plan summary.
+
 Date: 2026-12-22 (read-only investigation; no live changes made)
 Scope: `ocr.local` (GX10) application server, worker, updater, watchdog, DNS/ingress,
 and release flow. This document is a plan; it does not install, restart, push, or
