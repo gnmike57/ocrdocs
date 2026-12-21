@@ -13,6 +13,9 @@ import { MatrixRain } from './components/MatrixRain';
 // stays eager because it is the landing tab.
 const MedicareView = lazy(() => import('./components/MedicareView').then((m) => ({ default: m.MedicareView })));
 const GeminiChatbot = lazy(() => import('./components/GeminiChatbot').then((m) => ({ default: m.GeminiChatbot })));
+const CriticalFieldsReviewPanel = lazy(() =>
+  import('./components/CriticalFieldsReviewPanel').then((m) => ({ default: m.CriticalFieldsReviewPanel })),
+);
 import { ErrorBoundary } from './components/ErrorBoundary';
 import type { DocumentCountResponse, JobCountResponse, ServiceAvailabilityResponse } from './types';
 
@@ -33,6 +36,7 @@ export default function App() {
   const [statusError, setStatusError] = useState<string | null>(null);
   const [statusLoaded, setStatusLoaded] = useState(false);
   const [criticalInvalid, setCriticalInvalid] = useState(0);
+  const [criticalReviewOpen, setCriticalReviewOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -122,12 +126,14 @@ export default function App() {
                 </span>
               )}
               {criticalInvalid > 0 && (
-                <span
-                  className="text-amber-300 normal-case tracking-normal"
+                <button
+                  type="button"
+                  onClick={() => setCriticalReviewOpen(true)}
+                  className="text-amber-300 normal-case tracking-normal text-left underline underline-offset-2 hover:text-amber-200"
                   title="Malformed critical fields are retained for human review"
                 >
                   {criticalInvalid} critical values need review
-                </span>
+                </button>
               )}
               {statusError && (
                 <span className="text-rose-300 normal-case tracking-normal" title={statusError}>
@@ -165,6 +171,11 @@ export default function App() {
             </Suspense>
           </ErrorBoundary>
         </main>
+        {criticalReviewOpen && (
+          <Suspense fallback={null}>
+            <CriticalFieldsReviewPanel onClose={() => setCriticalReviewOpen(false)} />
+          </Suspense>
+        )}
       </div>
     </div>
   );

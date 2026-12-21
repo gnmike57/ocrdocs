@@ -2125,6 +2125,35 @@ app.get('/api/extractions/:id/fields', (req, res) => {
   });
 });
 
+// Review queue for malformed critical fields. Reads the existing audit table;
+// never mutates fields here (corrections use PATCH /api/fields/:id).
+app.get('/api/critical-fields/review', (_req, res) => {
+  type Row = {
+    fieldId: string;
+    fieldName: string;
+    reason: string;
+    documentId: string;
+    fieldValue: string | null;
+    correctedValue: string | null;
+    approved: number;
+  };
+  const items = db
+    .prepare(
+      `
+      SELECT a.field_id AS fieldId, a.field_name AS fieldName, a.reason,
+             e.document_id AS documentId, f.field_value AS fieldValue,
+             f.corrected_value AS correctedValue, f.approved AS approved
+      FROM critical_field_audit a
+      JOIN fields f ON f.id = a.field_id
+      JOIN extractions e ON e.id = f.extraction_id
+      WHERE a.verdict = 'invalid'
+      ORDER BY a.field_name, a.field_id
+    `,
+    )
+    .all() as Row[];
+  return res.json({ count: items.length, items });
+});
+
 app.patch('/api/fields/:id', (req: express.Request<{ id: string }>, res) => {
   const field = extractionRepo.getFieldById(req.params.id);
   if (!field) {
