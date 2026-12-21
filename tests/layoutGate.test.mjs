@@ -613,5 +613,15 @@ test('identity detail page layout gate (SSR, synthetic fixtures)', async (t) => 
       /<h1\b[^>]*class="[^"]*font-mono[^"]*"[^>]*>Name<\/h1>/.test(html),
       'Name label heading should be font-mono',
     );
+    // No head-photo URL: both responsive hero thumbnails render the headshot icon placeholder.
+    assert.equal(countOccurrences(html, 'data-headshot-fallback="true"'), 2);
+    assert.equal(countOccurrences(html, 'data-testid="face-thumb-fallback"'), 2);
+  });
+
+  await t.test('profile hero shows the real headshot thumbnail when available', () => {
+    const html = renderer.render(makeIdentity({ thumbnailUrl: '/headshots/test/profile.jpg' }));
+    assert.ok(html.includes('src="/headshots/test/profile.jpg"'));
+    assert.equal(countOccurrences(html, 'alt="Layout Gate Person head photo"'), 2);
+    assert.equal(countOccurrences(html, 'data-headshot-fallback="true"'), 0);
   });
 });

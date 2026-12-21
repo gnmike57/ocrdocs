@@ -135,6 +135,31 @@ value wins and a cleared raw extraction is hidden), and `FieldReviewPanel`
 shows `(cleared by audit — not this person's value)` without echoing the
 purged raw value for cleared rows.
 
+## Headshot thumbnail icons
+
+Every profile renders a headshot thumbnail in the identities list (28px row
+icon / 40–56px card icon) and on the profile hero on both phone and desktop:
+- a verified face crop image when one exists (17 profiles currently; all 17
+  live thumbnail URLs return HTTP 200);
+- otherwise a generic **headshot silhouette icon** placeholder
+  (`FaceThumb` fallback, `data-testid="face-thumb-fallback"`), so no profile
+  is left without a thumbnail icon. The hero renders responsive 64px / 96px
+  copies (`sm:hidden` / `hidden sm:flex`) so mobile profiles also show it.
+
+The headshot sidecar has no unassigned assigned-to-a-profile crops left; a
+few verified crops in the index carry obsolete identity hashes and are not
+force-attached, to avoid putting another person's photo on a profile.
+
+## Broker firm-name cleanup
+
+`scripts/purge_broker_details.py` also treats the broker's firm/trading name
+("Australian Premier Finance Group", truncated "T/as AUSTRALIAN PREMIER",
+`australianpremierfinance` substrings) in Employer / Company Name, Business
+Structure / Entity Type and Occupation / Industry as broker rows. Live dry-run
+found 16 active rows across the DB; applied with backup
+`data/backups/app-firm-purge-20261221T091512Z.db`. A subsequent scan shows zero
+active Zhongjie/alias/broker-firm markers in any other profile.
+
 ## Visual polish / mobile
 
 - `MedicareView`: stat-card labels no longer truncate (`Excluded` instead of

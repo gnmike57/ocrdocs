@@ -46,6 +46,12 @@ def test_broker_rows_by_field():
     assert is_broker_row("Given Names / First Name", "ZHONGJIE") is True
     assert is_broker_row("Given Names / First Name", "Zhongjie George") is True
     assert is_broker_row("Given Names / First Name", "QINGYUN") is False
+    # The broker's broking firm / trading name in another applicant's work fields.
+    assert is_broker_row("Employer / Company Name", "Australian Premier Finance Group") is True
+    assert is_broker_row("Business Structure / Entity Type", "T/as AUSTRALIAN PREMIER") is True
+    assert is_broker_row("Employer / Company Name", "employee at australianpremierfinancegroup.com.au") is True
+    assert is_broker_row("Employer / Company Name", "Premier Group Pty Ltd") is False
+    assert is_broker_row("Occupation / Industry", "Chartered Accountant") is False
 
 
 def test_fragment_rows():

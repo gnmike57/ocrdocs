@@ -10,7 +10,10 @@ contact details into the APPLICANT's fields: his email
 address (`2 Aylesbury Way, Warrandyte VIC 3113`, 74+22 documents across 8+
 profiles), his mobile (0425918838, 29 documents), his birth date (23/12/1989,
 32 documents), his given name (ZHONGJIE, 311 documents across 12 profiles) and
-the broking entities' ABNs (12 004 044 937 / 33 007 457 141 / 48 123 123 124).
+the broking firm's name read into another applicant's work fields
+(the recurring bank-statement ABNs 12 004 044 937 / 33 007 457 141 / 48 123 123 124,
+plus the firm name "Australian Premier Finance Group" / truncated "T/as AUSTRALIAN
+PREMIER" in Employer/Company/Business Structure rows).
 1,009 field rows on other people's documents carry his details.
 
 RULE
@@ -78,6 +81,20 @@ BROKER_ABNS = {"12004044937", "33007457141", "48123123124"}
 BROKER_MOBILE = "0425918838"
 BROKER_DOB = (23, 12, 1989)
 BROKER_GIVEN_TOKEN = "zhongjie"
+# The broker's broking firm / trading name (including truncated OCR forms like
+# "T/as AUSTRALIAN PREMIER"). These appear in other applicants' Employer /
+# Company Name or Business Structure fields on documents he prepared.
+BROKER_FIRM_FIELDS = (
+    "Employer / Company Name",
+    "Business Structure / Entity Type",
+    "Occupation / Industry",
+)
+BROKER_FIRM_RE = re.compile(
+    r"(?:\baustralian\s*premier(?:\s*finance(?:\s*group)?)?\b"
+    r"|\bpremier\s*finance\s*group\b"
+    r"|australianpremierfinance)",
+    re.I,
+)
 
 PURGE_FIELDS = (
     "Email Address",
@@ -188,6 +205,8 @@ def is_broker_row(field_name: str, value: str) -> bool:
         return parse_dob(raw) == BROKER_DOB
     if field_name == "Given Names / First Name":
         return BROKER_GIVEN_TOKEN in tokens(raw)
+    if field_name in BROKER_FIRM_FIELDS:
+        return bool(BROKER_FIRM_RE.search(raw))
     return False
 
 

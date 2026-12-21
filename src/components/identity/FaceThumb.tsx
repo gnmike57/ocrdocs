@@ -3,11 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Small head-photo thumbnail used across the identities UI: shows the first
- * verified face crop when an identity has one, and falls back to the person's
- * initials otherwise (they may not have an ID photo in the corpus yet).
+ * verified face crop when an identity has one, and a generic headshot icon
+ * placeholder otherwise (they may not have an ID photo in the corpus yet), so
+ * every profile still carries a clear headshot thumbnail icon.
  */
 
 import React from 'react';
+import { UserRound } from 'lucide-react';
 import { ZoomableImage } from './Lightbox';
 
 interface FaceThumbProps {
@@ -30,13 +32,6 @@ export const FaceThumb: React.FC<FaceThumbProps> = ({
   rounded = true,
   zoomable = false,
 }) => {
-  const initials =
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((w) => w[0]?.toUpperCase() ?? '')
-      .join('') || '?';
   const style = { width: size, height: size };
   const shape = rounded ? 'rounded-full' : 'rounded-lg';
   if (url) {
@@ -64,13 +59,23 @@ export const FaceThumb: React.FC<FaceThumbProps> = ({
       />
     );
   }
+  const iconSize = Math.max(12, Math.round(size * 0.52));
   return (
     <div
       style={style}
       title={`${name} (no head photo yet)`}
-      className={`${className} ${shape} shrink-0 flex items-center justify-center bg-matrix-950/60 border border-matrix-500/20 font-mono font-bold text-matrix-400 text-xs select-none`}
+      role="img"
+      aria-label={`${name} headshot placeholder`}
+      data-testid="face-thumb-fallback"
+      data-headshot-fallback="true"
+      className={`${className} ${shape} shrink-0 flex items-center justify-center bg-matrix-950/60 border border-matrix-500/25 text-matrix-400/80 select-none`}
     >
-      {initials}
+      <UserRound
+        style={{ width: iconSize, height: iconSize }}
+        strokeWidth={1.75}
+        className="text-matrix-400/80"
+        aria-hidden="true"
+      />
     </div>
   );
 };

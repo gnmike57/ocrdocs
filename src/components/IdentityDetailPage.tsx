@@ -938,7 +938,15 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
           </div>
 
           {/* Name heading + work sub-heading */}
-          <div className="flex items-start gap-4 min-w-0" data-testid="tier-1-name">
+          <div className="flex items-start gap-3 sm:gap-4 min-w-0" data-testid="tier-1-name">
+            <FaceThumb
+              url={identity.thumbnailUrl}
+              name={identity.fullName}
+              size={64}
+              rounded={false}
+              zoomable
+              className="sm:hidden"
+            />
             <FaceThumb
               url={identity.thumbnailUrl}
               name={identity.fullName}
