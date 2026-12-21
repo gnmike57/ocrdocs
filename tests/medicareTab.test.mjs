@@ -138,13 +138,39 @@ const fixtureRows = [
     dob_iso: '1980-02-02',
     medicare_number: '8123456718',
   }),
+  // Title-cased document heading — artifact tokens leave no real name.
+  baseRow('pI', {
+    full_name: 'Summary Printed',
+    name_display: 'Summary Printed',
+    dob_iso: '1981-03-03',
+    medicare_number: '8123456719',
+  }),
+  // Valid names with trailing address/qualification artifacts are cleaned, not dropped.
+  baseRow('pH', {
+    full_name: 'Mrs Sarah Clements Po Box',
+    name_display: 'Mrs Sarah Clements Po Box',
+    dob_iso: '1977-04-04',
+    medicare_number: '8123456720',
+  }),
+  baseRow('pJ', {
+    full_name: 'Rose Beverley Unit',
+    name_display: 'Rose Beverley Unit',
+    dob_iso: '1978-05-05',
+    medicare_number: '8123456721',
+  }),
+  baseRow('pK', {
+    full_name: 'Fracp Hunter Neurology Mbbs',
+    name_display: 'Fracp Hunter Neurology Mbbs',
+    dob_iso: '1979-06-06',
+    medicare_number: '8123456722',
+  }),
 ];
 
 const fixturePath = path.join(tempDir, 'medicare_index.json');
 fs.writeFileSync(fixturePath, JSON.stringify(fixtureRows));
-const COMPLETE_IDS = ['p1', 'p2', 'p3', 'p4', 'p9', 'pA', 'pB', 'pC'];
-const VALID_COMPLETE_IDS = new Set(['p1', 'p2', 'p3', 'p4', 'pA', 'pB', 'pC']);
-const EXCLUDED_IDS = ['p5', 'p6', 'p7', 'p8', 'pD', 'pE', 'pF', 'pG'];
+const COMPLETE_IDS = ['p1', 'p2', 'p3', 'p4', 'p9', 'pA', 'pB', 'pC', 'pH', 'pJ'];
+const VALID_COMPLETE_IDS = new Set(['p1', 'p2', 'p3', 'p4', 'pA', 'pB', 'pC', 'pH', 'pJ']);
+const EXCLUDED_IDS = ['p5', 'p6', 'p7', 'p8', 'pD', 'pE', 'pF', 'pG', 'pI', 'pK'];
 
 async function loadServer() {
   process.env.NODE_ENV = 'test';
@@ -219,11 +245,11 @@ test('Medicare tab: complete rows only, expiry featured first, random valid butt
     const res = await getJson('/api/medicare/patients?limit=100');
     assert.equal(res.status, 200);
     const { rows, total, sort } = res.body;
-    assert.equal(total, 8, 'only the eight complete rows with a real full name are listed');
+    assert.equal(total, 10, 'only the ten complete rows with a real full name are listed');
     assert.equal(sort, 'expiry_best_date', 'default sort is expiry date (featured first)');
     // Expiry group soonest first: pA (Oct 2026), p2 (Nov 2026), pB (Dec 2026), p1 (May 2030);
-    // then no-expiry rows by patient_id: p3, p4, p9, pC.
-    assert.deepEqual(rows.map((r) => r.patient_id), ['pA', 'p2', 'pB', 'p1', 'p3', 'p4', 'p9', 'pC']);
+    // then no-expiry rows by patient_id: p3, p4, p9, pC, pH, pJ.
+    assert.deepEqual(rows.map((r) => r.patient_id), ['pA', 'p2', 'pB', 'p1', 'p3', 'p4', 'p9', 'pC', 'pH', 'pJ']);
     for (const row of rows) {
       assert.ok(row.medicare_number.trim(), 'every listed row has a Medicare number');
       assert.ok(row.dob_iso.trim(), 'every listed row has a DOB');
@@ -231,11 +257,11 @@ test('Medicare tab: complete rows only, expiry featured first, random valid butt
       assert.equal(row.name_status, 'ok');
       assert.ok(!EXCLUDED_IDS.includes(row.patient_id));
       // No row on the tab may expose form-label artifacts in its displayed name.
-      assert.doesNotMatch(row.full_name, /\b(patient|title|first name|mother|parent|dob|address)\b/i);
+      assert.doesNotMatch(row.full_name, /\b(patient|title|first name|mother|parent|dob|address|po|box|unit|summary|printed|fracp|mbbs)\b/i);
     }
     assert.deepEqual(
       rows.map((r) => r.expiry_featured),
-      [true, true, true, true, false, false, false, false],
+      [true, true, true, true, false, false, false, false, false, false],
       'expiry rows are featured first, no-expiry rows last',
     );
     // Soonest expiry first within the featured group.
@@ -255,6 +281,11 @@ test('Medicare tab: complete rows only, expiry featured first, random valid butt
     assert.equal(byRow.pC.full_name, 'Jaiden Jeynes');
     assert.equal(byRow.pC.given_name, 'Jaiden');
     assert.equal(byRow.pC.surname, 'Jeynes');
+    // Trailing address/qualification artifacts stripped, clean full names retained.
+    assert.equal(byRow.pH.full_name, 'Mrs Sarah Clements');
+    assert.equal(byRow.pJ.full_name, 'Rose Beverley');
+    assert.ok(!byRow.pH.full_name.includes('Po Box'));
+    assert.ok(!byRow.pJ.full_name.includes('Unit'));
 
     // Free-text field cleanup and address location backfill.
     assert.equal(byRow.p1.state, 'NSW');
@@ -268,14 +299,14 @@ test('Medicare tab: complete rows only, expiry featured first, random valid butt
 
   await t.test('expiry grouping holds under every sort direction and filters', async () => {
     const byId = await getJson('/api/medicare/patients?limit=100&sort=patient_id&dir=asc');
-    assert.deepEqual(byId.body.rows.map((r) => r.patient_id), ['p1', 'p2', 'pA', 'pB', 'p3', 'p4', 'p9', 'pC']);
+    assert.deepEqual(byId.body.rows.map((r) => r.patient_id), ['p1', 'p2', 'pA', 'pB', 'p3', 'p4', 'p9', 'pC', 'pH', 'pJ']);
     const desc = await getJson('/api/medicare/patients?limit=100&sort=patient_id&dir=desc');
-    assert.deepEqual(desc.body.rows.map((r) => r.patient_id), ['pB', 'pA', 'p2', 'p1', 'pC', 'p9', 'p4', 'p3']);
+    assert.deepEqual(desc.body.rows.map((r) => r.patient_id), ['pB', 'pA', 'p2', 'p1', 'pJ', 'pH', 'pC', 'p9', 'p4', 'p3']);
     const withExpiry = await getJson('/api/medicare/patients?limit=100&expiry_state=with');
     assert.equal(withExpiry.body.total, 4);
     assert.ok(withExpiry.body.rows.every((r) => r.expiry_featured === true));
     const withoutExpiry = await getJson('/api/medicare/patients?limit=100&expiry_state=without');
-    assert.equal(withoutExpiry.body.total, 4);
+    assert.equal(withoutExpiry.body.total, 6);
     assert.ok(withoutExpiry.body.rows.every((r) => r.expiry_featured === false));
     // A filter that conflicts with completeness returns zero rather than leaking a row.
     const absent = await getJson('/api/medicare/patients?limit=100&medicare_state=absent');
@@ -286,16 +317,16 @@ test('Medicare tab: complete rows only, expiry featured first, random valid butt
     const res = await getJson('/api/medicare/summary');
     assert.equal(res.status, 200);
     const s = res.body;
-    assert.equal(s.patients, 16);
-    assert.equal(s.completePatients, 8);
+    assert.equal(s.patients, 20);
+    assert.equal(s.completePatients, 10);
     assert.equal(s.completeWithExpiry, 4);
-    assert.equal(s.completeWithoutExpiry, 4);
-    assert.equal(s.completeVerified, 7);
-    assert.equal(s.excludedIncomplete, 8);
+    assert.equal(s.completeWithoutExpiry, 6);
+    assert.equal(s.completeVerified, 9);
+    assert.equal(s.excludedIncomplete, 10);
   });
 
   await t.test('detail route refuses incomplete rows; random-valid returns only valid complete rows', async () => {
-    for (const excluded of ['p5', 'pD', 'pE', 'pF', 'pG']) {
+    for (const excluded of ['p5', 'pD', 'pE', 'pF', 'pG', 'pI', 'pK']) {
       const missing = await getJson(`/api/medicare/patients/${excluded}`);
       assert.equal(missing.status, 404, `${excluded} must not be accessible by id`);
     }
@@ -323,12 +354,12 @@ test('Medicare tab: complete rows only, expiry featured first, random valid butt
     const text = await res.text();
     const lines = text.trim().split(/\r?\n/);
     const ids = lines.slice(1).map((line) => line.split(',')[0].replace(/^"|"$/g, ''));
-    assert.deepEqual(ids, ['pA', 'p2', 'pB', 'p1', 'p3', 'p4', 'p9', 'pC']);
+    assert.deepEqual(ids, ['pA', 'p2', 'pB', 'p1', 'p3', 'p4', 'p9', 'pC', 'pH', 'pJ']);
     for (const excluded of EXCLUDED_IDS) {
       assert.ok(!text.includes(excluded), `excluded row ${excluded} must not be exported`);
     }
     assert.match(text, /Pauline Winstanley/);
-    assert.doesNotMatch(text, /PATIENT|Title Mr First Name|Mother Parent/);
+    assert.doesNotMatch(text, /PATIENT|Title Mr First Name|Mother Parent|Summary Printed|Fracp/);
   });
 
   await t.test('MedicareView renders the Choose random valid Medicare button', async () => {

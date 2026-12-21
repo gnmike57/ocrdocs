@@ -62,6 +62,13 @@ const ARTIFACT_TOKENS = new Set([
   'valid', 'to', 'from', 'signature', 'reference', 'ref', 'no', 'num', 'id',
   'phone', 'email', 'suburb', 'state', 'postcode', 'postal', 'code',
   'consent', 'claim', 'benefit', 'health', 'fund', 'safety', 'net',
+  // Document headings / address fragments seen in the archive.
+  'summary', 'printed', 'unit', 'fresh', 'po', 'box', 'level', 'floor', 'flat', 'suite',
+  // Credentials and clinical/service vocabulary from practitioner headers.
+  'fracp', 'frcp', 'mbbs', 'bsc', 'msc', 'phd', 'dnp', 'racgp', 'facd', 'neurology',
+  'cardiology', 'oncology', 'radiology', 'surgery', 'medicine', 'physician', 'surgeon',
+  'consultant', 'registrar', 'specialist', 'clinic', 'medical', 'hospital', 'practice',
+  'dentist', 'dental', 'pharmacy', 'physio', 'therapist', 'services',
 ]);
 
 const NAME_TOKEN_RE = /^[A-Za-z][A-Za-z'’\-]*$/;
