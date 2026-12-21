@@ -28,6 +28,11 @@ import {
   type ExpiryCensus,
 } from '../../src/utils/medicareExpiry';
 import { cleanMedicareName } from '../../src/utils/medicareName';
+import {
+  cleanMedicareAddress,
+  cleanMedicareFreeText,
+  parseMedicareAddressLocation,
+} from '../../src/utils/medicareFields';
 
 const DEFAULT_INDEX_PATH = 'data/medicare_index.json';
 
@@ -40,7 +45,7 @@ const DEFAULT_INDEX_PATH = 'data/medicare_index.json';
  * database would keep serving values the current code would reject. That happened once:
  * tightening the expiry window produced no change on screen until this was noticed.
  */
-const MEDICARE_IMPORT_RULE_VERSION = 4;
+const MEDICARE_IMPORT_RULE_VERSION = 5;
 
 export interface MedicareIndexRow {
   patient_id: string;
@@ -333,6 +338,14 @@ export function syncMedicareIndex(db: DatabaseType): { loaded: boolean; rows: nu
       const cleanSurname = cleanedName.valid ? cleanedName.surname : '';
       const cleanGiven = cleanedName.valid ? cleanedName.givenName : '';
       const cleanMiddle = cleanedName.valid ? cleanedName.middleNames : '';
+      const cleanAddress = cleanMedicareAddress(r.address_full);
+      const parsedLocation = parseMedicareAddressLocation(cleanAddress);
+      const cleanSuburb = String(r.suburb ?? '').trim() || parsedLocation.suburb || '';
+      const cleanState = String(r.state ?? '').trim() || parsedLocation.state || '';
+      const cleanPostcode = String(r.postcode ?? '').trim() || parsedLocation.postcode || '';
+      const cleanReferrer = cleanMedicareFreeText(r.referrer);
+      const cleanTests = cleanMedicareFreeText(r.tests);
+      const cleanDiagnoses = cleanMedicareFreeText(r.diagnoses);
       const searchRow = {
         ...r,
         full_name: cleanFullName,
@@ -342,6 +355,13 @@ export function syncMedicareIndex(db: DatabaseType): { loaded: boolean; rows: nu
         surname: cleanSurname,
         given_name: cleanGiven,
         middle_names: cleanMiddle,
+        address_full: cleanAddress,
+        suburb: cleanSuburb,
+        state: cleanState,
+        postcode: cleanPostcode,
+        referrer: cleanReferrer,
+        tests: cleanTests,
+        diagnoses: cleanDiagnoses,
         expiry_best_date: storedExpiry,
       };
       insertPatient.run({
@@ -363,13 +383,13 @@ export function syncMedicareIndex(db: DatabaseType): { loaded: boolean; rows: nu
         mrn: r.mrn ?? '',
         phone: r.phone ?? '',
         email: r.email ?? '',
-        address_full: r.address_full ?? '',
-        suburb: r.suburb ?? '',
-        state: r.state ?? '',
-        postcode: r.postcode ?? '',
-        referrer: r.referrer ?? '',
-        tests: r.tests ?? '',
-        diagnoses: r.diagnoses ?? '',
+        address_full: cleanAddress,
+        suburb: cleanSuburb,
+        state: cleanState,
+        postcode: cleanPostcode,
+        referrer: cleanReferrer,
+        tests: cleanTests,
+        diagnoses: cleanDiagnoses,
         expiry_tokens: r.expiry_tokens ?? '',
         expiry_best_word: r.expiry_best_word ?? '',
         expiry_best_date: storedExpiry,

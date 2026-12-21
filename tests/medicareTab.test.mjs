@@ -61,6 +61,10 @@ const fixtureRows = [
     medicare_number: '2123456701',
     expiry_best_date: '2030-05-01',
     expiry_best_precision: 'day',
+    address_full: '9 Example Road, Singleton NSW 2330',
+    suburb: '',
+    state: '',
+    postcode: '',
   }),
   baseRow('p2', {
     full_name: 'Test Bravo',
@@ -87,6 +91,8 @@ const fixtureRows = [
     medicare_number: '8123456711',
     expiry_best_date: '2026-10-01',
     expiry_best_precision: 'day',
+    referrer: 'ing',
+    tests: 'ing',
   }),
   baseRow('pB', {
     full_name: 'Mr Ross PATIENT Howard',
@@ -95,6 +101,7 @@ const fixtureRows = [
     medicare_number: '9123456712',
     expiry_best_date: '2026-12-01',
     expiry_best_precision: 'day',
+    address_full: 'Medicare: 2020623901',
   }),
   baseRow('pC', {
     full_name: 'JAIDEN JEYNES Patient Address',
@@ -248,6 +255,15 @@ test('Medicare tab: complete rows only, expiry featured first, random valid butt
     assert.equal(byRow.pC.full_name, 'Jaiden Jeynes');
     assert.equal(byRow.pC.given_name, 'Jaiden');
     assert.equal(byRow.pC.surname, 'Jeynes');
+
+    // Free-text field cleanup and address location backfill.
+    assert.equal(byRow.p1.state, 'NSW');
+    assert.equal(byRow.p1.postcode, '2330');
+    assert.equal(byRow.p1.suburb, 'Singleton');
+    assert.equal(byRow.p1.address_full, '9 Example Road, Singleton NSW 2330');
+    assert.equal(byRow.pA.referrer, '');
+    assert.equal(byRow.pA.tests, '');
+    assert.equal(byRow.pB.address_full, '');
   });
 
   await t.test('expiry grouping holds under every sort direction and filters', async () => {
