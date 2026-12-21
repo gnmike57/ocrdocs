@@ -129,7 +129,7 @@ def main() -> int:
 
     # ---- headshots ---------------------------------------------------------
     hs_rows = _load_jsonl(hs_index)
-    rel_to_row: Dict[str, tuple[Dict[str, Any], Dict[str, Any], str]] = {}
+    rel_to_entries: Dict[str, List[tuple[Dict[str, Any], Dict[str, Any], str]]] = {}
     for rec in hs_rows:
         subdir = str(rec.get("subdir") or "_unassigned")
         for face in rec.get("headshots") or []:
@@ -137,53 +137,86 @@ def main() -> int:
                 continue
             crop = str(face.get("crop") or "")
             rel = str(face.get("relPath") or f"{subdir}/{crop}").replace("\\", "/")
-            rel_to_row[rel] = (rec, face, rel)
+            # The index can contain duplicate records referencing the same crop
+            # path (measured: one unverified crop appeared in two rows for the
+            # same document). Every occurrence of the relPath must be updated,
+            # not just the last row in the map.
+            rel_to_entries.setdefault(rel, []).append((rec, face, rel))
+
+    def style_rel(rec: Dict[str, Any], face: Dict[str, Any]) -> str:
+        subdir = str(rec.get("subdir") or "_unassigned")
+        return str(face.get("relPath") or f"{subdir}/{face.get('crop')}").replace("\\", "/")
 
     deleted_rels: set[str] = set()
     hs_row_dirty: set[int] = set()
     for decision in headshot_decisions:
         rel = str(decision.get("relPath") or "").replace("\\", "/")
         action = str(decision.get("action") or "")
-        entry = rel_to_row.get(rel)
-        if not entry:
+        entries = rel_to_entries.get(rel)
+        if not entries:
             audit_rows.append({"kind": "headshot", "relPath": rel, "action": action, "result": "missing"})
             continue
-        rec, face, rel = entry
-        row_identity = str(rec.get("identityId") or "").strip()
-        if row_identity:
-            audit_rows.append({"kind": "headshot", "relPath": rel, "action": action, "result": "skipped_already_assigned"})
+        def entry_ids(entry):
+            rec, face, _ = entry
+            return str(rec.get("identityId") or "").strip() or str(face.get("identityId") or "").strip()
+        if action == "verify":
+            eligible = [(rec, face, eid) for rec, face, _ in entries if (eid := entry_ids((rec, face, _))) and not bool(face.get("verified"))]
+            if not eligible:
+                any_identity = any(entry_ids(e) for e in entries)
+                result = "skipped_already_verified" if any_identity else "missing_identity"
+                audit_rows.append({"kind": "headshot", "relPath": rel, "action": action, "result": result})
+                continue
+            for rec, face, _eid in eligible:
+                face["verified"] = True
+                hs_row_dirty.add(id(rec))
+            changed = True
+            audit_rows.append({"kind": "headshot", "relPath": rel, "action": "verify", "identityId": eligible[0][2], "result": "planned" if not args.apply else "applied"})
             continue
         if action == "assign":
+            if any(entry_ids(e) for e in entries):
+                audit_rows.append({"kind": "headshot", "relPath": rel, "action": action, "result": "skipped_already_assigned"})
+                continue
             identity_id = str(decision.get("identityId") or "").strip()
             if not identity_id:
                 audit_rows.append({"kind": "headshot", "relPath": rel, "action": action, "result": "missing_identityId"})
                 continue
-            face["identityId"] = identity_id
-            hs_row_dirty.add(id(rec))
+            for rec, face, _ in entries:
+                face["identityId"] = identity_id
+                # A DeepSeek face match is a verified human portrait (some old
+                # unassigned crops carried verified=false from the faded fusion
+                # pass); mark it verified so it lands on the profile gallery as
+                # an assigned photo rather than staying in the review queue.
+                face["verified"] = True
+                hs_row_dirty.add(id(rec))
             changed = True
             audit_rows.append({"kind": "headshot", "relPath": rel, "action": "assign", "identityId": identity_id, "result": "planned" if not args.apply else "applied"})
-        elif action == "delete":
-            crop_file = _safe_rel(hs_root, rel)
-            if not crop_file.is_file():
-                audit_rows.append({"kind": "headshot", "relPath": rel, "action": "delete", "result": "missing_file"})
+            continue
+        if action == "delete":
+            protected = any(entry_ids(e) and bool(e[1].get("verified")) for e in entries)
+            if protected:
+                audit_rows.append({"kind": "headshot", "relPath": rel, "action": action, "result": "skipped_already_assigned"})
                 continue
-            if args.apply:
-                archive_label = rel.replace("/", "__")
-                _archive_file(crop_file, backup_root / "headshots_deleted", archive_label)
-                try:
-                    crop_file.unlink()
-                except OSError as exc:
-                    audit_rows.append({"kind": "headshot", "relPath": rel, "action": "delete", "result": f"unlink_failed:{type(exc).__name__}"})
-                    continue
+            crop_file = _safe_rel(hs_root, rel)
+            if crop_file.is_file():
+                if args.apply:
+                    archive_label = rel.replace("/", "__")
+                    _archive_file(crop_file, backup_root / "headshots_deleted", archive_label)
+                    try:
+                        crop_file.unlink()
+                    except OSError as exc:
+                        audit_rows.append({"kind": "headshot", "relPath": rel, "action": "delete", "result": f"unlink_failed:{type(exc).__name__}"})
+                        continue
+            # If the file is already absent (e.g. a duplicate row earlier in
+            # the same plan deleted the shared file), still clean the index row.
             deleted_rels.add(rel)
-            # remove the face from its record
-            rec_faces = rec.get("headshots") or []
-            rec["headshots"] = [f for f in rec_faces if str(f.get("relPath") or f"{rec.get('subdir') or '_unassigned'}/{f.get('crop')}").replace("\\", "/") != rel]
-            hs_row_dirty.add(id(rec))
+            for rec, _face, _ in entries:
+                rec_faces = rec.get("headshots") or []
+                rec["headshots"] = [f for f in rec_faces if style_rel(rec, f) != rel]
+                hs_row_dirty.add(id(rec))
             changed = True
             audit_rows.append({"kind": "headshot", "relPath": rel, "action": "delete", "result": "planned" if not args.apply else "applied"})
-        else:
-            audit_rows.append({"kind": "headshot", "relPath": rel, "action": action, "result": "ignored_action"})
+            continue
+        audit_rows.append({"kind": "headshot", "relPath": rel, "action": action, "result": "ignored_action"})
 
     new_hs_rows = []
     for rec in hs_rows:
@@ -258,6 +291,7 @@ def main() -> int:
         "headshots": {
             "decisions": len(headshot_decisions),
             "assign": sum(1 for a in audit_rows if a["kind"] == "headshot" and a["action"] == "assign" and a["result"] in ("planned", "applied")),
+            "verify": sum(1 for a in audit_rows if a["kind"] == "headshot" and a["action"] == "verify" and a["result"] in ("planned", "applied")),
             "delete": sum(1 for a in audit_rows if a["kind"] == "headshot" and a["action"] == "delete" and a["result"] in ("planned", "applied")),
             "skipped": sum(1 for a in audit_rows if a["kind"] == "headshot" and str(a["result"]).startswith(("skipped", "missing", "unlink"))),
             "rows_before": len(hs_rows),
@@ -302,6 +336,11 @@ def main() -> int:
             for a in audit_rows
             if a.get("kind") == "headshot" and a.get("action") == "assign" and a.get("result") == "applied"
         }
+        verified_by_rel = {
+            str(a.get("relPath"))
+            for a in audit_rows
+            if a.get("kind") == "headshot" and a.get("action") == "verify" and a.get("result") == "applied"
+        }
         new_face_rows = []
         for rec in face_rows:
             rel = str(rec.get("relPath") or "").replace("\\", "/")
@@ -309,6 +348,8 @@ def main() -> int:
                 continue
             if rel in assignment_by_rel and assignment_by_rel[rel]:
                 rec["identityId"] = assignment_by_rel[rel]
+            if rel in verified_by_rel:
+                rec["verified"] = True
             new_face_rows.append(rec)
         _atomic_write_lines(face_index, new_face_rows)
         proposals_file = hs_root / "face_proposals.jsonl"

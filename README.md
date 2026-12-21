@@ -65,9 +65,12 @@ Maximum size **50 MiB** per document. Legacy Office binaries (`.doc/.xls/.xlsx/.
 are explicitly **rejected** with a clear message — the Python engine has no legacy-binary
 parser, so accepting them would only produce `NOOCR` noise. Convert them to PDF or DOCX.
 
-Digital-text PDFs/docx/txt/xml/json are extracted **on the app server** (native text,
-no OCR). Scanned PDFs/images are queued honestly as `queued` and only resolve to
-`completed` once the DGX worker runs the multi-pass pipeline over them.
+Digital-text PDFs and plain-text `.txt/.xml/.json` are extracted **on the app server**
+(native text, no OCR). Scanned PDFs/images/docx/rtf are queued honestly as `queued`;
+the GPU worker resolves them, and if no worker is polling the server's local
+Tesseract fallback (`scripts/local_ocr_fallback.py`, driven by the resilience
+ladder) claims and resolves them with no GPU or cloud dependency. See
+[`docs/OCR_LOCAL_RESILIENCE.md`](docs/OCR_LOCAL_RESILIENCE.md).
 
 Bulk-ingest a local folder:
 

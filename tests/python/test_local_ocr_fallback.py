@@ -1,7 +1,6 @@
 """Tests for the local Tesseract/CLI OCR fallback script."""
 from __future__ import annotations
 
-import shutil
 import time
 import zipfile
 from pathlib import Path

@@ -46,12 +46,19 @@ with the engine dispatch in `scripts/ocr_spark_engine.py`.
 
 ## Native-text vs OCR path
 
-* **Native-text formats** (`.pdf` digital layer, `.docx`, `.txt`, `.xml`, `.json`)
-  bypass OCR entirely: the text is exact, so matches receive a high fixed confidence
-  (`0.95`) and are never confused with OCR guesses.
-* **Raster formats** (`.pdf` scanned pages, `.png/.jpg/.tif/.bmp/.tiff/.webp`) go
-  through real OCR; each recognized line carries its real per-engine confidence via
-  `line_confidences`.
+* **Native-text formats** (`.pdf` digital layer, `.txt`, `.xml`, `.json`) bypass OCR
+  entirely: the text is exact, so matches receive a high fixed confidence (`0.95`)
+  and are never confused with OCR guesses. On single upload the server extracts
+  these immediately; a PDF whose pdf-parse text is only page markers (a scanned
+  PDF with no text layer) is handed to the queue for OCR instead of being marked
+  extracted with zero fields.
+* **Raster and document formats** (`.pdf` scanned pages, `.png/.jpg/.tif/.bmp/.tiff/.webp`,
+  `.docx`, `.rtf`) go through real OCR/text extraction on the worker. Each recognized
+  line carries its real per-engine confidence via `line_confidences`. If the GPU
+  worker is unavailable, the server-side local fallback (`scripts/local_ocr_fallback.py`)
+  resolves queued jobs with local Tesseract / pypdfium2 / pdftoppm / stdlib text
+  extraction; the multi-pass engine also falls back to plain local Tesseract when
+  the hybrid reader fails or times out.
 
 ## Local engine availability vs gx10
 

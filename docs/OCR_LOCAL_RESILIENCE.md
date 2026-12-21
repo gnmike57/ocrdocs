@@ -148,6 +148,25 @@ alphanumeric content before treating a PDF as extracted. A PDF with no usable
 native text is **not** marked failed: its job is returned to `queued` so the
 worker or the local Tesseract fallback claims it normally.
 
+## Verified end-to-end upload + local fallback (2026-12-21)
+
+Measured on a real synthetic fixture (a text PDF, a raster-only "scanned" PDF
+and a PNG form) through the live GX10 endpoint on build `7dcf7b3`:
+
+- native-text PDF: `POST /api/documents` -> **201**, job completed immediately,
+  engine `native-pdf-text`, 6 fields filled (including BSB/name);
+- raster-only PDF (no text layer): `POST /api/documents` -> **202**, job stays
+  `queued`/`uploaded` (no longer marked failed), worker claims it and completes
+  with engine `Tesseract`, 8 fields filled;
+- PNG image: **202**, worker claims and completes with engine `Tesseract`,
+  8 fields filled;
+- **worker stopped**: PNG upload on the quiet queue was claimed by the local
+  fallback 6 s after upload, engine `local-tesseract-fallback`, 8 fields filled
+  (same test in an isolated production server with no worker: PNG and scanned
+  PDF both resolved by `local-tesseract-fallback`, native PDF stayed
+  `native-pdf-text`). The live `/api/health` resilience block reports all four
+  tiers: `ensure-worker`, `local-ocr`, `cloud-rescue`, `mark-review`.
+
 ## Honest limits
 
 * The local fallback is Tesseract/text extraction only: handwriting and

@@ -22,6 +22,8 @@ def make_root(tmp_path: Path) -> Path:
     (hs / "sub" / "junk.jpg").write_bytes(b"junk-bytes")
     (hs / "sub" / "other.jpg").write_bytes(b"other-bytes")
     (hs / "sub" / "assigned.jpg").write_bytes(b"assigned-bytes")
+    (hs / "sub" / "review.jpg").write_bytes(b"review-bytes")
+    (hs / "sub" / "junk-unverified.jpg").write_bytes(b"junk-review-bytes")
     (hs / "index.jsonl").write_text(
         _jsonl([
             {
@@ -36,6 +38,8 @@ def make_root(tmp_path: Path) -> Path:
                 "docId": "d2", "identityId": "existing-profile", "subdir": "sub", "doc": "d2.pdf", "page": 1,
                 "headshots": [
                     {"crop": "assigned.jpg", "relPath": "sub/assigned.jpg", "bbox": [0, 0, 10, 10], "verified": True},
+                    {"crop": "review.jpg", "relPath": "sub/review.jpg", "bbox": [0, 0, 10, 10], "verified": False},
+                    {"crop": "junk-unverified.jpg", "relPath": "sub/junk-unverified.jpg", "bbox": [0, 0, 10, 10], "verified": False},
                 ],
             },
         ]),
@@ -140,6 +144,34 @@ def test_apply_assign_delete_backup_and_shared_assets(tmp_path: Path):
     assert (backup / "headshots_index.jsonl").is_file()
     assert (backup / "headshots_deleted" / "sub__junk.jpg" / "junk.jpg").is_file() or any((backup / "headshots_deleted").rglob("junk.jpg"))
     assert (root / "evidence_adjudication_log.jsonl").is_file()
+
+
+def test_verify_marks_unverified_attached_face_and_protects_verified(tmp_path: Path):
+    root = make_root(tmp_path)
+    plan = {
+        "headshots": [
+            {"relPath": "sub/review.jpg", "action": "verify"},
+            {"relPath": "sub/review.jpg", "action": "assign", "identityId": "nope"},
+            {"relPath": "sub/review.jpg", "action": "delete"},
+            {"relPath": "sub/junk-unverified.jpg", "action": "delete"},
+        ],
+        "rears": [],
+    }
+    proc = run_apply(root, plan)
+    assert proc.returncode == 0, proc.stderr
+    summary = json.loads(proc.stdout)
+    assert summary["headshots"]["verify"] == 1
+    assert summary["headshots"]["delete"] == 1, "unverified needs_review junk can be deleted"
+    rows = [json.loads(l) for l in (root / "headshots" / "index.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    faces = {f["crop"]: f for r in rows for f in r["headshots"]}
+    assert faces["assigned.jpg"]["verified"] is True
+    assert faces["review.jpg"]["verified"] is True
+    assert "junk-unverified.jpg" not in faces
+    assert not (root / "headshots" / "sub" / "junk-unverified.jpg").exists()
+    # The operation order was verify -> assign(skipped) -> delete(now verified, skipped),
+    # so the verified crop file must remain.
+    assert (root / "headshots" / "sub" / "review.jpg").is_file()
+    assert summary["headshots"]["skipped"] >= 2
 
 
 def test_deleting_last_occurrence_removes_unreferenced_assets(tmp_path: Path):
