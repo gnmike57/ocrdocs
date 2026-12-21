@@ -266,15 +266,16 @@ async function loadServer() {
   return import(pathToFileURL(outfile).href);
 }
 
-async function renderMedicareView() {
+async function loadMedicareViewModule() {
   const entry = path.join(tempDir, 'medicare-entry.tsx');
   fs.writeFileSync(
     entry,
     [
       "import React from 'react';",
       "import { renderToStaticMarkup } from 'react-dom/server';",
-      `import { MedicareView } from ${JSON.stringify(path.join(project, 'src', 'components', 'MedicareView.tsx'))};`,
+      `import { MedicareView, AfterpayDetailAction } from ${JSON.stringify(path.join(project, 'src', 'components', 'MedicareView.tsx'))};`,
       'export function render() { return renderToStaticMarkup(React.createElement(MedicareView)); }',
+      'export function renderAction(props) { return renderToStaticMarkup(React.createElement(AfterpayDetailAction, props)); }',
     ].join('\n'),
   );
   const outfile = path.join(tempDir, 'medicare-entry.mjs');
@@ -288,8 +289,11 @@ async function renderMedicareView() {
     packages: 'external',
     logLevel: 'warning',
   });
-  const mod = await import(pathToFileURL(outfile).href);
-  return mod.render();
+  return import(pathToFileURL(outfile).href);
+}
+
+async function renderMedicareView() {
+  return (await loadMedicareViewModule()).render();
 }
 
 test('Medicare tab: expiry-only listed population, Afterpay ID generator and tracked marks', async (t) => {
@@ -440,6 +444,11 @@ test('Medicare tab: expiry-only listed population, Afterpay ID generator and tra
            VALUES ('pOld', '8123456725', 'Test Old', '1950-01-01', '2026-09-01', '2026-09-02T00:00:00.000Z')`,
         )
         .run();
+      // Simulate the metadata count captured while pOld was still unexpired and
+      // counted in the import: the runtime purge must bring row_count back in line.
+      raw
+        .prepare('UPDATE medicare_index_meta SET row_count = (SELECT COUNT(*) FROM medicare_patients) WHERE id = 1')
+        .run();
     } finally {
       raw.close();
     }
@@ -456,9 +465,20 @@ test('Medicare tab: expiry-only listed population, Afterpay ID generator and tra
       assert.equal(count('SELECT COUNT(*) AS n FROM medicare_afterpay_use WHERE patient_id = ?', 'pOld'), 0);
       assert.equal(count('SELECT COUNT(*) AS n FROM medicare_patients WHERE patient_id = ?', 'pN'), 1, 'no-expiry row is hidden, not deleted');
       assert.equal(count('SELECT COUNT(*) AS n FROM medicare_patients WHERE patient_id = ?', 'pX'), 0, 'expired fixture row was never imported');
+      const meta = check.prepare('SELECT row_count FROM medicare_index_meta WHERE id = 1').get();
+      assert.equal(meta.row_count, 21, 'runtime purge keeps medicare_index_meta.row_count in sync');
     } finally {
       check.close();
     }
+
+    const health = await getJson('/api/health?deep=1');
+    assert.equal(health.status, 200);
+    assert.equal(health.body.data.medicare.patients, 21);
+    assert.equal(health.body.data.medicare.sourceRows, 21, 'health sourceRows follows the purged count');
+    assert.ok(
+      !health.body.data.warnings.includes('medicare_metadata_count_mismatch'),
+      'a runtime month-rollover purge must not leave health degraded',
+    );
   });
 
   await t.test('detail route refuses excluded/no-expiry/expired rows; random-valid returns only eligible rows', async () => {
@@ -517,6 +537,26 @@ test('Medicare tab: expiry-only listed population, Afterpay ID generator and tra
     assert.doesNotMatch(html, /Tracked Afterpay Use/);
     assert.doesNotMatch(html, /Choose random valid Medicare/);
     assert.match(html, /Medicares without an expiry are hidden, and expired records are deleted\./);
+  });
+
+  await t.test('detail Afterpay action only offers marking for eligible records', async () => {
+    const mod = await loadMedicareViewModule();
+    const eligible = mod.renderAction({ eligibility: 'eligible', marking: false, onMark: () => {} });
+    assert.match(eligible, /data-testid="medicare-detail-mark-afterpay"/);
+    assert.match(eligible, /Mark as used for Afterpay/);
+
+    const unverified = mod.renderAction({ eligibility: 'checksum_unverified', marking: false, onMark: () => {} });
+    assert.doesNotMatch(unverified, /data-testid="medicare-detail-mark-afterpay"/);
+    assert.match(unverified, /data-testid="medicare-detail-checksum-unverified"/);
+    assert.match(unverified, /not eligible for Afterpay/);
+
+    const expired = mod.renderAction({ eligibility: 'expiry_invalid', marking: false, onMark: () => {} });
+    assert.doesNotMatch(expired, /data-testid="medicare-detail-mark-afterpay"/);
+    assert.match(expired, /data-testid="medicare-detail-expiry-ineligible"/);
+
+    const used = mod.renderAction({ eligibility: 'used', marking: false, onMark: () => {} });
+    assert.doesNotMatch(used, /data-testid="medicare-detail-mark-afterpay"/);
+    assert.match(used, /data-testid="medicare-detail-afterpay-used"/);
   });
 
   await t.test('legacy Afterpay pick/mark/history/undo remains compatible and rejects ineligible rows', async () => {

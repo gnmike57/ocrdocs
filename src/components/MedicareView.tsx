@@ -53,6 +53,10 @@ import type {
 // which value is real. Lives in src/utils because both the browser bundle and the
 // server use it. See src/utils/medicareExpiry.ts.
 import { displayExpiry, monthsUntilExpiry } from '../utils/medicareExpiry';
+import {
+  medicareAfterpayEligibility,
+  type MedicareAfterpayEligibility,
+} from '../utils/medicareAfterpay';
 import { errorMessage, isAbortError } from '../utils/errorText';
 
 const PAGE_SIZES = [25, 50, 100, 200];
@@ -263,6 +267,53 @@ function StatCard({
     </button>
   );
 }
+
+/** Detail-view Afterpay action: one control per eligibility state. */
+export const AfterpayDetailAction: React.FC<{
+  eligibility: MedicareAfterpayEligibility;
+  marking: boolean;
+  onMark: () => void;
+}> = ({ eligibility, marking, onMark }) => {
+  if (eligibility === 'used') {
+    return (
+      <span
+        data-testid="medicare-detail-afterpay-used"
+        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded-lg"
+      >
+        <CheckCircle2 className="w-3.5 h-3.5" /> Used for Afterpay
+      </span>
+    );
+  }
+  if (eligibility === 'eligible') {
+    return (
+      <button
+        type="button"
+        data-testid="medicare-detail-mark-afterpay"
+        onClick={onMark}
+        disabled={marking}
+        className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3.5 py-2 text-[11px] font-mono font-bold uppercase tracking-wider text-black bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors disabled:opacity-50"
+      >
+        <ClipboardCheck className="w-3.5 h-3.5" />
+        {marking ? 'Marking...' : 'Mark as used for Afterpay'}
+      </button>
+    );
+  }
+  if (eligibility === 'checksum_unverified') {
+    return (
+      <span
+        data-testid="medicare-detail-checksum-unverified"
+        className="text-[10px] font-mono text-amber-300/80"
+      >
+        Medicare checksum not verified — not eligible for Afterpay
+      </span>
+    );
+  }
+  return (
+    <span data-testid="medicare-detail-expiry-ineligible" className="text-[10px] font-mono text-slate-500">
+      No valid expiry on file — not eligible to mark
+    </span>
+  );
+};
 
 export const MedicareView: React.FC = () => {
   const [summary, setSummary] = useState<MedicareSummary | null>(null);
@@ -517,16 +568,39 @@ export const MedicareView: React.FC = () => {
   );
 
   const selectedExpiry = selected ? displayExpiry(selected.expiry_best_date) : '';
+  const selectedAfterpayStatus = selected ? medicareAfterpayEligibility(selected) : null;
+
+  const openPatient = (row: MedicarePatient) => {
+    setError(null);
+    setAfterpayMessage('');
+    setSelected(row);
+  };
+
+  const closePatient = () => {
+    setError(null);
+    setAfterpayMessage('');
+    setSelected(null);
+  };
 
   if (selected) {
     return (
       <div className="space-y-6">
         <button
-          onClick={() => setSelected(null)}
+          onClick={closePatient}
           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono font-bold uppercase tracking-wider text-matrix-400 bg-black/50 hover:bg-matrix-900/40 border border-matrix-500/30 rounded-lg transition-colors"
         >
           <ChevronLeft className="w-3.5 h-3.5" /> Back to index
         </button>
+
+        {error && (
+          <div
+            data-testid="medicare-detail-error"
+            role="alert"
+            className="p-3 bg-rose-950/30 border border-rose-500/30 rounded-lg text-xs font-mono text-rose-300"
+          >
+            {error}
+          </div>
+        )}
 
         <div className="neon-card rounded-xl p-4 sm:p-6 relative overflow-hidden">
           <div className="absolute inset-0 crt-scanlines" />
@@ -586,28 +660,19 @@ export const MedicareView: React.FC = () => {
                     : 'Not marked as used for Afterpay yet.'}
                 </div>
               </div>
-              {selected.afterpay_used ? (
-                <span
-                  data-testid="medicare-detail-afterpay-used"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded-lg"
+              <AfterpayDetailAction
+                eligibility={selectedAfterpayStatus ?? 'expiry_invalid'}
+                marking={markingAfterpay}
+                onMark={() => void markAfterpay(selected.patient_id)}
+              />
+              {afterpayMessage && (
+                <div
+                  data-testid="medicare-detail-afterpay-message"
+                  role="status"
+                  className="w-full p-2.5 bg-matrix-950/30 border border-matrix-500/30 rounded-lg text-xs font-mono text-matrix-300"
                 >
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Used for Afterpay
-                </span>
-              ) : selectedExpiry ? (
-                <button
-                  type="button"
-                  data-testid="medicare-detail-mark-afterpay"
-                  onClick={() => void markAfterpay(selected.patient_id)}
-                  disabled={markingAfterpay}
-                  className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3.5 py-2 text-[11px] font-mono font-bold uppercase tracking-wider text-black bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors disabled:opacity-50"
-                >
-                  <ClipboardCheck className="w-3.5 h-3.5" />
-                  {markingAfterpay ? 'Marking...' : 'Mark as used for Afterpay'}
-                </button>
-              ) : (
-                <span className="text-[10px] font-mono text-slate-500">
-                  No valid expiry on file — not eligible to mark
-                </span>
+                  {afterpayMessage}
+                </div>
               )}
             </div>
 
@@ -1116,7 +1181,7 @@ export const MedicareView: React.FC = () => {
                     key={row.patient_id}
                     data-testid="medicare-row"
                     data-expiry-featured={expiryFeatured ? 'true' : 'false'}
-                    onClick={() => setSelected(row)}
+                    onClick={() => openPatient(row)}
                     className="cursor-pointer transition-colors bg-cyan-950/10 hover:bg-cyan-950/25 border-l-2 border-l-amber-400/70"
                   >
                     <td className="px-2.5 py-2 text-[11px] font-mono text-slate-500 whitespace-nowrap">

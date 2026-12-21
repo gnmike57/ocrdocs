@@ -1760,7 +1760,7 @@ app.post('/api/medicare/afterpay/mark', (req, res) => {
   }
   const result = markMedicareAfterpayUsed(db, patientId);
   if (!result) {
-    return res.status(404).json({ error: 'Patient not found' });
+    return res.status(404).json({ error: 'Patient not found or not eligible for Afterpay' });
   }
   return res.json(result);
 });

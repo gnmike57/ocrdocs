@@ -31,6 +31,10 @@ table, with a single summary stat and one primary action:
 5. The **Used for Afterpay // Mark-off history** panel below the table lists
    every mark newest first. **Undo** (`DELETE /api/medicare/afterpay/mark/:patientId`)
    removes a mark so the record returns to the remaining list and count.
+6. The patient detail view only renders **Mark as used for Afterpay** for
+   checksum-verified, unexpired, unused rows (mirroring the server eligibility
+   rule). Unverified rows show an explicit ineligible message, and detail-view
+   mark errors/success messages render in place.
 
 ## Expiry-only population and deletion
 
@@ -48,8 +52,10 @@ table, with a single summary stat and one primary action:
   **deleted from SQLite** — patients, source rows and stale Afterpay marks —
   on boot/sync, on import (never re-inserted), and on API reads via
   `purgeExpiredMedicarePatients` so a month rollover takes effect without a
-  data change. The import rule version is bumped to `7` to force re-import on
-  existing deployments.
+  data change. A runtime purge updates `medicare_index_meta.row_count` in the
+  same transaction so `/api/health` stays matched (`sourceRows` and no
+  `medicare_metadata_count_mismatch` warning). The import rule version is
+  bumped to `7` to force re-import on existing deployments.
 
 ## Persistence
 

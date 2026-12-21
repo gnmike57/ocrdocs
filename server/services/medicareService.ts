@@ -292,6 +292,14 @@ export function purgeExpiredMedicarePatients(db: DatabaseType, today = new Date(
     const removed = db
       .prepare("DELETE FROM medicare_patients WHERE expiry_best_date <> '' AND expiry_best_date < ?")
       .run(cutoff);
+    if (removed.changes > 0) {
+      // Keep the import metadata in lockstep with the purged table so /api/health
+      // never reports a stale sourceRows count or medicare_metadata_count_mismatch
+      // after a month rollover while the server process stays up.
+      db.prepare(
+        'UPDATE medicare_index_meta SET row_count = (SELECT COUNT(*) FROM medicare_patients) WHERE id = 1',
+      ).run();
+    }
     return removed.changes;
   });
   return run();
