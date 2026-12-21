@@ -49,6 +49,7 @@ import {
   getMedicareAfterpayState,
   markMedicareAfterpayUsed,
   unmarkMedicareAfterpayUsed,
+  requestMedicareAfterpayId,
   medicareIndexPath,
   MEDICARE_SORTABLE_COLUMNS,
   type MedicareQuery,
@@ -1724,13 +1725,22 @@ app.get('/api/medicare/random-valid', (_req, res) => {
   return res.json(patient);
 });
 
-// Tracked Afterpay Use — the overhauled Medicare picker flow.
-// 1) next: random checksum-verified complete patient not yet marked used.
-// 2) mark: persist a snapshot as used for Afterpay (idempotent).
-// 3) used: used/available counts + the tracked history.
-// 4) undo: remove a mark so the record can be picked again.
+// Afterpay ID generator — the simplified Medicare picker flow.
+// 1) used: used/available counts + the mark-off history.
+// 2) request: one click picks a random unused, checksum-verified record with a
+//    valid unexpired expiry, marks it used and returns its details + counts.
+// 3) next: random unused eligible patient without marking (compatibility).
+// 4) mark / DELETE mark: manual mark and undo (history).
 app.get('/api/medicare/afterpay/used', (_req, res) => {
   return res.json(getMedicareAfterpayState(db));
+});
+
+app.post('/api/medicare/afterpay/request', (_req, res) => {
+  const result = requestMedicareAfterpayId(db);
+  if (!result) {
+    return res.status(404).json({ error: 'No unused valid Medicare patient with a valid expiry is available' });
+  }
+  return res.json(result);
 });
 
 app.get('/api/medicare/afterpay/next', (_req, res) => {

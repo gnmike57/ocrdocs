@@ -18,7 +18,14 @@ import {
   monthsUntilExpiry,
   isExpiredMonth,
   expiresWithinMonths,
+  currentMonthStartIso,
 } from '../src/utils/medicareExpiry.ts';
+
+test('currentMonthStartIso pins the local calendar month to YYYY-MM-01', () => {
+  // Construct with the LOCAL constructor so the fixture is timezone-independent.
+  assert.equal(currentMonthStartIso(new Date(2026, 11, 21, 23, 59)), '2026-12-01');
+  assert.equal(currentMonthStartIso(new Date(2027, 0, 1, 0, 1)), '2027-01-01');
+});
 
 test('the two owner formats are accepted and displayed as MM/YYYY', () => {
   assert.equal(displayExpiry('09/26'), '09/2026');

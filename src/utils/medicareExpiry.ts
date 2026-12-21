@@ -140,6 +140,15 @@ export function canonicalExpiry(raw: string | number | null | undefined): string
   return `${v.yearMonth}-01`;
 }
 
+/**
+ * Local first-of-month ISO (`YYYY-MM-01`), matching the month granularity used by
+ * the expiry rule. An expiry month strictly before this value is expired and is
+ * purged from the Medicare index.
+ */
+export function currentMonthStartIso(today = new Date()): string {
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`;
+}
+
 /** Buckets for the aggregate counter shown in the summary. */
 export interface ExpiryCensus {
   valid: number;

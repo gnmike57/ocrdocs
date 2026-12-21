@@ -3,15 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Medicare tab rules (synthetic fixtures only):
- *   - ONLY rows carrying ALL of a Medicare number, DOB and usable full name are listed
- *     (incomplete rows are excluded from the list, export, detail route and summary);
- *   - rows with a correlated expiry are featured FIRST (soonest expiry first), rows
- *     without an expiry are LAST, under every chosen sort;
- *   - GET /api/medicare/random-valid picks a random VALID complete Medicare patient
- *     (checksum-verified, never an incomplete or checksum-failed row);
- *   - Tracked Afterpay Use picks unused valid records, persists marks, lists history
- *     and excludes marked records from future picks;
- *   - the MedicareView header exposes the "Tracked Afterpay Use" button and panel.
+ *   - ONLY rows carrying ALL of a Medicare number, DOB, usable full name AND a
+ *     valid, unexpired in-window expiry are listed (no-expiry rows are hidden
+ *     everywhere; expired rows are deleted from SQLite and never imported);
+ *   - listed rows are ordered soonest expiry first under every chosen sort;
+ *   - GET /api/medicare/random-valid picks a random VALID listed Medicare patient
+ *     (checksum-verified, never an incomplete/checksum-failed/no-expiry row);
+ *   - POST /api/medicare/afterpay/request is the one-click generator: picks an
+ *     unused valid listed record, marks it used for Afterpay and returns details;
+ *   - GET /api/medicare/afterpay/next + POST mark + DELETE mark remain for
+ *     compatibility (pick, idempotent mark, history, undo);
+ *   - the MedicareView header exposes the single remaining stat and the
+ *     "Request Afterpay ID" generator button above the remaining table.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,6 +23,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as esbuild from 'esbuild';
+import Database from 'better-sqlite3';
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tempDir = path.join(project, 'node_modules', '.cache', 'medicare-tab-api');
@@ -53,8 +57,12 @@ function baseRow(id, overrides = {}) {
   };
 }
 
-// Complete rows p1,p2 (with expiry), p3,p4 (no expiry), p9 (complete, checksum failed).
-// Incomplete rows p5 (no DOB), p6 (form-label name), p7 (no full name), p8 (no Medicare).
+// Complete + checksum-valid + future expiry (listed and Afterpay-eligible):
+// p1,p2,p3,p4,pA,pB,pC,pH,pJ. Complete but checksum-failed + future expiry (listed only): p9.
+// Complete + valid but NO expiry (hidden everywhere, retained in DB): pN.
+// Complete + valid but EXPIRED (skipped on import / deleted by purge): pX.
+// Incomplete / unusable-name rows with future expiry (excluded from every reader):
+// p5,p6,p7,p8,pD,pE,pF,pG,pI,pK.
 const fixtureRows = [
   baseRow('p1', {
     full_name: 'Test Alpha',
@@ -73,17 +81,33 @@ const fixtureRows = [
     name_display: 'Test Bravo',
     dob_iso: '1975-02-02',
     medicare_number: '3123456702',
-    expiry_best_date: '2026-11-01',
+    expiry_best_date: '2027-11-01',
     expiry_best_precision: 'day',
   }),
-  baseRow('p3', { full_name: 'Test Charlie', name_display: 'Test Charlie', dob_iso: '1985-03-03' }),
-  baseRow('p4', { full_name: 'Test Delta', name_display: 'Test Delta', dob_iso: '1990-04-04' }),
+  baseRow('p3', {
+    full_name: 'Test Charlie',
+    name_display: 'Test Charlie',
+    dob_iso: '1985-03-03',
+    medicare_number: '4123456703',
+    expiry_best_date: '2027-08-01',
+    expiry_best_precision: 'day',
+  }),
+  baseRow('p4', {
+    full_name: 'Test Delta',
+    name_display: 'Test Delta',
+    dob_iso: '1990-04-04',
+    medicare_number: '5123456704',
+    expiry_best_date: '2027-09-01',
+    expiry_best_precision: 'day',
+  }),
   baseRow('p9', {
     full_name: 'Test Echo',
     name_display: 'Test Echo',
     dob_iso: '1992-05-05',
     medicare_number: '6123456705',
     medicare_valid: 0,
+    expiry_best_date: '2028-01-01',
+    expiry_best_precision: 'day',
   }),
   // Name-cleaning fixtures (upstream concatenated labels; see src/utils/medicareName.ts).
   baseRow('pA', {
@@ -91,7 +115,7 @@ const fixtureRows = [
     name_display: 'Pauline PATIENT Winstanley',
     dob_iso: '1974-07-07',
     medicare_number: '8123456711',
-    expiry_best_date: '2026-10-01',
+    expiry_best_date: '2027-10-01',
     expiry_best_precision: 'day',
     referrer: 'ing',
     tests: 'ing',
@@ -101,7 +125,7 @@ const fixtureRows = [
     name_display: 'Mr Ross PATIENT Howard',
     dob_iso: '1945-06-21',
     medicare_number: '9123456712',
-    expiry_best_date: '2026-12-01',
+    expiry_best_date: '2028-12-01',
     expiry_best_precision: 'day',
     address_full: 'Medicare: 2020623901',
   }),
@@ -110,28 +134,48 @@ const fixtureRows = [
     name_display: 'JAIDEN JEYNES Patient Address',
     dob_iso: '2003-10-29',
     medicare_number: '8123456714',
+    expiry_best_date: '2027-12-01',
+    expiry_best_precision: 'day',
   }),
-  baseRow('p5', { dob_iso: '' }),
-  baseRow('p6', { name_status: 'form_label', full_name: 'PATIENT DETAILS', name_display: '' }),
-  baseRow('p7', { name_status: 'missing', full_name: '', name_display: '' }),
-  baseRow('p8', { medicare_number: '' }),
+  baseRow('p5', { dob_iso: '', expiry_best_date: '2028-06-01', expiry_best_precision: 'day' }),
+  baseRow('p6', {
+    name_status: 'form_label',
+    full_name: 'PATIENT DETAILS',
+    name_display: '',
+    expiry_best_date: '2028-06-01',
+    expiry_best_precision: 'day',
+  }),
+  baseRow('p7', {
+    name_status: 'missing',
+    full_name: '',
+    name_display: '',
+    expiry_best_date: '2028-06-01',
+    expiry_best_precision: 'day',
+  }),
+  baseRow('p8', { medicare_number: '', expiry_best_date: '2028-06-01', expiry_best_precision: 'day' }),
   baseRow('pD', {
     full_name: 'Title Mr First Name Joel',
     name_display: 'Title Mr First Name Joel',
     dob_iso: '1995-03-06',
     medicare_number: '8123456715',
+    expiry_best_date: '2028-06-01',
+    expiry_best_precision: 'day',
   }),
   baseRow('pE', {
     full_name: 'Mother Parent DOB',
     name_display: 'Mother Parent DOB',
     dob_iso: '2012-01-02',
     medicare_number: '8123456716',
+    expiry_best_date: '2028-06-01',
+    expiry_best_precision: 'day',
   }),
   baseRow('pF', {
     full_name: 'Title Mrs First Name Leigh',
     name_display: 'Title Mrs First Name Leigh',
     dob_iso: '1959-05-30',
     medicare_number: '8123456717',
+    expiry_best_date: '2028-06-01',
+    expiry_best_precision: 'day',
   }),
   // A lowercase prose sentence mis-read from the source document — not a name.
   baseRow('pG', {
@@ -139,6 +183,8 @@ const fixtureRows = [
     name_display: 'status if changes occurred following',
     dob_iso: '1980-02-02',
     medicare_number: '8123456718',
+    expiry_best_date: '2028-06-01',
+    expiry_best_precision: 'day',
   }),
   // Title-cased document heading — artifact tokens leave no real name.
   baseRow('pI', {
@@ -146,6 +192,8 @@ const fixtureRows = [
     name_display: 'Summary Printed',
     dob_iso: '1981-03-03',
     medicare_number: '8123456719',
+    expiry_best_date: '2028-06-01',
+    expiry_best_precision: 'day',
   }),
   // Valid names with trailing address/qualification artifacts are cleaned, not dropped.
   baseRow('pH', {
@@ -153,26 +201,49 @@ const fixtureRows = [
     name_display: 'Mrs Sarah Clements Po Box',
     dob_iso: '1977-04-04',
     medicare_number: '8123456720',
+    expiry_best_date: '2028-02-01',
+    expiry_best_precision: 'day',
   }),
   baseRow('pJ', {
     full_name: 'Rose Beverley Unit',
     name_display: 'Rose Beverley Unit',
     dob_iso: '1978-05-05',
     medicare_number: '8123456721',
+    expiry_best_date: '2028-03-01',
+    expiry_best_precision: 'day',
   }),
   baseRow('pK', {
     full_name: 'Fracp Hunter Neurology Mbbs',
     name_display: 'Fracp Hunter Neurology Mbbs',
     dob_iso: '1979-06-06',
     medicare_number: '8123456722',
+    expiry_best_date: '2028-06-01',
+    expiry_best_precision: 'day',
+  }),
+  // Complete + checksum-valid but no expiry: hidden from every visible reader.
+  baseRow('pN', {
+    full_name: 'Test November',
+    name_display: 'Test November',
+    dob_iso: '1982-11-11',
+    medicare_number: '8123456723',
+    expiry_best_date: '',
+  }),
+  // Complete + checksum-valid but expiry month already passed (09/2026 < current month).
+  baseRow('pX', {
+    full_name: 'Test Xray',
+    name_display: 'Test Xray',
+    dob_iso: '1983-12-12',
+    medicare_number: '8123456724',
+    expiry_best_date: '2026-09-01',
+    expiry_best_precision: 'day',
   }),
 ];
 
 const fixturePath = path.join(tempDir, 'medicare_index.json');
 fs.writeFileSync(fixturePath, JSON.stringify(fixtureRows));
-const COMPLETE_IDS = ['p1', 'p2', 'p3', 'p4', 'p9', 'pA', 'pB', 'pC', 'pH', 'pJ'];
+const LISTED_IDS = ['p3', 'p4', 'pA', 'p2', 'pC', 'p9', 'pH', 'pJ', 'pB', 'p1'];
 const VALID_COMPLETE_IDS = new Set(['p1', 'p2', 'p3', 'p4', 'pA', 'pB', 'pC', 'pH', 'pJ']);
-const EXCLUDED_IDS = ['p5', 'p6', 'p7', 'p8', 'pD', 'pE', 'pF', 'pG', 'pI', 'pK'];
+const EXCLUDED_IDS = ['p5', 'p6', 'p7', 'p8', 'pD', 'pE', 'pF', 'pG', 'pI', 'pK', 'pN', 'pX'];
 
 async function loadServer() {
   process.env.NODE_ENV = 'test';
@@ -221,10 +292,15 @@ async function renderMedicareView() {
   return mod.render();
 }
 
-test('Medicare tab: complete rows only, expiry featured first, Tracked Afterpay Use', async (t) => {
+test('Medicare tab: expiry-only listed population, Afterpay ID generator and tracked marks', async (t) => {
   let server;
   let serverModule;
   let baseUrl;
+  const openDb = () => {
+    const raw = new Database(path.join(tempDir, 'app.db'));
+    raw.pragma('busy_timeout = 5000');
+    return raw;
+  };
   t.after(async () => {
     if (server) await new Promise((resolve) => server.close(resolve));
     serverModule?.closeDb?.();
@@ -243,34 +319,43 @@ test('Medicare tab: complete rows only, expiry featured first, Tracked Afterpay 
     return { status: res.status, body: await res.json() };
   };
 
-  await t.test('list contains ONLY complete rows, with expiry featured first and no-expiry last', async () => {
+  await t.test('list contains ONLY complete rows with valid unexpired expiry, soonest first', async () => {
     const res = await getJson('/api/medicare/patients?limit=100');
     assert.equal(res.status, 200);
     const { rows, total, sort } = res.body;
-    assert.equal(total, 10, 'only the ten complete rows with a real full name are listed');
-    assert.equal(sort, 'expiry_best_date', 'default sort is expiry date (featured first)');
-    // Expiry group soonest first: pA (Oct 2026), p2 (Nov 2026), pB (Dec 2026), p1 (May 2030);
-    // then no-expiry rows by patient_id: p3, p4, p9, pC, pH, pJ.
-    assert.deepEqual(rows.map((r) => r.patient_id), ['pA', 'p2', 'pB', 'p1', 'p3', 'p4', 'p9', 'pC', 'pH', 'pJ']);
+    assert.equal(total, 10, 'only complete rows with a valid unexpired expiry are listed');
+    assert.equal(sort, 'expiry_best_date', 'default sort is expiry date (soonest first)');
+    assert.deepEqual(rows.map((r) => r.patient_id), LISTED_IDS);
     for (const row of rows) {
       assert.ok(row.medicare_number.trim(), 'every listed row has a Medicare number');
       assert.ok(row.dob_iso.trim(), 'every listed row has a DOB');
       assert.ok(row.full_name.trim(), 'every listed row has a full name');
       assert.equal(row.name_status, 'ok');
+      assert.ok(row.expiry_best_date, 'every listed row carries a valid expiry');
       assert.ok(!EXCLUDED_IDS.includes(row.patient_id));
       // No row on the tab may expose form-label artifacts in its displayed name.
       assert.doesNotMatch(row.full_name, /\b(patient|title|first name|mother|parent|dob|address|po|box|unit|summary|printed|fracp|mbbs)\b/i);
     }
     assert.deepEqual(
       rows.map((r) => r.expiry_featured),
-      [true, true, true, true, false, false, false, false, false, false],
-      'expiry rows are featured first, no-expiry rows last',
+      Array(10).fill(true),
+      'listed rows are all expiry-featured',
     );
-    // Soonest expiry first within the featured group.
-    assert.equal(rows[0].expiry_best_date, '2026-10-01');
-    assert.equal(rows[1].expiry_best_date, '2026-11-01');
-    assert.equal(rows[2].expiry_best_date, '2026-12-01');
-    assert.equal(rows[3].expiry_best_date, '2030-05-01');
+    assert.deepEqual(
+      rows.map((r) => r.expiry_best_date),
+      [
+        '2027-08-01',
+        '2027-09-01',
+        '2027-10-01',
+        '2027-11-01',
+        '2027-12-01',
+        '2028-01-01',
+        '2028-02-01',
+        '2028-03-01',
+        '2028-12-01',
+        '2030-05-01',
+      ],
+    );
 
     // Cleaned names: artifact tokens stripped, ALL-CAPS title-cased, honorific kept.
     const byRow = Object.fromEntries(rows.map((r) => [r.patient_id, r]));
@@ -299,36 +384,85 @@ test('Medicare tab: complete rows only, expiry featured first, Tracked Afterpay 
     assert.equal(byRow.pB.address_full, '');
   });
 
-  await t.test('expiry grouping holds under every sort direction and filters', async () => {
+  await t.test('expiry filters and sort directions, and no-expiry/expired filters match nothing', async () => {
     const byId = await getJson('/api/medicare/patients?limit=100&sort=patient_id&dir=asc');
-    assert.deepEqual(byId.body.rows.map((r) => r.patient_id), ['p1', 'p2', 'pA', 'pB', 'p3', 'p4', 'p9', 'pC', 'pH', 'pJ']);
+    assert.deepEqual(byId.body.rows.map((r) => r.patient_id), ['p1', 'p2', 'p3', 'p4', 'p9', 'pA', 'pB', 'pC', 'pH', 'pJ']);
     const desc = await getJson('/api/medicare/patients?limit=100&sort=patient_id&dir=desc');
-    assert.deepEqual(desc.body.rows.map((r) => r.patient_id), ['pB', 'pA', 'p2', 'p1', 'pJ', 'pH', 'pC', 'p9', 'p4', 'p3']);
+    assert.deepEqual(desc.body.rows.map((r) => r.patient_id), ['pJ', 'pH', 'pC', 'pB', 'pA', 'p9', 'p4', 'p3', 'p2', 'p1']);
     const withExpiry = await getJson('/api/medicare/patients?limit=100&expiry_state=with');
-    assert.equal(withExpiry.body.total, 4);
+    assert.equal(withExpiry.body.total, 10);
     assert.ok(withExpiry.body.rows.every((r) => r.expiry_featured === true));
     const withoutExpiry = await getJson('/api/medicare/patients?limit=100&expiry_state=without');
-    assert.equal(withoutExpiry.body.total, 6);
-    assert.ok(withoutExpiry.body.rows.every((r) => r.expiry_featured === false));
+    assert.equal(withoutExpiry.body.total, 0, 'no-expiry rows are hidden, never listed');
+    const expired = await getJson('/api/medicare/patients?limit=100&expiry_state=expired');
+    assert.equal(expired.body.total, 0, 'expired rows are deleted, never listed');
     // A filter that conflicts with completeness returns zero rather than leaking a row.
     const absent = await getJson('/api/medicare/patients?limit=100&medicare_state=absent');
     assert.equal(absent.body.total, 0);
   });
 
-  await t.test('summary reports complete-row counts and excluded incomplete rows', async () => {
+  await t.test('summary reports complete-row counts, no-expiry hidden and expired purge', async () => {
     const res = await getJson('/api/medicare/summary');
     assert.equal(res.status, 200);
     const s = res.body;
-    assert.equal(s.patients, 20);
-    assert.equal(s.completePatients, 10);
-    assert.equal(s.completeWithExpiry, 4);
-    assert.equal(s.completeWithoutExpiry, 6);
-    assert.equal(s.completeVerified, 9);
+    assert.equal(s.patients, 21, 'the expired pX row was never persisted; pN and incomplete rows remain');
+    assert.equal(s.completePatients, 11, 'complete rows include the no-expiry row pN');
+    assert.equal(s.completeWithExpiry, 10);
+    assert.equal(s.completeWithoutExpiry, 1);
+    assert.equal(s.completeVerified, 10, 'p9 checksum failed, pN is valid but hidden');
     assert.equal(s.excludedIncomplete, 10);
+    assert.equal(s.withExpiry, 20);
+    assert.equal(s.expired, 0);
+    assert.equal(s.completeExpired, 0);
+    assert.equal(s.afterpayUsed, 0);
+    assert.equal(s.afterpayAvailable, 9, 'only listed checksum-verified records with expiry are eligible');
+
+    // Simulate an expired record that already existed in SQLite (from an older rule)
+    // plus its source row and stale Afterpay mark; now an API read must purge all three.
+    const raw = openDb();
+    try {
+      raw
+        .prepare(
+          `INSERT INTO medicare_patients (
+             patient_id, full_name, name_display, name_status, dob_iso,
+             medicare_number, medicare_valid, expiry_best_date, has_expiry, completeness
+           ) VALUES ('pOld', 'Test Old', 'Test Old', 'ok', '1950-01-01',
+             '8123456725', 1, '2026-09-01', 1, 6)`,
+        )
+        .run();
+      raw
+        .prepare("INSERT INTO medicare_patient_sources (patient_id, source_file) VALUES ('pOld', 'old.pdf')")
+        .run();
+      raw
+        .prepare(
+          `INSERT INTO medicare_afterpay_use
+            (patient_id, medicare_number, full_name, dob_iso, expiry_best_date, used_at)
+           VALUES ('pOld', '8123456725', 'Test Old', '1950-01-01', '2026-09-01', '2026-09-02T00:00:00.000Z')`,
+        )
+        .run();
+    } finally {
+      raw.close();
+    }
+    const purged = await getJson('/api/medicare/summary');
+    assert.equal(purged.body.patients, 21, 'the pre-existing expired patient row was deleted');
+    assert.equal(purged.body.expired, 0);
+    assert.equal(purged.body.afterpayUsed, 0, 'the expired Afterpay mark was cleaned with the record');
+
+    const check = openDb();
+    try {
+      const count = (sql, arg) => check.prepare(sql).get(arg).n;
+      assert.equal(count('SELECT COUNT(*) AS n FROM medicare_patients WHERE patient_id = ?', 'pOld'), 0);
+      assert.equal(count('SELECT COUNT(*) AS n FROM medicare_patient_sources WHERE patient_id = ?', 'pOld'), 0);
+      assert.equal(count('SELECT COUNT(*) AS n FROM medicare_afterpay_use WHERE patient_id = ?', 'pOld'), 0);
+      assert.equal(count('SELECT COUNT(*) AS n FROM medicare_patients WHERE patient_id = ?', 'pN'), 1, 'no-expiry row is hidden, not deleted');
+      assert.equal(count('SELECT COUNT(*) AS n FROM medicare_patients WHERE patient_id = ?', 'pX'), 0, 'expired fixture row was never imported');
+    } finally {
+      check.close();
+    }
   });
 
-  await t.test('detail route refuses incomplete rows; random-valid returns only valid complete rows', async () => {
-    for (const excluded of ['p5', 'pD', 'pE', 'pF', 'pG', 'pI', 'pK']) {
+  await t.test('detail route refuses excluded/no-expiry/expired rows; random-valid returns only eligible rows', async () => {
+    for (const excluded of ['p5', 'pD', 'pE', 'pF', 'pG', 'pI', 'pK', 'pN', 'pX']) {
       const missing = await getJson(`/api/medicare/patients/${excluded}`);
       assert.equal(missing.status, 404, `${excluded} must not be accessible by id`);
     }
@@ -340,42 +474,52 @@ test('Medicare tab: complete rows only, expiry featured first, Tracked Afterpay 
     assert.equal(cleaned.status, 200);
     assert.equal(cleaned.body.full_name, 'Pauline Winstanley');
 
-    for (let i = 0; i < 8; i += 1) {
+    for (let i = 0; i < 12; i += 1) {
       const r = await getJson('/api/medicare/random-valid');
       assert.equal(r.status, 200);
-      assert.ok(VALID_COMPLETE_IDS.has(r.body.patient_id), 'random pick must be complete + checksum verified');
+      assert.ok(VALID_COMPLETE_IDS.has(r.body.patient_id), 'random pick must be complete + checksum verified + valid expiry');
       assert.equal(r.body.medicare_valid, 1);
       assert.equal(r.body.name_status, 'ok');
-      assert.ok(r.body.medicare_number && r.body.dob_iso && r.body.full_name);
+      assert.ok(r.body.medicare_number && r.body.dob_iso && r.body.full_name && r.body.expiry_best_date);
     }
   });
 
-  await t.test('CSV export contains only complete rows, expiry-featured first', async () => {
+  await t.test('CSV export contains only listed rows, soonest expiry first', async () => {
     const res = await fetch(`${baseUrl}/api/medicare/export.csv`);
     assert.equal(res.status, 200);
     const text = await res.text();
     const lines = text.trim().split(/\r?\n/);
     const ids = lines.slice(1).map((line) => line.split(',')[0].replace(/^"|"$/g, ''));
-    assert.deepEqual(ids, ['pA', 'p2', 'pB', 'p1', 'p3', 'p4', 'p9', 'pC', 'pH', 'pJ']);
-    for (const excluded of EXCLUDED_IDS) {
-      assert.ok(!text.includes(excluded), `excluded row ${excluded} must not be exported`);
+    assert.deepEqual(ids, LISTED_IDS);
+    for (const excluded of ['p5', 'p6', 'p7', 'p8', 'pD', 'pE', 'pF', 'pG', 'pI', 'pK', 'pN', 'pX']) {
+      assert.ok(!ids.includes(excluded), `excluded row ${excluded} must not be exported`);
     }
+    assert.ok(!text.includes('Test November'), 'no-expiry row name must not be exported');
+    assert.ok(!text.includes('Test Xray'), 'expired row name must not be exported');
     assert.match(text, /Pauline Winstanley/);
     assert.doesNotMatch(text, /PATIENT|Title Mr First Name|Mother Parent|Summary Printed|Fracp/);
   });
 
-  await t.test('MedicareView renders the Tracked Afterpay Use button and panel', async () => {
+  await t.test('MedicareView renders the single remaining stat and Request Afterpay ID generator', async () => {
     const html = await renderMedicareView();
-    assert.match(html, /Tracked Afterpay Use/);
-    assert.match(html, /data-testid="medicare-afterpay-use"/);
-    assert.match(html, /data-testid="tracked-afterpay-use"/);
-    assert.match(html, /Mark as used for Afterpay/);
+    assert.match(html, /data-testid="afterpay-generator"/);
+    assert.match(html, /data-testid="medicare-request-afterpay-id"/);
+    assert.match(html, /Request Afterpay ID/);
+    assert.match(html, /data-testid="afterpay-remaining-stat"/);
+    assert.match(html, /Medicares for Afterpay remaining \(with EXP\)/);
+    assert.match(html, /data-testid="afterpay-remaining-count"/);
+    assert.match(html, /data-testid="afterpay-used-list"/);
+    assert.match(html, /Used for Afterpay \/\/ Mark-off history/);
+    assert.equal((html.match(/data-testid="afterpay-remaining-stat"/g) ?? []).length, 1, 'only one summary stat is rendered');
+    assert.doesNotMatch(html, /data-testid="afterpay-generated-details"/);
+    assert.doesNotMatch(html, /data-testid="medicare-afterpay-use"/);
+    assert.doesNotMatch(html, /data-testid="tracked-afterpay-use"/);
+    assert.doesNotMatch(html, /Tracked Afterpay Use/);
     assert.doesNotMatch(html, /Choose random valid Medicare/);
-    assert.doesNotMatch(html, /data-testid="medicare-random-valid"/);
-    assert.match(html, /all of a Medicare number, a DOB and a real full name/i);
+    assert.match(html, /Medicares without an expiry are hidden, and expired records are deleted\./);
   });
 
-  await t.test('Tracked Afterpay Use: pick, mark, history, filters, exhaustion and undo', async () => {
+  await t.test('legacy Afterpay pick/mark/history/undo remains compatible and rejects ineligible rows', async () => {
     const postMark = (patientId) =>
       fetch(`${baseUrl}/api/medicare/afterpay/mark`, {
         method: 'POST',
@@ -386,7 +530,7 @@ test('Medicare tab: complete rows only, expiry featured first, Tracked Afterpay 
     const initial = await getJson('/api/medicare/afterpay/used');
     assert.equal(initial.status, 200);
     assert.equal(initial.body.used, 0);
-    assert.equal(initial.body.available, 4, 'only checksum-verified complete records with a valid expiry are eligible');
+    assert.equal(initial.body.available, 9, 'only checksum-verified listed records with a valid expiry are eligible');
     assert.deepEqual(initial.body.records, []);
 
     const pick = await getJson('/api/medicare/afterpay/next');
@@ -421,63 +565,125 @@ test('Medicare tab: complete rows only, expiry featured first, Tracked Afterpay 
     const unusedList = await getJson('/api/medicare/patients?limit=100&afterpay_state=unused');
     assert.equal(unusedList.body.total, 9);
     assert.ok(!unusedList.body.rows.some((r) => r.patient_id === firstId));
+    const defaultList = await getJson('/api/medicare/patients?limit=100');
+    assert.equal(defaultList.body.total, 9, 'used records disappear from the default remaining list');
+    assert.ok(!defaultList.body.rows.some((r) => r.patient_id === firstId));
 
     const summaryOne = await getJson('/api/medicare/summary');
     assert.equal(summaryOne.body.afterpayUsed, 1);
-    assert.equal(summaryOne.body.afterpayAvailable, 3);
+    assert.equal(summaryOne.body.afterpayAvailable, 8);
 
     const usedOne = await getJson('/api/medicare/afterpay/used');
     assert.equal(usedOne.body.used, 1);
-    assert.equal(usedOne.body.available, 3);
+    assert.equal(usedOne.body.available, 8);
     assert.equal(usedOne.body.records[0].patient_id, firstId);
     assert.equal(usedOne.body.records[0].full_name, pick.body.full_name);
     assert.equal(usedOne.body.records[0].medicare_number, pick.body.medicare_number);
 
-    // Validation: missing patientId -> 400, unknown/incomplete patient -> 404.
+    // Validation: missing patientId -> 400, unknown/incomplete/no-expiry/expired/checksum-failed -> 404.
     const missingBody = await fetch(`${baseUrl}/api/medicare/afterpay/mark`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
     });
     assert.equal(missingBody.status, 400);
-    const incomplete = await postMark('p5');
-    assert.equal(incomplete.status, 404);
-    const noExpiry = await postMark('p3');
-    assert.equal(noExpiry.status, 404, 'a record without a valid expiry is not eligible');
-
-    // Mark every remaining eligible record (valid complete + valid expiry); picks never repeat.
-    const seen = new Set([firstId]);
-    for (let i = 0; i < 3; i += 1) {
-      const next = await getJson('/api/medicare/afterpay/next');
-      assert.equal(next.status, 200);
-      assert.ok(VALID_COMPLETE_IDS.has(next.body.patient_id), 'next must be checksum-verified complete');
-      assert.ok(next.body.expiry_best_date, 'next must carry a valid expiry');
-      assert.ok(!seen.has(next.body.patient_id), 'next must never repeat a marked record');
-      assert.equal(next.body.afterpay_used, false);
-      seen.add(next.body.patient_id);
-      const marked = await postMark(next.body.patient_id);
-      assert.equal(marked.status, 200);
+    for (const ineligible of ['p5', 'pN', 'pX', 'p9']) {
+      const res = await postMark(ineligible);
+      assert.equal(res.status, 404, `${ineligible} must not be markable for Afterpay`);
     }
-    assert.equal(seen.size, 4);
-    const exhausted = await getJson('/api/medicare/afterpay/next');
-    assert.equal(exhausted.status, 404, 'no unused eligible record remains after all are marked');
-    const summaryAll = await getJson('/api/medicare/summary');
-    assert.equal(summaryAll.body.afterpayUsed, 4);
-    assert.equal(summaryAll.body.afterpayAvailable, 0);
-    const usedAll = await getJson('/api/medicare/afterpay/used');
-    assert.equal(usedAll.body.used, 4);
-    assert.equal(usedAll.body.available, 0);
-    assert.equal(usedAll.body.records.length, 4);
 
-    // Undo releases the record and it becomes pickable again.
+    // Undo releases the record and it returns to the remaining list.
     const undoRes = await fetch(`${baseUrl}/api/medicare/afterpay/mark/${firstId}`, { method: 'DELETE' });
     assert.equal(undoRes.status, 200);
     assert.equal((await undoRes.json()).removed, true);
     const summaryUndo = await getJson('/api/medicare/summary');
-    assert.equal(summaryUndo.body.afterpayUsed, 3);
+    assert.equal(summaryUndo.body.afterpayUsed, 0);
+    assert.equal(summaryUndo.body.afterpayAvailable, 9);
+    const detailAfterUndo = await getJson(`/api/medicare/patients/${firstId}`);
+    assert.equal(detailAfterUndo.body.afterpay_used, false);
+    const defaultAfterUndo = await getJson('/api/medicare/patients?limit=100');
+    assert.equal(defaultAfterUndo.body.total, 10);
+    assert.ok(defaultAfterUndo.body.rows.some((r) => r.patient_id === firstId));
+  });
+
+  await t.test('Request Afterpay ID: one POST picks, auto-marks used, hides from list and updates counts; exhaustion and undo', async () => {
+    const requestAfterpay = () => fetch(`${baseUrl}/api/medicare/afterpay/request`, { method: 'POST' });
+
+    const firstRes = await requestAfterpay();
+    assert.equal(firstRes.status, 200);
+    const first = await firstRes.json();
+    assert.ok(VALID_COMPLETE_IDS.has(first.patient.patient_id));
+    assert.ok(first.patient.expiry_best_date && first.patient.medicare_number && first.patient.dob_iso && first.patient.full_name);
+    assert.equal(first.patient.afterpay_used, true, 'generated record is already marked used');
+    assert.equal(first.patient.afterpay_used_at, first.record.used_at);
+    assert.equal(first.record.patient_id, first.patient.patient_id);
+    assert.equal(first.record.medicare_number, first.patient.medicare_number);
+    assert.equal(first.record.full_name, first.patient.full_name);
+    assert.match(first.record.expiry_display, /^\d{2}\/\d{4}$/);
+    assert.equal(first.used, 1);
+    assert.equal(first.available, 8);
+
+    const detail = await getJson(`/api/medicare/patients/${first.patient.patient_id}`);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.afterpay_used, true);
+    assert.equal(detail.body.afterpay_used_at, first.record.used_at);
+    const defaultAfterOne = await getJson('/api/medicare/patients?limit=100');
+    assert.equal(defaultAfterOne.body.total, 9);
+    assert.ok(!defaultAfterOne.body.rows.some((r) => r.patient_id === first.patient.patient_id));
+    const usedAfterOne = await getJson('/api/medicare/afterpay/used');
+    assert.equal(usedAfterOne.body.used, 1);
+    assert.equal(usedAfterOne.body.available, 8);
+    assert.equal(usedAfterOne.body.records[0].patient_id, first.patient.patient_id);
+    const summaryOne = await getJson('/api/medicare/summary');
+    assert.equal(summaryOne.body.afterpayUsed, 1);
+    assert.equal(summaryOne.body.afterpayAvailable, 8);
+
+    const seen = new Set([first.patient.patient_id]);
+    for (let i = 0; i < 8; i += 1) {
+      const res = await requestAfterpay();
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.ok(VALID_COMPLETE_IDS.has(body.patient.patient_id));
+      assert.ok(!seen.has(body.patient.patient_id), 'generator never repeats a used record');
+      seen.add(body.patient.patient_id);
+      assert.equal(body.patient.afterpay_used, true);
+      assert.equal(body.patient.afterpay_used_at, body.record.used_at);
+      assert.equal(body.used, i + 2);
+      assert.equal(body.available, 7 - i);
+    }
+    assert.equal(seen.size, 9);
+
+    const exhausted = await requestAfterpay();
+    assert.equal(exhausted.status, 404, 'no unused eligible record remains');
+    const nextExhausted = await getJson('/api/medicare/afterpay/next');
+    assert.equal(nextExhausted.status, 404);
+    const summaryAll = await getJson('/api/medicare/summary');
+    assert.equal(summaryAll.body.afterpayUsed, 9);
+    assert.equal(summaryAll.body.afterpayAvailable, 0);
+    const usedAll = await getJson('/api/medicare/afterpay/used');
+    assert.equal(usedAll.body.used, 9);
+    assert.equal(usedAll.body.available, 0);
+    assert.equal(usedAll.body.records.length, 9);
+    // Only p9 (checksum-failed, unused, listed) remains in the default table.
+    const defaultAll = await getJson('/api/medicare/patients?limit=100');
+    assert.deepEqual(defaultAll.body.rows.map((r) => r.patient_id), ['p9']);
+
+    // Undo the first generated record: it returns to the remaining list and count.
+    const undoRes = await fetch(
+      `${baseUrl}/api/medicare/afterpay/mark/${encodeURIComponent(first.patient.patient_id)}`,
+      { method: 'DELETE' },
+    );
+    assert.equal(undoRes.status, 200);
+    assert.equal((await undoRes.json()).removed, true);
+    const summaryUndo = await getJson('/api/medicare/summary');
+    assert.equal(summaryUndo.body.afterpayUsed, 8);
     assert.equal(summaryUndo.body.afterpayAvailable, 1);
+    const defaultUndo = await getJson('/api/medicare/patients?limit=100');
+    assert.equal(defaultUndo.body.total, 2);
+    assert.ok(defaultUndo.body.rows.some((r) => r.patient_id === first.patient.patient_id));
+    assert.ok(defaultUndo.body.rows.some((r) => r.patient_id === 'p9'));
     const nextAfterUndo = await getJson('/api/medicare/afterpay/next');
     assert.equal(nextAfterUndo.status, 200);
-    assert.equal(nextAfterUndo.body.patient_id, firstId);
+    assert.equal(nextAfterUndo.body.patient_id, first.patient.patient_id);
   });
 });

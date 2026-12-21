@@ -16,6 +16,7 @@
   --color-matrix-500: #00ff41;
   --color-matrix-600: #00cc34;
   --color-matrix-900: #012b0c;
+  --color-matrix-950: #001a06;
 
   --color-neon-cyan: #00f6ff;
   --color-neon-magenta: #ff2fd6;
@@ -82,8 +83,15 @@ svg {
 @media (prefers-reduced-motion: reduce) {
   .glow-pulse,
   .glitch-heading,
-  .crt-scanlines {
+  .crt-scanlines,
+  .afterpay-scan,
+  .afterpay-request-btn,
+  .afterpay-request-btn::before,
+  .afterpay-issued {
     animation: none !important;
+  }
+  .afterpay-request-btn:hover:not(:disabled) {
+    transform: none;
   }
 }
 
@@ -190,6 +198,165 @@ svg {
   border: 1px solid rgba(0, 255, 65, 0.18);
   box-shadow: 0 0 24px -10px rgba(0, 255, 65, 0.25);
   backdrop-filter: blur(6px);
+}
+
+/* --- Afterpay ID generator (Medicare tab hero) --- */
+
+.afterpay-generator {
+  background:
+    radial-gradient(120% 90% at 8% 0%, rgba(255, 177, 0, 0.16), transparent 55%),
+    radial-gradient(110% 90% at 92% 100%, rgba(0, 246, 255, 0.13), transparent 55%),
+    linear-gradient(150deg, #0b0e0a 0%, #050705 48%, #07110d 100%);
+  box-shadow:
+    0 0 0 1px rgba(255, 177, 0, 0.06) inset,
+    0 0 42px -14px rgba(255, 177, 0, 0.5),
+    0 0 70px -30px rgba(0, 246, 255, 0.55);
+}
+
+.afterpay-grid {
+  background-image:
+    linear-gradient(to right, rgba(0, 246, 255, 0.1) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 177, 0, 0.08) 1px, transparent 1px);
+  background-size: 34px 34px;
+  mask-image: radial-gradient(85% 85% at 50% 45%, black 20%, transparent 100%);
+  -webkit-mask-image: radial-gradient(85% 85% at 50% 45%, black 20%, transparent 100%);
+}
+
+.afterpay-scan {
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(0, 246, 255, 0.02) 35%,
+    rgba(255, 177, 0, 0.16) 72%,
+    rgba(255, 177, 0, 0.55) 98%,
+    transparent 100%
+  );
+  filter: blur(0.5px);
+  animation: afterpay-scan 5.5s linear infinite;
+}
+
+@keyframes afterpay-scan {
+  0% {
+    transform: translateY(-120%);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(900%);
+    opacity: 0;
+  }
+}
+
+.afterpay-stat {
+  background:
+    radial-gradient(120% 140% at 100% 0%, rgba(0, 246, 255, 0.16), transparent 60%),
+    rgba(0, 0, 0, 0.62);
+  box-shadow:
+    0 0 28px -14px rgba(0, 246, 255, 0.7) inset,
+    0 0 24px -16px rgba(0, 246, 255, 0.6);
+}
+
+.afterpay-request-btn {
+  overflow: hidden;
+  border: 1px solid rgba(255, 200, 80, 0.6);
+  border-radius: 9999px;
+  background:
+    linear-gradient(180deg, rgba(255, 196, 64, 0.28), rgba(255, 145, 0, 0.12) 48%, rgba(0, 0, 0, 0.45)),
+    linear-gradient(90deg, #241503, #3a2104 50%, #22150a);
+  box-shadow:
+    0 0 0 1px rgba(255, 230, 170, 0.1) inset,
+    0 10px 32px -14px rgba(255, 177, 0, 0.85),
+    0 0 0 0 rgba(255, 177, 0, 0.35);
+  text-shadow: 0 0 14px rgba(255, 200, 80, 0.55);
+  animation: afterpay-cta-pulse 2.8s ease-in-out infinite;
+}
+
+.afterpay-request-btn::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 15%,
+    rgba(255, 255, 255, 0.16) 35%,
+    rgba(255, 211, 110, 0.42) 50%,
+    rgba(255, 255, 255, 0.16) 65%,
+    transparent 85%
+  );
+  transform: translateX(-120%);
+  animation: afterpay-sheen 4.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.afterpay-request-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: rgba(255, 220, 130, 0.9);
+  box-shadow:
+    0 0 0 1px rgba(255, 235, 180, 0.2) inset,
+    0 16px 42px -12px rgba(255, 177, 0, 0.95),
+    0 0 34px -10px rgba(0, 246, 255, 0.4);
+}
+
+.afterpay-request-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.995);
+}
+
+.afterpay-request-btn:focus-visible {
+  outline: 2px solid rgba(0, 246, 255, 0.85);
+  outline-offset: 3px;
+}
+
+@keyframes afterpay-cta-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px rgba(255, 230, 170, 0.1) inset,
+      0 10px 30px -14px rgba(255, 177, 0, 0.7),
+      0 0 0 0 rgba(255, 177, 0, 0.32);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px rgba(255, 230, 170, 0.16) inset,
+      0 12px 36px -12px rgba(255, 177, 0, 0.95),
+      0 0 0 7px rgba(255, 177, 0, 0);
+  }
+}
+
+@keyframes afterpay-sheen {
+  0%,
+  55% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+.afterpay-issued {
+  background:
+    radial-gradient(120% 130% at 0% 0%, rgba(0, 255, 65, 0.12), transparent 55%),
+    radial-gradient(110% 120% at 100% 100%, rgba(255, 177, 0, 0.12), transparent 55%),
+    rgba(3, 5, 4, 0.86);
+  box-shadow:
+    0 0 0 1px rgba(0, 255, 65, 0.08) inset,
+    0 0 46px -18px rgba(0, 255, 65, 0.55);
+  animation: afterpay-issued-in 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes afterpay-issued-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .text-glow-green {

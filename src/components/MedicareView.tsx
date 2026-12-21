@@ -39,6 +39,8 @@ import {
   ClipboardCheck,
   CheckCircle2,
   Undo2,
+  Sparkles,
+  Fingerprint,
 } from 'lucide-react';
 import type {
   MedicareAfterpayRecord,
@@ -61,6 +63,13 @@ interface Filters {
   sex: string;
   state: string;
   afterpay_state: string;
+}
+
+interface AfterpayRequestResponse {
+  patient: MedicarePatient;
+  record: MedicareAfterpayRecord;
+  used: number;
+  available: number;
 }
 
 const EMPTY_FILTERS: Filters = {
@@ -266,7 +275,7 @@ export const MedicareView: React.FC = () => {
   const [limit, setLimit] = useState(50);
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [randomLoading, setRandomLoading] = useState(false);
+  const [requestingAfterpay, setRequestingAfterpay] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<MedicarePatient | null>(null);
   const [copied, setCopied] = useState('');
@@ -276,7 +285,6 @@ export const MedicareView: React.FC = () => {
   const [afterpayMessage, setAfterpayMessage] = useState('');
   const rowsRequest = useRef(0);
   const rowsAbort = useRef<AbortController | null>(null);
-  const afterpayPanelRef = useRef<HTMLDivElement | null>(null);
 
   const loadSummary = useCallback(async () => {
     try {
@@ -379,27 +387,40 @@ export const MedicareView: React.FC = () => {
     }
   };
 
-  /** Tracked Afterpay Use picker: choose a random unused, checksum-verified
-   *  complete patient and display only the details needed for the Afterpay
-   *  step (full name, DOB, Medicare, expiry, optional address). */
-  const pickAfterpay = useCallback(async () => {
-    setRandomLoading(true);
+  /** Request Afterpay ID generator: one POST picks a random unused, checksum-
+   *  verified record with a valid unexpired expiry, marks it used on Afterpay and
+   *  returns the generated details. The button area then renders those details. */
+  const requestAfterpayId = useCallback(async () => {
+    setRequestingAfterpay(true);
     setAfterpayMessage('');
+    setError(null);
     try {
-      const res = await fetch('/api/medicare/afterpay/next', { cache: 'no-store' });
+      const res = await fetch('/api/medicare/afterpay/request', { method: 'POST' });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-      setAfterpayPick(body as MedicarePatient);
-      setError(null);
-      window.setTimeout(() => {
-        afterpayPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 60);
+      const result = body as AfterpayRequestResponse;
+      setAfterpayPick({
+        ...result.patient,
+        afterpay_used: true,
+        afterpay_used_at: result.record.used_at,
+      });
+      setAfterpay((prev) => ({
+        used: typeof result.used === 'number' ? result.used : prev.used + 1,
+        available:
+          typeof result.available === 'number' ? result.available : Math.max(0, prev.available - 1),
+        records: [
+          result.record,
+          ...prev.records.filter((record) => record.patient_id !== result.record.patient_id),
+        ],
+      }));
+      setAfterpayMessage('Afterpay ID generated and marked used for Afterpay.');
+      await Promise.all([loadAfterpay(), loadSummary(), loadRows()]);
     } catch (err) {
-      setError(errorMessage(err) || 'Failed to pick an unused Medicare record');
+      setError(errorMessage(err) || 'Failed to request an Afterpay ID');
     } finally {
-      setRandomLoading(false);
+      setRequestingAfterpay(false);
     }
-  }, []);
+  }, [loadAfterpay, loadSummary, loadRows]);
 
   /** Mark the current (or detail-view) patient as used for Afterpay and refresh
    *  the tracker, summary counts and table badges. */
@@ -450,11 +471,7 @@ export const MedicareView: React.FC = () => {
         });
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-        setAfterpayPick((prev) =>
-          prev && prev.patient_id === patientId
-            ? { ...prev, afterpay_used: false, afterpay_used_at: null }
-            : prev,
-        );
+        setAfterpayPick((prev) => (prev && prev.patient_id === patientId ? null : prev));
         setSelected((prev) =>
           prev && prev.patient_id === patientId
             ? { ...prev, afterpay_used: false, afterpay_used_at: null }
@@ -707,14 +724,14 @@ export const MedicareView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="neon-card rounded-xl p-4 sm:p-6 relative overflow-hidden">
+      {/* Compact command header */}
+      <div className="neon-card rounded-xl p-4 sm:p-5 relative overflow-hidden">
         <div className="absolute inset-0 crt-scanlines" />
         <div className="relative flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <span className="px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-widest bg-cyan-950/40 text-cyan-300 border border-cyan-500/30 rounded flex items-center gap-1">
-                <Database className="w-3 h-3" /> Archive PHI extraction
+                <Database className="w-3 h-3" /> Medicare index
               </span>
               {summary && (
                 <span className="px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-widest bg-black/50 text-slate-400 border border-slate-600/40 rounded">
@@ -727,42 +744,28 @@ export const MedicareView: React.FC = () => {
               Medicare Index
             </h1>
             <p className="text-[11px] sm:text-sm text-slate-400 mt-2 max-w-3xl font-mono leading-relaxed">
-              Only patients that carry <span className="text-cyan-300">all of a Medicare number, a DOB and a real full name</span>{' '}
-              are listed; form-label artifacts are stripped from names and incomplete or label-only rows are excluded. Patients
-              with a correlated <span className="text-cyan-300">expiry</span> are featured first (soonest expiry first) with
-              their name and DOB shown alongside, and patients without an expiry are listed last. Only an{' '}
-              <span className="text-cyan-300">MM/YY or MM/YYYY</span> date between{' '}
-              <span className="text-cyan-300">09/2026 and 09/2031</span> is accepted; every other detected expiry is
-              cleared as incorrect — the rejected count is shown above, the values are not.
+              Only complete records carrying a{' '}
+              <span className="text-cyan-300">valid, unexpired Medicare expiry</span> are listed. Medicares without an
+              expiry are hidden, and expired records are deleted.
             </p>
           </div>
 
-          <div className="grid w-full grid-cols-2 gap-2.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
-            <button
-              type="button"
-              data-testid="medicare-afterpay-use"
-              onClick={() => void pickAfterpay()}
-              disabled={randomLoading || summary?.afterpayAvailable === 0}
-              className="col-span-2 sm:col-span-1 inline-flex min-h-10 items-center justify-center gap-1.5 px-3.5 py-2 text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider text-amber-300 bg-black/50 hover:bg-amber-950/40 border border-amber-500/30 rounded-lg transition-colors disabled:opacity-50"
-              title="Tracked Afterpay Use — pick an unused checksum-verified Medicare record"
-            >
-              <ClipboardCheck className={`w-3.5 h-3.5 ${randomLoading ? 'animate-pulse' : ''}`} />
-              Tracked Afterpay Use
-            </button>
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <button
               onClick={() => {
                 loadSummary();
+                loadAfterpay();
                 loadRows();
               }}
               disabled={loading}
-              className="inline-flex min-h-10 w-full sm:w-auto items-center justify-center gap-1.5 px-3.5 py-2 text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider text-matrix-400 bg-black/50 hover:bg-matrix-900/40 border border-matrix-500/30 rounded-lg transition-colors disabled:opacity-50"
+              className="inline-flex min-h-10 flex-1 sm:flex-none items-center justify-center gap-1.5 px-3.5 py-2 text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider text-matrix-400 bg-black/50 hover:bg-matrix-900/40 border border-matrix-500/30 rounded-lg transition-colors disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               Refresh
             </button>
             <a
               href={exportHref}
-              className="inline-flex min-h-10 w-full sm:w-auto items-center justify-center gap-1.5 px-3.5 py-2 text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider text-cyan-300 bg-black/50 hover:bg-cyan-950/40 border border-cyan-500/30 rounded-lg transition-colors"
+              className="inline-flex min-h-10 flex-1 sm:flex-none items-center justify-center gap-1.5 px-3.5 py-2 text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider text-cyan-300 bg-black/50 hover:bg-cyan-950/40 border border-cyan-500/30 rounded-lg transition-colors"
               title="Download the current filter as CSV"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -790,7 +793,7 @@ export const MedicareView: React.FC = () => {
         )}
 
         {/* Search + filters */}
-        <div className="relative mt-5 pt-5 border-t border-matrix-500/10 space-y-3">
+        <div className="relative mt-5 pt-4 border-t border-matrix-500/10 space-y-3">
           <div className="flex flex-col lg:flex-row gap-2.5">
             <div className="relative flex-1">
               <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -817,26 +820,14 @@ export const MedicareView: React.FC = () => {
                 setPage(0);
               }}
               disabled={activeFilterCount === 0}
-              className="px-3 py-2 text-xs font-mono font-bold uppercase tracking-wider text-slate-400 bg-black/50 hover:bg-white/5 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-40 inline-flex items-center gap-1.5"
+              className="px-3 py-2 text-xs font-mono font-bold uppercase tracking-wider text-slate-400 bg-black/50 hover:bg-white/5 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-40 inline-flex items-center justify-center gap-1.5"
             >
               <ListFilter className="w-3.5 h-3.5" />
               Reset {activeFilterCount > 0 && `(${activeFilterCount})`}
             </button>
           </div>
 
-          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            <FilterSelect
-              label="Expiry"
-              value={filters.expiry_state}
-              onChange={(v) => setFilter({ expiry_state: v })}
-              options={[
-                ['all', 'All (expiry featured first)'],
-                ['with', 'Has expiry (featured first)'],
-                ['without', 'No expiry (shown last)'],
-                ['expiring_soon', 'Expiring ≤ 3 months'],
-                ['expired', 'Already expired'],
-              ]}
-            />
+          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2 sm:max-w-xl">
             <FilterSelect
               label="Sex"
               value={filters.sex}
@@ -849,304 +840,223 @@ export const MedicareView: React.FC = () => {
               onChange={(v) => setFilter({ state: v })}
               options={[['', 'All'], ...stateOptions.slice(0, 12).map((s) => [s, s] as [string, string])]}
             />
-            <FilterSelect
-              label="Afterpay"
-              value={filters.afterpay_state}
-              onChange={(v) => setFilter({ afterpay_state: v })}
-              options={[
-                ['all', 'All'],
-                ['unused', 'Not used for Afterpay'],
-                ['used', 'Used for Afterpay'],
-              ]}
-            />
           </div>
         </div>
-
-        {/* Stats — counts for the listed population (complete rows) plus exclusion context. */}
-        {summary && (
-          <div className="relative grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2 sm:gap-3 mt-4 sm:mt-5 pt-4 sm:pt-5 border-t border-matrix-500/10">
-            <StatCard
-              label="Listed patients"
-              value={summary.completePatients}
-              hint={`${summary.patients} total in archive · ${summary.excludedIncomplete} excluded for missing Medicare number, DOB or full name`}
-            />
-            <StatCard
-              label="With expiry"
-              value={summary.completeWithExpiry}
-              tone="amber"
-              hint="Complete patients with a correlated in-window expiry — featured first with name and DOB"
-              active={filters.expiry_state === 'with'}
-              onClick={() => setFilter({ expiry_state: filters.expiry_state === 'with' ? 'all' : 'with' })}
-            />
-            <StatCard
-              label="No expiry"
-              value={summary.completeWithoutExpiry}
-              tone="cyan"
-              hint="Complete patients with no in-window expiry — shown last"
-              active={filters.expiry_state === 'without'}
-              onClick={() => setFilter({ expiry_state: filters.expiry_state === 'without' ? 'all' : 'without' })}
-            />
-            <StatCard
-              label="Verified"
-              value={summary.completeVerified}
-              tone="matrix"
-              hint="Complete patients whose Medicare number passed the Australian mod-10 checksum"
-            />
-            <StatCard
-              label="Expiring ≤3mo"
-              value={summary.completeExpiringSoon}
-              tone="amber"
-              hint="Complete patients whose card expires this month or within the next three (month granularity)"
-              active={filters.expiry_state === 'expiring_soon'}
-              onClick={() =>
-                setFilter({ expiry_state: filters.expiry_state === 'expiring_soon' ? 'all' : 'expiring_soon' })
-              }
-            />
-            <StatCard
-              label="Expired"
-              value={summary.completeExpired}
-              tone="rose"
-              hint="Complete patients whose expiry month has already passed"
-              active={filters.expiry_state === 'expired'}
-              onClick={() => setFilter({ expiry_state: filters.expiry_state === 'expired' ? 'all' : 'expired' })}
-            />
-            {/* Rejected detections are cleared and never displayed; only the count remains,
-                so the operator can see how strict the rule is without seeing bad values. */}
-            <StatCard
-              label="Expiry rejected"
-              value={summary.expiryCensus?.rejected ?? 0}
-              tone="rose"
-              hint="Outside 09/2026-09/2031 or malformed — cleared, never shown"
-            />
-            <StatCard
-              label="Excluded"
-              value={summary.excludedIncomplete}
-              tone="fuchsia"
-              hint={`${summary.excludedIncomplete} archive rows missing a Medicare number, DOB or full name — not listed on this tab`}
-            />
-          </div>
-        )}
       </div>
 
-      {/* Tracked Afterpay Use — overhauled picker + mark flow + used history */}
-      <div
-        ref={afterpayPanelRef}
-        data-testid="tracked-afterpay-use"
-        className="neon-card rounded-xl p-4 sm:p-6 relative overflow-hidden scroll-mt-28"
+      {/* Afterpay ID generator — hero above the table */}
+      <section
+        data-testid="afterpay-generator"
+        className="afterpay-generator relative overflow-hidden rounded-2xl border border-amber-400/35 p-4 sm:p-7"
       >
-        <div className="absolute inset-0 crt-scanlines" />
+        <div className="afterpay-grid pointer-events-none absolute inset-0" aria-hidden="true" />
+        <div className="afterpay-scan pointer-events-none absolute inset-x-0 top-0 h-28" aria-hidden="true" />
+        <span className="pointer-events-none absolute left-3 top-3 h-4 w-4 border-l border-t border-amber-300/60" aria-hidden="true" />
+        <span className="pointer-events-none absolute right-3 top-3 h-4 w-4 border-r border-t border-amber-300/60" aria-hidden="true" />
+        <span className="pointer-events-none absolute bottom-3 left-3 h-4 w-4 border-b border-l border-cyan-300/50" aria-hidden="true" />
+        <span className="pointer-events-none absolute bottom-3 right-3 h-4 w-4 border-b border-r border-cyan-300/50" aria-hidden="true" />
+
         <div className="relative">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-            <div className="min-w-0">
-              <div className="inline-flex items-center gap-1.5 px-2 py-0.5 mb-2 text-[10px] font-mono font-bold uppercase tracking-widest bg-amber-950/40 text-amber-300 border border-amber-500/30 rounded">
-                <ClipboardCheck className="w-3 h-3" /> Medicare Afterpay tracker
+          <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
+            <div className="min-w-0 max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-amber-400/40 bg-amber-950/40 text-[10px] font-mono font-bold uppercase tracking-[0.2em] text-amber-300">
+                <Sparkles className="w-3.5 h-3.5" /> Afterpay ID Generator // online
               </div>
-              <h2 className="text-lg sm:text-2xl font-bold tracking-wide text-amber-300 uppercase flex items-center gap-2">
-                <ClipboardCheck className="w-5 h-5 shrink-0" /> Tracked Afterpay Use
+              <h2 className="font-display mt-3 text-lg sm:text-2xl font-black uppercase tracking-wide text-slate-100">
+                Request Afterpay ID
               </h2>
-              <p className="text-[11px] sm:text-sm text-slate-400 mt-1.5 max-w-3xl font-mono leading-relaxed">
-                Press <span className="text-amber-300 font-bold">Tracked Afterpay Use</span> to display an unused
-                checksum-verified Medicare record with a valid expiry — Medicare number, expiry, full name, DOB and
-                optional address — then click <span className="text-amber-300 font-bold">Mark as used for Afterpay</span>.
-                Marked records are tracked below and excluded from future picks.
+              <p className="text-[11px] sm:text-sm text-slate-400 mt-1.5 font-mono leading-relaxed">
+                One press generates a random unused, checksum-verified Medicare with a valid expiry, marks it used for
+                Afterpay and removes it from the remaining list.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <span
-                data-testid="afterpay-used-count"
-                className="px-2.5 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider text-amber-300 bg-amber-950/30 border border-amber-500/30 rounded-lg"
-              >
-                Used <span className="text-amber-200">{afterpay.used}</span>
-              </span>
-              <span
-                data-testid="afterpay-available-count"
-                className="px-2.5 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider text-matrix-300 bg-matrix-950/30 border border-matrix-500/30 rounded-lg"
-              >
-                Available <span className="text-matrix-200">{afterpay.available}</span>
-              </span>
+
+            {/* Single simplified stat — the only summary figure on the tab */}
+            <div
+              data-testid="afterpay-remaining-stat"
+              className="afterpay-stat w-full xl:w-[340px] shrink-0 rounded-xl border border-cyan-400/40 bg-black/60 px-4 sm:px-5 py-4"
+            >
+              <div className="text-[10px] font-mono font-bold uppercase tracking-[0.16em] text-cyan-200 leading-snug">
+                Medicares for Afterpay remaining (with EXP)
+              </div>
+              <div className="mt-1.5 flex items-end gap-2.5">
+                <span
+                  data-testid="afterpay-remaining-count"
+                  className="font-display text-4xl sm:text-5xl font-black leading-none text-matrix-400 text-glow-green tabular-nums"
+                >
+                  {afterpay.available}
+                </span>
+                <span className="pb-1 text-[9px] font-mono uppercase tracking-[0.18em] text-slate-500">
+                  ready // valid expiry
+                </span>
+              </div>
             </div>
           </div>
 
-          {error && (
-            <div className="mt-3 p-2.5 bg-rose-950/30 border border-rose-500/30 rounded-lg text-xs font-mono text-rose-300">
-              {error}
-            </div>
-          )}
           {afterpayMessage && (
             <div
               data-testid="afterpay-message"
-              className="mt-3 p-2.5 bg-matrix-950/30 border border-matrix-500/30 rounded-lg text-xs font-mono text-matrix-300"
+              className="mt-4 p-2.5 bg-matrix-950/30 border border-matrix-500/30 rounded-lg text-xs font-mono text-matrix-300"
             >
               {afterpayMessage}
             </div>
           )}
 
-          {afterpayPick ? (
-            <div
-              data-testid="afterpay-pick-card"
-              className="mt-4 rounded-xl border border-amber-400/40 bg-black/50 p-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-amber-300">
-                  Selected Medicare record // review before marking
-                </div>
-                <MedicareBadge row={afterpayPick} />
-              </div>
-
-              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-                <div className="min-w-0 rounded-lg border border-white/5 bg-black/40 p-3">
-                  <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">Full Name</div>
-                  <div
-                    data-testid="afterpay-pick-name"
-                    className="mt-1 font-mono text-base sm:text-lg font-bold text-slate-100 break-words"
-                  >
-                    {afterpayPick.name_display || afterpayPick.full_name || '—'}
-                  </div>
-                </div>
-                <div className="min-w-0 rounded-lg border border-white/5 bg-black/40 p-3">
-                  <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">
-                    Medicare Number
-                  </div>
-                  <div
-                    data-testid="afterpay-pick-medicare"
-                    className="mt-1 font-mono text-base sm:text-lg font-bold text-cyan-200 break-all"
-                  >
-                    {afterpayPick.medicare_number || '—'}
-                  </div>
-                </div>
-                <div className="min-w-0 rounded-lg border border-white/5 bg-black/40 p-3">
-                  <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">Expiry</div>
-                  <div
-                    data-testid="afterpay-pick-expiry"
-                    className="mt-1 font-mono text-base sm:text-lg font-bold text-amber-300 break-words"
-                  >
-                    {displayExpiry(afterpayPick.expiry_best_date) || '—'}
-                  </div>
-                </div>
-                <div className="min-w-0 rounded-lg border border-white/5 bg-black/40 p-3">
-                  <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">
-                    Date of Birth
-                  </div>
-                  <div
-                    data-testid="afterpay-pick-dob"
-                    className="mt-1 font-mono text-base sm:text-lg font-bold text-cyan-200 break-words"
-                  >
-                    {displayDob(afterpayPick.dob_iso)}
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-3 rounded-lg border border-white/5 bg-black/40 p-3">
-                <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">
-                  Address <span className="normal-case tracking-normal text-slate-600">(optional)</span>
-                </div>
-                <div
-                  data-testid="afterpay-pick-address"
-                  className="mt-1 font-mono text-sm text-slate-200 break-words"
-                >
-                  {displayFullAddress(afterpayPick) || 'Not available (optional)'}
-                </div>
-              </div>
-
-              <div className="mt-4 flex flex-col sm:flex-row sm:items-center gap-3">
+          <div className="mt-6">
+            {!afterpayPick ? (
+              <div className="flex flex-col items-center">
                 <button
                   type="button"
-                  data-testid="medicare-mark-afterpay-used"
-                  onClick={() => {
-                    if (afterpayPick) void markAfterpay(afterpayPick.patient_id);
-                  }}
-                  disabled={markingAfterpay || Boolean(afterpayPick.afterpay_used)}
-                  className={`inline-flex min-h-11 w-full sm:w-auto items-center justify-center gap-2 px-4 py-2.5 text-xs font-mono font-bold uppercase tracking-wider rounded-lg transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
-                    afterpayPick.afterpay_used
-                      ? 'text-matrix-300 bg-matrix-950/40 border border-matrix-500/40'
-                      : 'text-black bg-amber-400 hover:bg-amber-300 shadow-[0_0_18px_-4px_rgba(251,191,36,0.7)]'
-                  }`}
+                  data-testid="medicare-request-afterpay-id"
+                  onClick={() => void requestAfterpayId()}
+                  disabled={requestingAfterpay || afterpay.available === 0}
+                  className="afterpay-request-btn relative inline-flex min-h-16 sm:min-h-20 w-full max-w-2xl items-center justify-center gap-3 px-5 sm:px-10 py-4 text-amber-50 transition-all disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {afterpayPick.afterpay_used ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <ClipboardCheck className={`w-4 h-4 shrink-0 ${markingAfterpay ? 'animate-pulse' : ''}`} />
-                  )}
-                  {afterpayPick.afterpay_used
-                    ? 'Used for Afterpay'
-                    : markingAfterpay
-                      ? 'Marking as used...'
-                      : 'Mark as used for Afterpay'}
-                </button>
-                {afterpayPick.afterpay_used && (
-                  <span data-testid="afterpay-marked-at" className="text-[11px] font-mono text-amber-300">
-                    Marked used {formatAfterpayUsedAt(afterpayPick.afterpay_used_at)}
+                  <span className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-amber-200 to-transparent" />
+                  <Fingerprint
+                    className={`h-5 w-5 sm:h-7 sm:w-7 shrink-0 text-amber-300 ${requestingAfterpay ? 'animate-pulse' : ''}`}
+                  />
+                  <span className="font-display text-sm sm:text-xl font-black uppercase tracking-[0.14em] sm:tracking-[0.2em]">
+                    {requestingAfterpay ? 'Generating ID...' : 'Request Afterpay ID'}
                   </span>
-                )}
+                  <ChevronRight className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-amber-300" />
+                </button>
+                <p className="mt-3 text-center text-[10px] sm:text-[11px] font-mono text-slate-400 leading-relaxed max-w-2xl">
+                  {afterpay.available === 0
+                    ? 'No unused Medicares with a valid expiry remain. Undo a mark below to return one to the pool.'
+                    : 'The generated Medicare is marked used for Afterpay, hidden from the remaining list and the count drops by one.'}
+                </p>
               </div>
-            </div>
-          ) : (
-            <div className="mt-4 rounded-lg border border-amber-500/20 bg-black/30 p-4 text-xs font-mono text-slate-400">
-              No Medicare record selected yet. Press{' '}
-              <span className="text-amber-300 font-bold">TRACKED AFTERPAY USE</span> above to display an unused record
-              with a valid expiry and mark it used for Afterpay.
-            </div>
-          )}
-
-          <div className="mt-5 pt-4 border-t border-matrix-500/10" data-testid="afterpay-used-list">
-            <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400 mb-2 flex items-center gap-2">
-              <CheckCircle2 className="w-3.5 h-3.5 text-amber-300" />
-              Tracked used for Afterpay // {afterpay.used}
-            </div>
-            {afterpay.records.length === 0 ? (
-              <div className="text-xs font-mono text-slate-600">No records marked as used for Afterpay yet.</div>
             ) : (
-              <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-                {afterpay.records.map((record) => (
-                  <div
-                    key={record.patient_id}
-                    data-testid="afterpay-used-record"
-                    className="rounded-lg border border-amber-500/20 bg-black/40 p-3"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-mono text-xs font-bold text-slate-100 break-words">
-                          {record.full_name || '—'}
-                        </div>
-                        <div className="mt-1 text-[11px] font-mono text-slate-400 break-words">
-                          Medicare <span className="text-cyan-200">{record.medicare_number || '—'}</span> · DOB{' '}
-                          {displayDob(record.dob_iso)} · Expiry{' '}
-                          <span className="text-amber-300">{record.expiry_display || displayExpiry(record.expiry_best_date) || '—'}</span>
-                        </div>
-                        <div className="mt-1 text-[11px] font-mono text-slate-400 break-words">
-                          Address: {displayFullAddress(record) || 'Not available (optional)'}
-                        </div>
-                      </div>
-                      <div className="flex flex-col items-end gap-1 shrink-0">
-                        <span className="text-[10px] font-mono text-amber-300">
-                          Used {formatAfterpayUsedAt(record.used_at)}
-                        </span>
-                        <button
-                          type="button"
-                          data-testid="medicare-unmark-afterpay"
-                          onClick={() => void unmarkAfterpay(record.patient_id)}
-                          disabled={markingAfterpay}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 hover:text-rose-300 bg-black/40 hover:bg-rose-950/30 border border-slate-600/40 hover:border-rose-500/40 rounded transition-colors disabled:opacity-40"
-                          title="Remove this Afterpay mark so the record can be picked again"
-                        >
-                          <Undo2 className="w-3 h-3" /> Undo
-                        </button>
-                      </div>
+              <div
+                data-testid="afterpay-generated-details"
+                className="afterpay-issued relative overflow-hidden rounded-xl border border-matrix-500/40 bg-black/70 p-4 sm:p-6"
+              >
+                <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-amber-400 via-cyan-400 to-matrix-400" />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-[0.2em] text-matrix-300">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Afterpay ID issued // marked used
+                  </div>
+                  <MedicareBadge row={afterpayPick} />
+                </div>
+
+                <div
+                  data-testid="afterpay-pick-card"
+                  className="mt-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3"
+                >
+                  <div className="min-w-0 rounded-lg border border-white/5 bg-black/40 p-3">
+                    <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">
+                      Full Name
+                    </div>
+                    <div
+                      data-testid="afterpay-pick-name"
+                      className="mt-1 font-mono text-base sm:text-lg font-bold text-slate-100 break-words"
+                    >
+                      {afterpayPick.name_display || afterpayPick.full_name || '—'}
                     </div>
                   </div>
-                ))}
+                  <div className="min-w-0 rounded-lg border border-white/5 bg-black/40 p-3">
+                    <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">
+                      Medicare Number
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      <div
+                        data-testid="afterpay-pick-medicare"
+                        className="font-mono text-base sm:text-lg font-bold text-cyan-200 break-all"
+                      >
+                        {afterpayPick.medicare_number || '—'}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void copy('afterpay-generated-med', afterpayPick.medicare_number)}
+                        className="shrink-0 text-slate-500 hover:text-cyan-300 transition-colors"
+                        title="Copy Medicare number"
+                      >
+                        {copied === 'afterpay-generated-med' ? (
+                          <Check className="w-3.5 h-3.5 text-matrix-400" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="min-w-0 rounded-lg border border-white/5 bg-black/40 p-3">
+                    <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">
+                      Expiry
+                    </div>
+                    <div
+                      data-testid="afterpay-pick-expiry"
+                      className="mt-1 font-mono text-base sm:text-lg font-bold text-amber-300 break-words"
+                    >
+                      {displayExpiry(afterpayPick.expiry_best_date) || '—'}
+                    </div>
+                  </div>
+                  <div className="min-w-0 rounded-lg border border-white/5 bg-black/40 p-3">
+                    <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">
+                      Date of Birth
+                    </div>
+                    <div
+                      data-testid="afterpay-pick-dob"
+                      className="mt-1 font-mono text-base sm:text-lg font-bold text-cyan-200 break-words"
+                    >
+                      {displayDob(afterpayPick.dob_iso)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3 rounded-lg border border-white/5 bg-black/40 p-3">
+                  <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">
+                    Address <span className="normal-case tracking-normal text-slate-600">(optional)</span>
+                  </div>
+                  <div
+                    data-testid="afterpay-pick-address"
+                    className="mt-1 font-mono text-sm text-slate-200 break-words"
+                  >
+                    {displayFullAddress(afterpayPick) || 'Not available (optional)'}
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pt-4 border-t border-white/5">
+                  <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono uppercase tracking-wider text-amber-300">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/30 bg-amber-950/30">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Marked used for Afterpay
+                    </span>
+                    <span data-testid="afterpay-marked-at" className="text-slate-400 normal-case tracking-normal">
+                      {formatAfterpayUsedAt(afterpayPick.afterpay_used_at)}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="medicare-request-another-afterpay-id"
+                      onClick={() => void requestAfterpayId()}
+                      disabled={requestingAfterpay || afterpay.available === 0}
+                      className="inline-flex min-h-10 items-center justify-center gap-2 px-3.5 py-2 text-[11px] font-mono font-bold uppercase tracking-wider text-black bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <Fingerprint className={`w-3.5 h-3.5 ${requestingAfterpay ? 'animate-pulse' : ''}`} />
+                      {requestingAfterpay ? 'Generating...' : 'Request another ID'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAfterpayPick(null)}
+                      className="inline-flex min-h-10 items-center justify-center px-3.5 py-2 text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400 hover:text-slate-100 bg-black/50 hover:bg-white/5 border border-slate-600/40 rounded-lg transition-colors"
+                    >
+                      Back to generator
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* Table */}
+      {/* Remaining Medicares table */}
       <div className="neon-card rounded-xl overflow-hidden">
         <div className="p-3 border-b border-cyan-500/20 bg-black/30 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-widest text-cyan-300">
             <Database className="w-4 h-4" />
-            Index // {total.toLocaleString()} {total === 1 ? 'patient' : 'patients'}
+            Remaining Medicares // {total.toLocaleString()} {total === 1 ? 'record' : 'records'}
           </div>
           <div className="flex items-center gap-2 text-[10px] font-mono text-slate-500">
             <span>rows</span>
@@ -1186,89 +1096,78 @@ export const MedicareView: React.FC = () => {
               {rows.length === 0 && !loading && (
                 <tr>
                   <td colSpan={9} className="p-10 text-center text-xs font-mono text-slate-500">
-                    {activeFilterCount > 0 ? 'No patients match these filters.' : 'Medicare index is empty.'}
+                    {activeFilterCount > 0
+                      ? 'No patients match these filters.'
+                      : 'No remaining Medicares with a valid expiry.'}
                   </td>
                 </tr>
               )}
               {loading && rows.length === 0 && (
                 <tr>
                   <td colSpan={9} className="p-10 text-center text-xs font-mono text-slate-500">
-                    Querying index…
+                    Querying remaining Medicares…
                   </td>
                 </tr>
               )}
               {rows.map((row) => {
                 const expiryFeatured = row.expiry_featured ?? (displayExpiry(row.expiry_best_date) !== '');
                 return (
-                <tr
-                  key={row.patient_id}
-                  data-testid="medicare-row"
-                  data-expiry-featured={expiryFeatured ? 'true' : 'false'}
-                  onClick={() => setSelected(row)}
-                  className={`cursor-pointer transition-colors ${
-                    expiryFeatured
-                      ? 'bg-cyan-950/15 hover:bg-cyan-950/25 border-l-2 border-l-amber-400/70'
-                      : 'hover:bg-white/[0.03]'
-                  }`}
-                >
-                  <td className="px-2.5 py-2 text-[11px] font-mono text-slate-500 whitespace-nowrap">
-                    {row.patient_id}
-                  </td>
-                  <td className="px-2.5 py-2 text-xs font-mono">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <NameCell row={row} />
-                      {expiryFeatured && (
-                        <span
-                          data-testid="expiry-featured-badge"
-                          className="inline-flex items-center px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded"
-                          title="Has a correlated expiry — featured first with name and DOB"
-                        >
-                          featured expiry
+                  <tr
+                    key={row.patient_id}
+                    data-testid="medicare-row"
+                    data-expiry-featured={expiryFeatured ? 'true' : 'false'}
+                    onClick={() => setSelected(row)}
+                    className="cursor-pointer transition-colors bg-cyan-950/10 hover:bg-cyan-950/25 border-l-2 border-l-amber-400/70"
+                  >
+                    <td className="px-2.5 py-2 text-[11px] font-mono text-slate-500 whitespace-nowrap">
+                      {row.patient_id}
+                    </td>
+                    <td className="px-2.5 py-2 text-xs font-mono">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <NameCell row={row} />
+                        {row.afterpay_used && (
+                          <span
+                            data-testid="afterpay-used-badge"
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider text-amber-200 bg-amber-950/60 border border-amber-400/40 rounded"
+                            title={`Marked as used for Afterpay · ${formatAfterpayUsedAt(row.afterpay_used_at)}`}
+                          >
+                            <CheckCircle2 className="w-2.5 h-2.5" /> afterpay used
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-2.5 py-2 text-xs font-mono whitespace-nowrap">
+                      <div className="flex items-center gap-2">
+                        <span className={row.medicare_valid === 1 ? 'text-slate-200' : 'text-slate-400'}>
+                          {row.medicare_number || '—'}
                         </span>
-                      )}
-                      {row.afterpay_used && (
-                        <span
-                          data-testid="afterpay-used-badge"
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider text-amber-200 bg-amber-950/60 border border-amber-400/40 rounded"
-                          title={`Marked as used for Afterpay · ${formatAfterpayUsedAt(row.afterpay_used_at)}`}
-                        >
-                          <CheckCircle2 className="w-2.5 h-2.5" /> afterpay used
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-2.5 py-2 text-xs font-mono whitespace-nowrap">
-                    <div className="flex items-center gap-2">
-                      <span className={row.medicare_valid === 1 ? 'text-slate-200' : 'text-slate-400'}>
-                        {row.medicare_number || '—'}
-                      </span>
-                      <MedicareBadge row={row} />
-                    </div>
-                  </td>
-                  <td className="px-2.5 py-2 text-xs font-mono text-slate-300 whitespace-nowrap">
-                    {displayDob(row.dob_iso)}
-                  </td>
-                  <td className="px-2.5 py-2 text-xs font-mono text-slate-400">{row.sex || '—'}</td>
-                  <td className="px-2.5 py-2 text-xs font-mono whitespace-nowrap">
-                    <ExpiryCell row={row} />
-                  </td>
-                  <td className="px-2.5 py-2 text-xs font-mono text-slate-400 max-w-[160px] truncate">
-                    {row.suburb || '—'}
-                  </td>
-                  <td className="px-2.5 py-2 text-xs font-mono text-matrix-400 text-center">{row.record_count}</td>
-                  <td className="px-2.5 py-2">
-                    <div className="flex items-center gap-1" title={`${row.completeness}/6 identifying fields`}>
-                      {Array.from({ length: 6 }).map((_, i) => (
-                        <span
-                          key={i}
-                          className={`w-1.5 h-3 rounded-sm ${
-                            i < row.completeness ? 'bg-cyan-500/70' : 'bg-slate-700/50'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                  </td>
-                </tr>
+                        <MedicareBadge row={row} />
+                      </div>
+                    </td>
+                    <td className="px-2.5 py-2 text-xs font-mono text-slate-300 whitespace-nowrap">
+                      {displayDob(row.dob_iso)}
+                    </td>
+                    <td className="px-2.5 py-2 text-xs font-mono text-slate-400">{row.sex || '—'}</td>
+                    <td className="px-2.5 py-2 text-xs font-mono whitespace-nowrap">
+                      <ExpiryCell row={row} />
+                    </td>
+                    <td className="px-2.5 py-2 text-xs font-mono text-slate-400 max-w-[160px] truncate">
+                      {row.suburb || '—'}
+                    </td>
+                    <td className="px-2.5 py-2 text-xs font-mono text-matrix-400 text-center">{row.record_count}</td>
+                    <td className="px-2.5 py-2">
+                      <div className="flex items-center gap-1" title={`${row.completeness}/6 identifying fields`}>
+                        {Array.from({ length: 6 }).map((_, i) => (
+                          <span
+                            key={i}
+                            className={`w-1.5 h-3 rounded-sm ${
+                              i < row.completeness ? 'bg-cyan-500/70' : 'bg-slate-700/50'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </td>
+                  </tr>
                 );
               })}
             </tbody>
@@ -1310,9 +1209,74 @@ export const MedicareView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Used mark-off history */}
+      <div data-testid="afterpay-used-list" className="neon-card rounded-xl p-4 sm:p-5 relative overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-300 flex items-center gap-2">
+            <CheckCircle2 className="w-3.5 h-3.5 text-amber-300" />
+            Used for Afterpay // Mark-off history
+          </div>
+          <span
+            data-testid="afterpay-used-count"
+            className="px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-amber-300 bg-amber-950/30 border border-amber-500/30 rounded"
+          >
+            {afterpay.used} marked
+          </span>
+        </div>
+        <div className="mt-3">
+          {afterpay.records.length === 0 ? (
+            <div className="text-xs font-mono text-slate-600">No records marked as used for Afterpay yet.</div>
+          ) : (
+            <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+              {afterpay.records.map((record) => (
+                <div
+                  key={record.patient_id}
+                  data-testid="afterpay-used-record"
+                  className="rounded-lg border border-amber-500/20 bg-black/40 p-3"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-mono text-xs font-bold text-slate-100 break-words">
+                        {record.full_name || '—'}
+                      </div>
+                      <div className="mt-1 text-[11px] font-mono text-slate-400 break-words">
+                        Medicare <span className="text-cyan-200">{record.medicare_number || '—'}</span> · DOB{' '}
+                        {displayDob(record.dob_iso)} · Expiry{' '}
+                        <span className="text-amber-300">
+                          {record.expiry_display || displayExpiry(record.expiry_best_date) || '—'}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[11px] font-mono text-slate-400 break-words">
+                        Address: {displayFullAddress(record) || 'Not available (optional)'}
+                      </div>
+                    </div>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span className="text-[10px] font-mono text-amber-300">
+                        Used {formatAfterpayUsedAt(record.used_at)}
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="medicare-unmark-afterpay"
+                        onClick={() => void unmarkAfterpay(record.patient_id)}
+                        disabled={markingAfterpay}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 hover:text-rose-300 bg-black/40 hover:bg-rose-950/30 border border-slate-600/40 hover:border-rose-500/40 rounded transition-colors disabled:opacity-40"
+                        title="Remove this Afterpay mark so the record can be picked again"
+                      >
+                        <Undo2 className="w-3 h-3" /> Undo
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 };
+
 
 const FilterSelect: React.FC<{
   label: string;
