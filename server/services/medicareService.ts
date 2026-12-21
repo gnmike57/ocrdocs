@@ -40,7 +40,7 @@ const DEFAULT_INDEX_PATH = 'data/medicare_index.json';
  * database would keep serving values the current code would reject. That happened once:
  * tightening the expiry window produced no change on screen until this was noticed.
  */
-const MEDICARE_IMPORT_RULE_VERSION = 3;
+const MEDICARE_IMPORT_RULE_VERSION = 4;
 
 export interface MedicareIndexRow {
   patient_id: string;
