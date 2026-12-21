@@ -108,6 +108,13 @@ PURGE_FIELDS = (
     "Personal Loans, Car Loans & HECS/HELP",
     "Business Structure / Entity Type",
     "Rental Income (Gross / Net)",
+    "Residency / Citizenship Status",
+    "Asset Holdings & Net Worth",
+    "Overtime Earnings",
+    "Insurance Premiums",
+    "Transport / Fuel Expense",
+    "Dependants / Children Count",
+    "Monthly Living Expenses (HEM)",
 )
 
 _MONTHS = {
@@ -224,6 +231,13 @@ FRAGMENT_FIELDS = (
     "Business Structure / Entity Type",
     "Rental Income (Gross / Net)",
     "Residency / Citizenship Status",
+    # Financial/expense rows where table-extraction HTML fragments landed.
+    "Asset Holdings & Net Worth",
+    "Overtime Earnings",
+    "Insurance Premiums",
+    "Transport / Fuel Expense",
+    "Dependants / Children Count",
+    "Monthly Living Expenses (HEM)",
 )
 FRAGMENT_RE = re.compile(
     r"(tribunal|agreement|complaint|verif|credit provider|responsibility of the|"

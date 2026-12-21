@@ -912,7 +912,7 @@ export const IdentityDetailPage: React.FC<IdentityDetailPageProps> = ({ selectio
             </span>
           ))}
           {currentAddress && (
-            <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
+            <span className="hidden sm:inline-flex items-center gap-1.5 min-w-0 max-w-full">
               <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500">Address</span>
               <span className="text-xs font-mono text-slate-200 truncate max-w-[360px]" title={currentAddress.value}>
                 {currentAddress.value}

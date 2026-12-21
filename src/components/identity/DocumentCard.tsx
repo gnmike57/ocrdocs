@@ -196,10 +196,10 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
             {visibleFields.map((f) => (
               <div
                 key={f.name}
-                className="p-2 bg-black/40 rounded border border-white/5 flex items-start justify-between gap-2"
+                className="p-2 bg-black/40 rounded border border-white/5 flex items-start justify-between gap-2 min-w-0"
               >
-                <span className="text-slate-400 font-mono break-words shrink-0 max-w-[55%]">{f.name}:</span>
-                <span className="font-mono font-semibold text-matrix-300 break-words text-right whitespace-pre-wrap">
+                <span className="text-slate-400 font-mono break-words shrink-0 max-w-[45%]">{f.name}:</span>
+                <span className="font-mono font-semibold text-matrix-300 break-words text-right whitespace-pre-wrap min-w-0 flex-1">
                   {f.displayValue}
                 </span>
               </div>

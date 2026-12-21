@@ -118,10 +118,14 @@ Applied to the live DB (2026-12-21, server/worker stopped briefly, backup
 `data/backups/app-broker-purge-20261221T070515Z.db`): 1,817 rows purged
 (1,244 fragments incl. malformed emails/HTML, 368 broker address components,
 114 broker-value rows, 91 third-party emails; other categories overlap in the
-total). A follow-up dry-run reports zero further purges. Aggregate fingerprint
+total). A follow-up dry-run reports zero further purges after a second pass
+that extended the scanned field list to six expense/dependant rows and cleared
+60 more HTML/footer fragments (backup
+`data/backups/app-fragment-purge-20261221T071732Z.db`). Aggregate fingerprint
 check before the purge: no broker email/domain/mobile values remained active in
 profile fields, and the one ABN field matching the bank/footer fingerprint was
-a bank-statement footer ABN (cleared as a fragment).
+a bank-statement footer ABN (cleared as a fragment). All remaining active
+broker-fingerprint raw rows belong to the broker's own profile.
 
 UI cleanup: `DocumentCard` now shows the effective field value (a corrected
 value wins and a cleared raw extraction is hidden), and `FieldReviewPanel`
@@ -131,11 +135,19 @@ purged raw value for cleared rows.
 ## Visual polish / mobile
 
 - `MedicareView`: stat-card labels no longer truncate (`Excluded` instead of
-  `Excluded incomplete`, leading-tight wrapping); values unchanged.
+  `Excluded incomplete`, leading-tight wrapping); the action row is a 2-column
+  grid on phones (full-width random button, side-by-side Refresh / Export CSV)
+  and returns to a flex row on desktop; values unchanged.
 - `IdentitiesView`: action buttons use a stable 2-column grid (full-width on
   small screens, 440px block on desktop); the evidence grid uses larger 4-up
   cards when ≤8 items; rear-licence evidence thumbnails use `object-contain`
   so a landscape rear card is never cropped.
+- Identity detail mobile: the sticky key-ID strip hides the long address line
+  on phones (address stays prominent in the Tier 1 card) so it occupies fewer
+  rows while scrolling; `DocumentCard` extracted-field values use `min-w-0
+  flex-1` wrapping so long unbroken values never push the card past the
+  viewport; duplicate licence-card/masked-card identifiers collapse to one
+  Tier 1 panel.
 
 Desktop (1440×900) and mobile (390×844) Playwright passes cover the main tabs
 and representative profiles; screenshots stay in local scratch, never the

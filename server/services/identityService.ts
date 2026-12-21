@@ -1081,7 +1081,16 @@ export function createIdentityService(
       // Prefer the rear card crop as the first source preview.
       entry.sources.sort((a, b) => Number(Boolean(b.previewUrl)) - Number(Boolean(a.previewUrl)));
     }
-    return identifiers.sort(
+    // A licence card number sometimes also lands in the masked payment-card
+    // field; when both parse to the same canonical number, keep the specific
+    // licence-card panel only (otherwise the same number shows twice).
+    const licenceCardCanonicals = new Set(
+      identifiers.filter((k) => k.kind === 'licence_card').map((k) => k.canonical),
+    );
+    const deduped = identifiers.filter(
+      (k) => !(k.kind === 'card' && licenceCardCanonicals.has(k.canonical)),
+    );
+    return deduped.sort(
       (a, b) => IDENTIFIER_KIND_ORDER.indexOf(a.kind) - IDENTIFIER_KIND_ORDER.indexOf(b.kind),
     );
   }
