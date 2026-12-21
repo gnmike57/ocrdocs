@@ -46,6 +46,9 @@ import {
   allMedicarePatients,
   getMedicarePatient,
   getRandomValidMedicarePatient,
+  getMedicareAfterpayState,
+  markMedicareAfterpayUsed,
+  unmarkMedicareAfterpayUsed,
   medicareIndexPath,
   MEDICARE_SORTABLE_COLUMNS,
   type MedicareQuery,
@@ -1673,6 +1676,7 @@ function parseMedicareQuery(query: Record<string, unknown>): MedicareQuery {
   const nameStatus = one('name_status');
   const expiryState = one('expiry_state');
   const needsReview = one('needs_review');
+  const afterpayState = one('afterpay_state');
   const dir = one('dir');
   return {
     q,
@@ -1697,6 +1701,7 @@ function parseMedicareQuery(query: Record<string, unknown>): MedicareQuery {
     sex: one('sex') || undefined,
     state: one('state') || undefined,
     needsReview: needsReview === 'only' || needsReview === 'clean' ? needsReview : 'all',
+    afterpayState: afterpayState === 'used' || afterpayState === 'unused' ? afterpayState : 'all',
     sort: one('sort') || undefined,
     dir: dir === 'desc' ? 'desc' : 'asc',
     limit: one('limit') ? Number.parseInt(one('limit') as string, 10) : undefined,
@@ -1717,6 +1722,42 @@ app.get('/api/medicare/random-valid', (_req, res) => {
     return res.status(404).json({ error: 'No valid Medicare patient is available' });
   }
   return res.json(patient);
+});
+
+// Tracked Afterpay Use — the overhauled Medicare picker flow.
+// 1) next: random checksum-verified complete patient not yet marked used.
+// 2) mark: persist a snapshot as used for Afterpay (idempotent).
+// 3) used: used/available counts + the tracked history.
+// 4) undo: remove a mark so the record can be picked again.
+app.get('/api/medicare/afterpay/used', (_req, res) => {
+  return res.json(getMedicareAfterpayState(db));
+});
+
+app.get('/api/medicare/afterpay/next', (_req, res) => {
+  const patient = getRandomValidMedicarePatient(db, { unusedForAfterpay: true });
+  if (!patient) {
+    return res.status(404).json({ error: 'No unused valid Medicare patient is available' });
+  }
+  return res.json(patient);
+});
+
+app.post('/api/medicare/afterpay/mark', (req, res) => {
+  const body = (req.body ?? {}) as { patientId?: unknown; patient_id?: unknown };
+  const raw = typeof body.patientId === 'string' ? body.patientId : typeof body.patient_id === 'string' ? body.patient_id : '';
+  const patientId = raw.trim();
+  if (!patientId) {
+    return res.status(400).json({ error: 'patientId is required' });
+  }
+  const result = markMedicareAfterpayUsed(db, patientId);
+  if (!result) {
+    return res.status(404).json({ error: 'Patient not found' });
+  }
+  return res.json(result);
+});
+
+app.delete('/api/medicare/afterpay/mark/:patientId', (req: express.Request<{ patientId: string }>, res) => {
+  const removed = unmarkMedicareAfterpayUsed(db, req.params.patientId);
+  return res.json({ removed, patientId: req.params.patientId });
 });
 
 app.get('/api/medicare/patients', (req, res) => {
@@ -1760,6 +1801,7 @@ app.get('/api/medicare/export.csv', (req, res) => {
     'completeness',
     'needs_review',
     'source_files',
+    'afterpay_used_at',
   ];
   const lines = [header.map(csvEscape).join(',')];
   for (const r of rows) {
@@ -1792,6 +1834,7 @@ app.get('/api/medicare/export.csv', (req, res) => {
         r.completeness ?? '',
         r.needs_review ?? '',
         (r.sources ?? []).join('; '),
+        r.afterpay_used_at ?? '',
       ]
         .map(csvEscape)
         .join(','),

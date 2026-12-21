@@ -36,9 +36,17 @@ import {
   UserX,
   Copy,
   Check,
-  Shuffle,
+  ClipboardCheck,
+  CheckCircle2,
+  Undo2,
 } from 'lucide-react';
-import type { MedicarePatient, MedicareQueryResponse, MedicareSummary } from '../types';
+import type {
+  MedicareAfterpayRecord,
+  MedicareAfterpayState,
+  MedicarePatient,
+  MedicareQueryResponse,
+  MedicareSummary,
+} from '../types';
 // The owner's expiry rule, imported so the UI and the importer cannot disagree about
 // which value is real. Lives in src/utils because both the browser bundle and the
 // server use it. See src/utils/medicareExpiry.ts.
@@ -52,6 +60,7 @@ interface Filters {
   expiry_state: string;
   sex: string;
   state: string;
+  afterpay_state: string;
 }
 
 const EMPTY_FILTERS: Filters = {
@@ -59,6 +68,7 @@ const EMPTY_FILTERS: Filters = {
   expiry_state: 'all',
   sex: '',
   state: '',
+  afterpay_state: 'all',
 };
 
 function buildQuery(filters: Filters, sort: string, dir: string, limit: number, offset: number): string {
@@ -67,11 +77,38 @@ function buildQuery(filters: Filters, sort: string, dir: string, limit: number, 
   if (filters.expiry_state !== 'all') p.set('expiry_state', filters.expiry_state);
   if (filters.sex) p.set('sex', filters.sex);
   if (filters.state) p.set('state', filters.state);
+  if (filters.afterpay_state !== 'all') p.set('afterpay_state', filters.afterpay_state);
   p.set('sort', sort);
   p.set('dir', dir);
   p.set('limit', String(limit));
   p.set('offset', String(offset));
   return p.toString();
+}
+
+function formatAfterpayUsedAt(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+}
+
+/** Full address when any part is available; empty string when none is on file. */
+function displayFullAddress(row: {
+  address_full?: string;
+  suburb?: string;
+  state?: string;
+  postcode?: string;
+}): string {
+  const street = String(row.address_full ?? '').trim();
+  const suburb = String(row.suburb ?? '').trim();
+  const state = String(row.state ?? '').trim();
+  const postcode = String(row.postcode ?? '').trim();
+  if (street) {
+    const hasSuburb = suburb ? street.toLowerCase().includes(suburb.toLowerCase()) : true;
+    const hasPostcode = postcode ? street.includes(postcode) : true;
+    if (hasSuburb && hasPostcode) return street;
+  }
+  const tail = [suburb, [state, postcode].filter(Boolean).join(' ')].filter(Boolean).join(' ');
+  return [street, tail].filter(Boolean).join(', ');
 }
 
 /** Verdict badge for the Medicare checksum. */
@@ -233,8 +270,13 @@ export const MedicareView: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<MedicarePatient | null>(null);
   const [copied, setCopied] = useState('');
+  const [afterpay, setAfterpay] = useState<MedicareAfterpayState>({ used: 0, available: 0, records: [] });
+  const [afterpayPick, setAfterpayPick] = useState<MedicarePatient | null>(null);
+  const [markingAfterpay, setMarkingAfterpay] = useState(false);
+  const [afterpayMessage, setAfterpayMessage] = useState('');
   const rowsRequest = useRef(0);
   const rowsAbort = useRef<AbortController | null>(null);
+  const afterpayPanelRef = useRef<HTMLDivElement | null>(null);
 
   const loadSummary = useCallback(async () => {
     try {
@@ -244,6 +286,16 @@ export const MedicareView: React.FC = () => {
       setError(null);
     } catch (err) {
       setError(errorMessage(err) || 'Failed to load Medicare index summary');
+    }
+  }, []);
+
+  const loadAfterpay = useCallback(async () => {
+    try {
+      const res = await fetch('/api/medicare/afterpay/used', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setAfterpay((await res.json()) as MedicareAfterpayState);
+    } catch (err) {
+      setError(errorMessage(err) || 'Failed to load Tracked Afterpay Use');
     }
   }, []);
 
@@ -273,7 +325,8 @@ export const MedicareView: React.FC = () => {
 
   useEffect(() => {
     loadSummary();
-  }, [loadSummary]);
+    void loadAfterpay();
+  }, [loadSummary, loadAfterpay]);
 
   useEffect(() => {
     loadRows();
@@ -326,22 +379,98 @@ export const MedicareView: React.FC = () => {
     }
   };
 
-  /** Button "Choose random valid Medicare": pick a random complete, checksum-verified
-   *  patient server-side and open their detail view. */
-  const chooseRandomValid = useCallback(async () => {
+  /** Tracked Afterpay Use picker: choose a random unused, checksum-verified
+   *  complete patient and display only the details needed for the Afterpay
+   *  step (full name, DOB, Medicare, expiry, optional address). */
+  const pickAfterpay = useCallback(async () => {
     setRandomLoading(true);
+    setAfterpayMessage('');
     try {
-      const res = await fetch('/api/medicare/random-valid', { cache: 'no-store' });
+      const res = await fetch('/api/medicare/afterpay/next', { cache: 'no-store' });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-      setSelected(body as MedicarePatient);
+      setAfterpayPick(body as MedicarePatient);
       setError(null);
+      window.setTimeout(() => {
+        afterpayPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
     } catch (err) {
-      setError(errorMessage(err) || 'Failed to choose a random valid Medicare patient');
+      setError(errorMessage(err) || 'Failed to pick an unused Medicare record');
     } finally {
       setRandomLoading(false);
     }
   }, []);
+
+  /** Mark the current (or detail-view) patient as used for Afterpay and refresh
+   *  the tracker, summary counts and table badges. */
+  const markAfterpay = useCallback(
+    async (patientId: string) => {
+      setMarkingAfterpay(true);
+      setAfterpayMessage('');
+      try {
+        const res = await fetch('/api/medicare/afterpay/mark', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ patientId }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+        const record = body.record as MedicareAfterpayRecord | undefined;
+        if (record) {
+          setAfterpayPick((prev) =>
+            prev && prev.patient_id === patientId
+              ? { ...prev, afterpay_used: true, afterpay_used_at: record.used_at }
+              : prev,
+          );
+          setSelected((prev) =>
+            prev && prev.patient_id === patientId
+              ? { ...prev, afterpay_used: true, afterpay_used_at: record.used_at }
+              : prev,
+          );
+        }
+        setAfterpayMessage(body.alreadyUsed ? 'Already marked as used for Afterpay.' : 'Marked as used for Afterpay.');
+        setError(null);
+        await Promise.all([loadAfterpay(), loadSummary(), loadRows()]);
+      } catch (err) {
+        setError(errorMessage(err) || 'Failed to mark as used for Afterpay');
+      } finally {
+        setMarkingAfterpay(false);
+      }
+    },
+    [loadAfterpay, loadSummary, loadRows],
+  );
+
+  const unmarkAfterpay = useCallback(
+    async (patientId: string) => {
+      setMarkingAfterpay(true);
+      setAfterpayMessage('');
+      try {
+        const res = await fetch(`/api/medicare/afterpay/mark/${encodeURIComponent(patientId)}`, {
+          method: 'DELETE',
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+        setAfterpayPick((prev) =>
+          prev && prev.patient_id === patientId
+            ? { ...prev, afterpay_used: false, afterpay_used_at: null }
+            : prev,
+        );
+        setSelected((prev) =>
+          prev && prev.patient_id === patientId
+            ? { ...prev, afterpay_used: false, afterpay_used_at: null }
+            : prev,
+        );
+        setAfterpayMessage(body.removed ? 'Afterpay mark removed.' : 'No Afterpay mark existed.');
+        setError(null);
+        await Promise.all([loadAfterpay(), loadSummary(), loadRows()]);
+      } catch (err) {
+        setError(errorMessage(err) || 'Failed to remove Afterpay mark');
+      } finally {
+        setMarkingAfterpay(false);
+      }
+    },
+    [loadAfterpay, loadSummary, loadRows],
+  );
 
   const sexOptions = useMemo(() => Object.keys(summary?.sexBreakdown ?? {}).filter((k) => k !== '(blank)'), [summary]);
   const stateOptions = useMemo(
@@ -424,6 +553,41 @@ export const MedicareView: React.FC = () => {
                   </p>
                 )}
               </div>
+            </div>
+
+            <div
+              data-testid="medicare-detail-afterpay"
+              className="mt-4 rounded-lg border border-amber-500/25 bg-amber-950/10 p-3 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-widest text-amber-300">
+                  <ClipboardCheck className="w-3.5 h-3.5" /> Tracked Afterpay Use
+                </div>
+                <div className="text-xs font-mono text-slate-300 mt-1">
+                  {selected.afterpay_used
+                    ? `Marked as used for Afterpay · ${formatAfterpayUsedAt(selected.afterpay_used_at)}`
+                    : 'Not marked as used for Afterpay yet.'}
+                </div>
+              </div>
+              {selected.afterpay_used ? (
+                <span
+                  data-testid="medicare-detail-afterpay-used"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded-lg"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Used for Afterpay
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="medicare-detail-mark-afterpay"
+                  onClick={() => void markAfterpay(selected.patient_id)}
+                  disabled={markingAfterpay}
+                  className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3.5 py-2 text-[11px] font-mono font-bold uppercase tracking-wider text-black bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors disabled:opacity-50"
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5" />
+                  {markingAfterpay ? 'Marking...' : 'Mark as used for Afterpay'}
+                </button>
+              )}
             </div>
 
             {selectedExpiry && (
@@ -572,14 +736,14 @@ export const MedicareView: React.FC = () => {
           <div className="grid w-full grid-cols-2 gap-2.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
             <button
               type="button"
-              data-testid="medicare-random-valid"
-              onClick={() => void chooseRandomValid()}
-              disabled={randomLoading}
+              data-testid="medicare-afterpay-use"
+              onClick={() => void pickAfterpay()}
+              disabled={randomLoading || summary?.afterpayAvailable === 0}
               className="col-span-2 sm:col-span-1 inline-flex min-h-10 items-center justify-center gap-1.5 px-3.5 py-2 text-[11px] sm:text-xs font-mono font-bold uppercase tracking-wider text-amber-300 bg-black/50 hover:bg-amber-950/40 border border-amber-500/30 rounded-lg transition-colors disabled:opacity-50"
-              title="Pick a random complete, checksum-verified Medicare patient and open their details"
+              title="Tracked Afterpay Use — pick an unused checksum-verified Medicare record"
             >
-              <Shuffle className={`w-3.5 h-3.5 ${randomLoading ? 'animate-spin' : ''}`} />
-              Choose random valid Medicare
+              <ClipboardCheck className={`w-3.5 h-3.5 ${randomLoading ? 'animate-pulse' : ''}`} />
+              Tracked Afterpay Use
             </button>
             <button
               onClick={() => {
@@ -656,7 +820,7 @@ export const MedicareView: React.FC = () => {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2">
             <FilterSelect
               label="Expiry"
               value={filters.expiry_state}
@@ -680,6 +844,16 @@ export const MedicareView: React.FC = () => {
               value={filters.state}
               onChange={(v) => setFilter({ state: v })}
               options={[['', 'All'], ...stateOptions.slice(0, 12).map((s) => [s, s] as [string, string])]}
+            />
+            <FilterSelect
+              label="Afterpay"
+              value={filters.afterpay_state}
+              onChange={(v) => setFilter({ afterpay_state: v })}
+              options={[
+                ['all', 'All'],
+                ['unused', 'Not used for Afterpay'],
+                ['used', 'Used for Afterpay'],
+              ]}
             />
           </div>
         </div>
@@ -748,6 +922,219 @@ export const MedicareView: React.FC = () => {
             />
           </div>
         )}
+      </div>
+
+      {/* Tracked Afterpay Use — overhauled picker + mark flow + used history */}
+      <div
+        ref={afterpayPanelRef}
+        data-testid="tracked-afterpay-use"
+        className="neon-card rounded-xl p-4 sm:p-6 relative overflow-hidden scroll-mt-4"
+      >
+        <div className="absolute inset-0 crt-scanlines" />
+        <div className="relative">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+            <div className="min-w-0">
+              <div className="inline-flex items-center gap-1.5 px-2 py-0.5 mb-2 text-[10px] font-mono font-bold uppercase tracking-widest bg-amber-950/40 text-amber-300 border border-amber-500/30 rounded">
+                <ClipboardCheck className="w-3 h-3" /> Medicare Afterpay tracker
+              </div>
+              <h2 className="text-lg sm:text-2xl font-bold tracking-wide text-amber-300 uppercase flex items-center gap-2">
+                <ClipboardCheck className="w-5 h-5 shrink-0" /> Tracked Afterpay Use
+              </h2>
+              <p className="text-[11px] sm:text-sm text-slate-400 mt-1.5 max-w-3xl font-mono leading-relaxed">
+                Press <span className="text-amber-300 font-bold">Tracked Afterpay Use</span> to display an unused
+                checksum-verified Medicare record — Medicare number, expiry, full name, DOB and optional address — then
+                click <span className="text-amber-300 font-bold">Mark as used for Afterpay</span>. Marked records are
+                tracked below and excluded from future picks.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <span
+                data-testid="afterpay-used-count"
+                className="px-2.5 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider text-amber-300 bg-amber-950/30 border border-amber-500/30 rounded-lg"
+              >
+                Used <span className="text-amber-200">{afterpay.used}</span>
+              </span>
+              <span
+                data-testid="afterpay-available-count"
+                className="px-2.5 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider text-matrix-300 bg-matrix-950/30 border border-matrix-500/30 rounded-lg"
+              >
+                Available <span className="text-matrix-200">{afterpay.available}</span>
+              </span>
+            </div>
+          </div>
+
+          {error && (
+            <div className="mt-3 p-2.5 bg-rose-950/30 border border-rose-500/30 rounded-lg text-xs font-mono text-rose-300">
+              {error}
+            </div>
+          )}
+          {afterpayMessage && (
+            <div
+              data-testid="afterpay-message"
+              className="mt-3 p-2.5 bg-matrix-950/30 border border-matrix-500/30 rounded-lg text-xs font-mono text-matrix-300"
+            >
+              {afterpayMessage}
+            </div>
+          )}
+
+          {afterpayPick ? (
+            <div
+              data-testid="afterpay-pick-card"
+              className="mt-4 rounded-xl border border-amber-400/40 bg-black/50 p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-amber-300">
+                  Selected Medicare record // review before marking
+                </div>
+                <MedicareBadge row={afterpayPick} />
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                <div className="min-w-0 rounded-lg border border-white/5 bg-black/40 p-3">
+                  <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">Full Name</div>
+                  <div
+                    data-testid="afterpay-pick-name"
+                    className="mt-1 font-mono text-base sm:text-lg font-bold text-slate-100 break-words"
+                  >
+                    {afterpayPick.name_display || afterpayPick.full_name || '—'}
+                  </div>
+                </div>
+                <div className="min-w-0 rounded-lg border border-white/5 bg-black/40 p-3">
+                  <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">
+                    Medicare Number
+                  </div>
+                  <div
+                    data-testid="afterpay-pick-medicare"
+                    className="mt-1 font-mono text-base sm:text-lg font-bold text-cyan-200 break-all"
+                  >
+                    {afterpayPick.medicare_number || '—'}
+                  </div>
+                </div>
+                <div className="min-w-0 rounded-lg border border-white/5 bg-black/40 p-3">
+                  <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">Expiry</div>
+                  <div
+                    data-testid="afterpay-pick-expiry"
+                    className="mt-1 font-mono text-base sm:text-lg font-bold text-amber-300 break-words"
+                  >
+                    {displayExpiry(afterpayPick.expiry_best_date) || '—'}
+                  </div>
+                </div>
+                <div className="min-w-0 rounded-lg border border-white/5 bg-black/40 p-3">
+                  <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">
+                    Date of Birth
+                  </div>
+                  <div
+                    data-testid="afterpay-pick-dob"
+                    className="mt-1 font-mono text-base sm:text-lg font-bold text-cyan-200 break-words"
+                  >
+                    {displayDob(afterpayPick.dob_iso)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-3 rounded-lg border border-white/5 bg-black/40 p-3">
+                <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500">
+                  Address <span className="normal-case tracking-normal text-slate-600">(optional)</span>
+                </div>
+                <div
+                  data-testid="afterpay-pick-address"
+                  className="mt-1 font-mono text-sm text-slate-200 break-words"
+                >
+                  {displayFullAddress(afterpayPick) || 'Not available (optional)'}
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                <button
+                  type="button"
+                  data-testid="medicare-mark-afterpay-used"
+                  onClick={() => {
+                    if (afterpayPick) void markAfterpay(afterpayPick.patient_id);
+                  }}
+                  disabled={markingAfterpay || Boolean(afterpayPick.afterpay_used)}
+                  className={`inline-flex min-h-11 w-full sm:w-auto items-center justify-center gap-2 px-4 py-2.5 text-xs font-mono font-bold uppercase tracking-wider rounded-lg transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
+                    afterpayPick.afterpay_used
+                      ? 'text-matrix-300 bg-matrix-950/40 border border-matrix-500/40'
+                      : 'text-black bg-amber-400 hover:bg-amber-300 shadow-[0_0_18px_-4px_rgba(251,191,36,0.7)]'
+                  }`}
+                >
+                  {afterpayPick.afterpay_used ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <ClipboardCheck className={`w-4 h-4 shrink-0 ${markingAfterpay ? 'animate-pulse' : ''}`} />
+                  )}
+                  {afterpayPick.afterpay_used
+                    ? 'Used for Afterpay'
+                    : markingAfterpay
+                      ? 'Marking as used...'
+                      : 'Mark as used for Afterpay'}
+                </button>
+                {afterpayPick.afterpay_used && (
+                  <span data-testid="afterpay-marked-at" className="text-[11px] font-mono text-amber-300">
+                    Marked used {formatAfterpayUsedAt(afterpayPick.afterpay_used_at)}
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="mt-4 rounded-lg border border-amber-500/20 bg-black/30 p-4 text-xs font-mono text-slate-400">
+              No Medicare record selected yet. Press{' '}
+              <span className="text-amber-300 font-bold">TRACKED AFTERPAY USE</span> above to display an unused record
+              and mark it used for Afterpay.
+            </div>
+          )}
+
+          <div className="mt-5 pt-4 border-t border-matrix-500/10" data-testid="afterpay-used-list">
+            <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400 mb-2 flex items-center gap-2">
+              <CheckCircle2 className="w-3.5 h-3.5 text-amber-300" />
+              Tracked used for Afterpay // {afterpay.used}
+            </div>
+            {afterpay.records.length === 0 ? (
+              <div className="text-xs font-mono text-slate-600">No records marked as used for Afterpay yet.</div>
+            ) : (
+              <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                {afterpay.records.map((record) => (
+                  <div
+                    key={record.patient_id}
+                    data-testid="afterpay-used-record"
+                    className="rounded-lg border border-amber-500/20 bg-black/40 p-3"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-mono text-xs font-bold text-slate-100 break-words">
+                          {record.full_name || '—'}
+                        </div>
+                        <div className="mt-1 text-[11px] font-mono text-slate-400 break-words">
+                          Medicare <span className="text-cyan-200">{record.medicare_number || '—'}</span> · DOB{' '}
+                          {displayDob(record.dob_iso)} · Expiry{' '}
+                          <span className="text-amber-300">{record.expiry_display || displayExpiry(record.expiry_best_date) || '—'}</span>
+                        </div>
+                        <div className="mt-1 text-[11px] font-mono text-slate-400 break-words">
+                          Address: {displayFullAddress(record) || 'Not available (optional)'}
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span className="text-[10px] font-mono text-amber-300">
+                          Used {formatAfterpayUsedAt(record.used_at)}
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="medicare-unmark-afterpay"
+                          onClick={() => void unmarkAfterpay(record.patient_id)}
+                          disabled={markingAfterpay}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 hover:text-rose-300 bg-black/40 hover:bg-rose-950/30 border border-slate-600/40 hover:border-rose-500/40 rounded transition-colors disabled:opacity-40"
+                          title="Remove this Afterpay mark so the record can be picked again"
+                        >
+                          <Undo2 className="w-3 h-3" /> Undo
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Table */}
@@ -833,6 +1220,15 @@ export const MedicareView: React.FC = () => {
                           title="Has a correlated expiry — featured first with name and DOB"
                         >
                           featured expiry
+                        </span>
+                      )}
+                      {row.afterpay_used && (
+                        <span
+                          data-testid="afterpay-used-badge"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider text-amber-200 bg-amber-950/60 border border-amber-400/40 rounded"
+                          title={`Marked as used for Afterpay · ${formatAfterpayUsedAt(row.afterpay_used_at)}`}
+                        >
+                          <CheckCircle2 className="w-2.5 h-2.5" /> afterpay used
                         </span>
                       )}
                     </div>

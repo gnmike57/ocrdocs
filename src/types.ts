@@ -526,7 +526,31 @@ export interface MedicarePatient {
   completeness: number;
   /** True when this complete patient carries an in-window expiry (featured first). */
   expiry_featured?: boolean;
+  /** True once this patient is marked in Tracked Afterpay Use. */
+  afterpay_used?: boolean;
+  afterpay_used_at?: string | null;
   sources: string[];
+}
+
+/** One persistent Tracked Afterpay Use record from the Medicare tab. */
+export interface MedicareAfterpayRecord {
+  patient_id: string;
+  medicare_number: string;
+  full_name: string;
+  dob_iso: string;
+  expiry_best_date: string;
+  expiry_display: string;
+  address_full: string;
+  suburb: string;
+  state: string;
+  postcode: string;
+  used_at: string;
+}
+
+export interface MedicareAfterpayState {
+  used: number;
+  available: number;
+  records: MedicareAfterpayRecord[];
 }
 
 export interface MedicareSummary {
@@ -578,6 +602,9 @@ export interface MedicareSummary {
   stateBreakdown: Record<string, number>;
   recordTotal: number;
   distinctMedicareNumbers: number;
+  /** Tracked Afterpay Use: marked records and unused checksum-verified complete records. */
+  afterpayUsed?: number;
+  afterpayAvailable?: number;
   sortableColumns: string[];
 }
 

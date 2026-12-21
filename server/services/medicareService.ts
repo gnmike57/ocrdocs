@@ -23,6 +23,7 @@ import type { Database as DatabaseType } from 'better-sqlite3';
 import {
   canonicalExpiry,
   censusExpiries,
+  displayExpiry,
   expiresWithinMonths,
   isExpiredMonth,
   type ExpiryCensus,
@@ -88,12 +89,37 @@ export interface MedicareIndexRow {
   needs_review?: string | number;
   name_suspect?: string | number;
   completeness?: string | number;
+  /** Set by the query's correlated subquery when this person is marked used for Afterpay. */
+  afterpay_used_at?: string | null;
 }
 
 export interface MedicarePatient extends MedicareIndexRow {
   /** True when this complete patient carries an in-window expiry (featured first). */
   expiry_featured?: boolean;
+  afterpay_used?: boolean;
+  afterpay_used_at?: string | null;
   sources: string[];
+}
+
+/** One persistent Tracked Afterpay Use record shown in the Medicare tab history. */
+export interface MedicareAfterpayRecord {
+  patient_id: string;
+  medicare_number: string;
+  full_name: string;
+  dob_iso: string;
+  expiry_best_date: string;
+  expiry_display: string;
+  address_full: string;
+  suburb: string;
+  state: string;
+  postcode: string;
+  used_at: string;
+}
+
+export interface MedicareAfterpayState {
+  used: number;
+  available: number;
+  records: MedicareAfterpayRecord[];
 }
 
 export interface MedicareSummary {
@@ -139,6 +165,9 @@ export interface MedicareSummary {
   stateBreakdown: Record<string, number>;
   recordTotal: number;
   distinctMedicareNumbers: number;
+  /** Tracked Afterpay Use: marked records and unused checksum-verified complete records. */
+  afterpayUsed: number;
+  afterpayAvailable: number;
 }
 
 export interface MedicareQuery {
@@ -149,6 +178,7 @@ export interface MedicareQuery {
   sex?: string;
   state?: string;
   needsReview?: 'all' | 'only' | 'clean';
+  afterpayState?: 'all' | 'unused' | 'used';
   sort?: string;
   dir?: 'asc' | 'desc';
   limit?: number;
@@ -195,6 +225,18 @@ const MAX_LIMIT = 500;
  */
 export const MEDICARE_COMPLETE_ROW_SQL =
   "medicare_number <> '' AND dob_iso <> '' AND name_status = 'ok' AND full_name <> ''";
+
+/**
+ * SQL predicate: this medicare_patients row is marked used for Afterpay — by
+ * patient_id or by the same non-empty Medicare number (duplicate rows must not
+ * let a used Medicare number be picked again).
+ */
+export const AFTERPAY_USED_EXISTS_SQL =
+  "EXISTS (SELECT 1 FROM medicare_afterpay_use u WHERE u.patient_id = medicare_patients.patient_id OR (u.medicare_number <> '' AND u.medicare_number = medicare_patients.medicare_number))";
+
+/** Select list adding the correlated Afterpay used_at timestamp to patient rows. */
+const PATIENT_SELECT_WITH_AFTERPAY =
+  'SELECT *, (SELECT u.used_at FROM medicare_afterpay_use u WHERE u.patient_id = medicare_patients.patient_id OR (u.medicare_number <> \'\' AND u.medicare_number = medicare_patients.medicare_number) ORDER BY u.used_at ASC LIMIT 1) AS afterpay_used_at FROM medicare_patients';
 
 /** Same completeness rule evaluated in JS over one row. */
 export function isCompleteMedicareRow(row: Partial<MedicareIndexRow> | null | undefined): boolean {
@@ -520,6 +562,11 @@ export function getMedicareSummary(db: DatabaseType): MedicareSummary {
     `SELECT COUNT(*) AS n FROM medicare_patients WHERE ${MEDICARE_COMPLETE_ROW_SQL} AND medicare_valid = 1`,
   );
   const patientsTotal = one('SELECT COUNT(*) AS n FROM medicare_patients');
+  const afterpayUsed = one('SELECT COUNT(*) AS n FROM medicare_afterpay_use');
+  const afterpayAvailable = one(
+    `SELECT COUNT(*) AS n FROM medicare_patients
+     WHERE ${MEDICARE_COMPLETE_ROW_SQL} AND medicare_valid = 1 AND NOT ${AFTERPAY_USED_EXISTS_SQL}`,
+  );
 
   // Judge the RAW source values so the counters explain what the rule removed, rather
   // than counting the already-cleared stored values (which would read as simply absent).
@@ -572,6 +619,8 @@ export function getMedicareSummary(db: DatabaseType): MedicareSummary {
     distinctMedicareNumbers: one(
       "SELECT COUNT(DISTINCT medicare_number) AS n FROM medicare_patients WHERE medicare_number <> ''",
     ),
+    afterpayUsed,
+    afterpayAvailable,
   };
 }
 
@@ -653,6 +702,12 @@ function buildFilters(q: MedicareQuery): { sql: string; params: unknown[] } {
     clauses.push('needs_review = 0');
   }
 
+  if (q.afterpayState === 'used') {
+    clauses.push(AFTERPAY_USED_EXISTS_SQL);
+  } else if (q.afterpayState === 'unused') {
+    clauses.push(`NOT ${AFTERPAY_USED_EXISTS_SQL}`);
+  }
+
   return { sql: `WHERE ${clauses.join(' AND ')}`, params };
 }
 
@@ -672,6 +727,7 @@ function sourcesForPatient(db: DatabaseType, patientId: string, fallback: string
 }
 
 function toMedicarePatient(db: DatabaseType, row: MedicareIndexRow, loadSources = false): MedicarePatient {
+  const usedAt = row.afterpay_used_at ?? null;
   return {
     ...row,
     medicare_valid: row.medicare_valid === null || row.medicare_valid === undefined ? '' : row.medicare_valid,
@@ -682,6 +738,8 @@ function toMedicarePatient(db: DatabaseType, row: MedicareIndexRow, loadSources 
     completeness: asInt(row.completeness, 0),
     medicare_len: asInt(row.medicare_len, 0),
     expiry_featured: String(row.expiry_best_date ?? '') !== '',
+    afterpay_used: Boolean(usedAt),
+    afterpay_used_at: usedAt,
     sources: loadSources
       ? sourcesForPatient(db, row.patient_id, row.source_files)
       : splitSources(row.source_files ?? ''),
@@ -703,7 +761,7 @@ export function queryMedicarePatients(db: DatabaseType, q: MedicareQuery = {}): 
   // each group, with blanks pushed to the end of their own group.
   const rows = db
     .prepare(
-      `SELECT * FROM medicare_patients ${sql}
+      `${PATIENT_SELECT_WITH_AFTERPAY} ${sql}
        ${medicareOrderBy(sort, dir)}
        LIMIT ? OFFSET ?`,
     )
@@ -726,7 +784,7 @@ export function allMedicarePatients(db: DatabaseType, q: MedicareQuery = {}): Me
   const { sql, params } = buildFilters(q);
   const rows = db
     .prepare(
-      `SELECT * FROM medicare_patients ${sql}
+      `${PATIENT_SELECT_WITH_AFTERPAY} ${sql}
        ${medicareOrderBy(sort, dir)}
        LIMIT ${MAX_LIMIT * 40}`,
     )
@@ -737,8 +795,9 @@ export function allMedicarePatients(db: DatabaseType, q: MedicareQuery = {}): Me
 /** One complete patient plus the normalised source-file list. Incomplete rows are not
  *  exposed by id either: the tab only contains patients with Medicare number, DOB and name. */
 export function getMedicarePatient(db: DatabaseType, patientId: string): MedicarePatient | null {
-  const row = db.prepare('SELECT * FROM medicare_patients WHERE patient_id = ?').get(patientId) as
-    MedicareIndexRow | undefined;
+  const row = db
+    .prepare(`${PATIENT_SELECT_WITH_AFTERPAY} WHERE medicare_patients.patient_id = ?`)
+    .get(patientId) as MedicareIndexRow | undefined;
   if (!row || !isCompleteMedicareRow(row)) return null;
   return toMedicarePatient(db, row, true);
 }
@@ -746,17 +805,123 @@ export function getMedicarePatient(db: DatabaseType, patientId: string): Medicar
 /**
  * Uniform random pick among VALID, COMPLETE Medicare patients: a Medicare number, a DOB, a
  * usable full name and a checksum-verified Medicare number (`medicare_valid = 1`).
+ * With `unusedForAfterpay`, records already marked in Tracked Afterpay Use are excluded
+ * (by patient id or matching Medicare number).
  */
-export function getRandomValidMedicarePatient(db: DatabaseType): MedicarePatient | null {
+export function getRandomValidMedicarePatient(
+  db: DatabaseType,
+  opts: { unusedForAfterpay?: boolean } = {},
+): MedicarePatient | null {
+  const afterpayClause = opts.unusedForAfterpay ? ` AND NOT ${AFTERPAY_USED_EXISTS_SQL}` : '';
   const row = db
     .prepare(
-      `SELECT * FROM medicare_patients
-       WHERE ${MEDICARE_COMPLETE_ROW_SQL} AND medicare_valid = 1
+      `${PATIENT_SELECT_WITH_AFTERPAY}
+       WHERE ${MEDICARE_COMPLETE_ROW_SQL} AND medicare_valid = 1${afterpayClause}
        ORDER BY RANDOM() LIMIT 1`,
     )
     .get() as MedicareIndexRow | undefined;
   if (!row || !isCompleteMedicareRow(row)) return null;
   return toMedicarePatient(db, row, true);
+}
+
+function toAfterpayRecord(row: {
+  patient_id: string;
+  medicare_number: string;
+  full_name: string;
+  dob_iso: string;
+  expiry_best_date: string;
+  address_full: string;
+  suburb: string;
+  state: string;
+  postcode: string;
+  used_at: string;
+}): MedicareAfterpayRecord {
+  return {
+    patient_id: row.patient_id,
+    medicare_number: row.medicare_number ?? '',
+    full_name: row.full_name ?? '',
+    dob_iso: row.dob_iso ?? '',
+    expiry_best_date: row.expiry_best_date ?? '',
+    expiry_display: displayExpiry(row.expiry_best_date ?? ''),
+    address_full: row.address_full ?? '',
+    suburb: row.suburb ?? '',
+    state: row.state ?? '',
+    postcode: row.postcode ?? '',
+    used_at: row.used_at,
+  };
+}
+
+/** All Tracked Afterpay Use records, newest first, plus used/available counts. */
+export function getMedicareAfterpayState(db: DatabaseType, limit = 500): MedicareAfterpayState {
+  const rows = db
+    .prepare('SELECT * FROM medicare_afterpay_use ORDER BY used_at DESC, patient_id ASC LIMIT ?')
+    .all(Math.min(Math.max(asInt(limit, 500), 1), 2000)) as Array<Parameters<typeof toAfterpayRecord>[0]>;
+  const usedRow = db.prepare('SELECT COUNT(*) AS n FROM medicare_afterpay_use').get() as { n: number };
+  const availableRow = db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM medicare_patients
+       WHERE ${MEDICARE_COMPLETE_ROW_SQL} AND medicare_valid = 1 AND NOT ${AFTERPAY_USED_EXISTS_SQL}`,
+    )
+    .get() as { n: number };
+  return {
+    used: usedRow.n,
+    available: availableRow.n,
+    records: rows.map(toAfterpayRecord),
+  };
+}
+
+/**
+ * Mark one complete Medicare patient as used for Afterpay. Idempotent: if the
+ * patient (or the same Medicare number) is already marked, the existing record
+ * is returned with `alreadyUsed: true`. Returns null when the patient is not
+ * found or is incomplete (same visibility rule as the Medicare tab).
+ */
+export function markMedicareAfterpayUsed(
+  db: DatabaseType,
+  patientId: string,
+): { record: MedicareAfterpayRecord; alreadyUsed: boolean } | null {
+  const row = db
+    .prepare(`${PATIENT_SELECT_WITH_AFTERPAY} WHERE medicare_patients.patient_id = ?`)
+    .get(patientId) as MedicareIndexRow | undefined;
+  if (!row || !isCompleteMedicareRow(row)) return null;
+  const medicareNumber = String(row.medicare_number ?? '').trim();
+  const existing = db
+    .prepare(
+      `SELECT * FROM medicare_afterpay_use
+       WHERE patient_id = ? OR (? <> '' AND medicare_number = ?)
+       ORDER BY used_at ASC LIMIT 1`,
+    )
+    .get(patientId, medicareNumber, medicareNumber) as Parameters<typeof toAfterpayRecord>[0] | undefined;
+  if (existing) {
+    return { record: toAfterpayRecord(existing), alreadyUsed: true };
+  }
+  const usedAt = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO medicare_afterpay_use
+      (patient_id, medicare_number, full_name, dob_iso, expiry_best_date, address_full, suburb, state, postcode, used_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    row.patient_id,
+    medicareNumber,
+    String(row.full_name ?? '').trim(),
+    String(row.dob_iso ?? '').trim(),
+    String(row.expiry_best_date ?? '').trim(),
+    String(row.address_full ?? '').trim(),
+    String(row.suburb ?? '').trim(),
+    String(row.state ?? '').trim(),
+    String(row.postcode ?? '').trim(),
+    usedAt,
+  );
+  const saved = db
+    .prepare('SELECT * FROM medicare_afterpay_use WHERE patient_id = ?')
+    .get(row.patient_id) as Parameters<typeof toAfterpayRecord>[0];
+  return { record: toAfterpayRecord(saved), alreadyUsed: false };
+}
+
+/** Remove a Tracked Afterpay Use mark (undo). Returns true when a row was removed. */
+export function unmarkMedicareAfterpayUsed(db: DatabaseType, patientId: string): boolean {
+  const result = db.prepare('DELETE FROM medicare_afterpay_use WHERE patient_id = ?').run(patientId);
+  return result.changes > 0;
 }
 
 export const MEDICARE_SORTABLE_COLUMNS = Array.from(SORTABLE);

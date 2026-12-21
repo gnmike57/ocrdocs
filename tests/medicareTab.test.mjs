@@ -9,7 +9,9 @@
  *     without an expiry are LAST, under every chosen sort;
  *   - GET /api/medicare/random-valid picks a random VALID complete Medicare patient
  *     (checksum-verified, never an incomplete or checksum-failed row);
- *   - the MedicareView header exposes the "Choose random valid Medicare" button.
+ *   - Tracked Afterpay Use picks unused valid records, persists marks, lists history
+ *     and excludes marked records from future picks;
+ *   - the MedicareView header exposes the "Tracked Afterpay Use" button and panel.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -219,7 +221,7 @@ async function renderMedicareView() {
   return mod.render();
 }
 
-test('Medicare tab: complete rows only, expiry featured first, random valid button', async (t) => {
+test('Medicare tab: complete rows only, expiry featured first, Tracked Afterpay Use', async (t) => {
   let server;
   let serverModule;
   let baseUrl;
@@ -362,10 +364,116 @@ test('Medicare tab: complete rows only, expiry featured first, random valid butt
     assert.doesNotMatch(text, /PATIENT|Title Mr First Name|Mother Parent|Summary Printed|Fracp/);
   });
 
-  await t.test('MedicareView renders the Choose random valid Medicare button', async () => {
+  await t.test('MedicareView renders the Tracked Afterpay Use button and panel', async () => {
     const html = await renderMedicareView();
-    assert.match(html, /Choose random valid Medicare/);
-    assert.match(html, /data-testid="medicare-random-valid"/);
+    assert.match(html, /Tracked Afterpay Use/);
+    assert.match(html, /data-testid="medicare-afterpay-use"/);
+    assert.match(html, /data-testid="tracked-afterpay-use"/);
+    assert.match(html, /Mark as used for Afterpay/);
+    assert.doesNotMatch(html, /Choose random valid Medicare/);
+    assert.doesNotMatch(html, /data-testid="medicare-random-valid"/);
     assert.match(html, /all of a Medicare number, a DOB and a real full name/i);
+  });
+
+  await t.test('Tracked Afterpay Use: pick, mark, history, filters, exhaustion and undo', async () => {
+    const postMark = (patientId) =>
+      fetch(`${baseUrl}/api/medicare/afterpay/mark`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ patientId }),
+      });
+
+    const initial = await getJson('/api/medicare/afterpay/used');
+    assert.equal(initial.status, 200);
+    assert.equal(initial.body.used, 0);
+    assert.equal(initial.body.available, 9);
+    assert.deepEqual(initial.body.records, []);
+
+    const pick = await getJson('/api/medicare/afterpay/next');
+    assert.equal(pick.status, 200);
+    assert.ok(VALID_COMPLETE_IDS.has(pick.body.patient_id));
+    assert.equal(pick.body.afterpay_used, false);
+    assert.ok(pick.body.medicare_number && pick.body.dob_iso && pick.body.full_name);
+    const firstId = pick.body.patient_id;
+
+    const markRes = await postMark(firstId);
+    assert.equal(markRes.status, 200);
+    const mark = await markRes.json();
+    assert.equal(mark.alreadyUsed, false);
+    assert.equal(mark.record.patient_id, firstId);
+    assert.equal(mark.record.medicare_number, pick.body.medicare_number);
+    assert.equal(mark.record.full_name, pick.body.full_name);
+    assert.equal(mark.record.dob_iso, pick.body.dob_iso);
+    assert.ok(mark.record.used_at, 'mark stores a used_at timestamp');
+    // Idempotent second click keeps the first timestamp.
+    const markAgain = await (await postMark(firstId)).json();
+    assert.equal(markAgain.alreadyUsed, true);
+    assert.equal(markAgain.record.used_at, mark.record.used_at);
+
+    const detail = await getJson(`/api/medicare/patients/${firstId}`);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.afterpay_used, true);
+    assert.equal(detail.body.afterpay_used_at, mark.record.used_at);
+
+    const usedList = await getJson('/api/medicare/patients?limit=100&afterpay_state=used');
+    assert.deepEqual(usedList.body.rows.map((r) => r.patient_id), [firstId]);
+    const unusedList = await getJson('/api/medicare/patients?limit=100&afterpay_state=unused');
+    assert.equal(unusedList.body.total, 9);
+    assert.ok(!unusedList.body.rows.some((r) => r.patient_id === firstId));
+
+    const summaryOne = await getJson('/api/medicare/summary');
+    assert.equal(summaryOne.body.afterpayUsed, 1);
+    assert.equal(summaryOne.body.afterpayAvailable, 8);
+
+    const usedOne = await getJson('/api/medicare/afterpay/used');
+    assert.equal(usedOne.body.used, 1);
+    assert.equal(usedOne.body.available, 8);
+    assert.equal(usedOne.body.records[0].patient_id, firstId);
+    assert.equal(usedOne.body.records[0].full_name, pick.body.full_name);
+    assert.equal(usedOne.body.records[0].medicare_number, pick.body.medicare_number);
+
+    // Validation: missing patientId -> 400, unknown/incomplete patient -> 404.
+    const missingBody = await fetch(`${baseUrl}/api/medicare/afterpay/mark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(missingBody.status, 400);
+    const incomplete = await postMark('p5');
+    assert.equal(incomplete.status, 404);
+
+    // Mark every remaining checksum-verified complete record; picks never repeat.
+    const seen = new Set([firstId]);
+    for (let i = 0; i < 8; i += 1) {
+      const next = await getJson('/api/medicare/afterpay/next');
+      assert.equal(next.status, 200);
+      assert.ok(VALID_COMPLETE_IDS.has(next.body.patient_id), 'next must be checksum-verified complete');
+      assert.ok(!seen.has(next.body.patient_id), 'next must never repeat a marked record');
+      assert.equal(next.body.afterpay_used, false);
+      seen.add(next.body.patient_id);
+      const marked = await postMark(next.body.patient_id);
+      assert.equal(marked.status, 200);
+    }
+    assert.equal(seen.size, 9);
+    const exhausted = await getJson('/api/medicare/afterpay/next');
+    assert.equal(exhausted.status, 404, 'no unused valid record remains after all are marked');
+    const summaryAll = await getJson('/api/medicare/summary');
+    assert.equal(summaryAll.body.afterpayUsed, 9);
+    assert.equal(summaryAll.body.afterpayAvailable, 0);
+    const usedAll = await getJson('/api/medicare/afterpay/used');
+    assert.equal(usedAll.body.used, 9);
+    assert.equal(usedAll.body.available, 0);
+    assert.equal(usedAll.body.records.length, 9);
+
+    // Undo releases the record and it becomes pickable again.
+    const undoRes = await fetch(`${baseUrl}/api/medicare/afterpay/mark/${firstId}`, { method: 'DELETE' });
+    assert.equal(undoRes.status, 200);
+    assert.equal((await undoRes.json()).removed, true);
+    const summaryUndo = await getJson('/api/medicare/summary');
+    assert.equal(summaryUndo.body.afterpayUsed, 8);
+    assert.equal(summaryUndo.body.afterpayAvailable, 1);
+    const nextAfterUndo = await getJson('/api/medicare/afterpay/next');
+    assert.equal(nextAfterUndo.status, 200);
+    assert.equal(nextAfterUndo.body.patient_id, firstId);
   });
 });
