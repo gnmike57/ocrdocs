@@ -21,6 +21,26 @@ aggregate counts only.
 - Invalid breakdown: DOB shape 103, Australian bank account shape 40, BSB
   shape 2.
 
+## Execution result (2026-12-22)
+
+- The review queue was deployed and processed end-to-end. The initial audit
+  table had 145 invalid rows; the first full audit re-scan surfaced 45
+  additional invalid rows that had not been in the stale audit table, so 190
+  findings were reviewed in total.
+- Deterministic formatting-only normalization corrected 47 values (18 DOB
+  values in Chinese YYYY年M月D日 form, 28 bank account numbers with spaces or
+  hyphens, 1 BSB with spaces/hyphen formatting); 143 malformed/garbage values
+  were explicitly cleared (`correctedValue: ''`). Original `field_value`
+  values are preserved in every case; no value was fabricated.
+- Verified backups were written before the correction batches and before each
+  audit apply (`pre-critical-review-*`, `pre-critical-audit-*`,
+  `pre-critical-review2-*`, `pre-critical-audit2-*` under
+  `/var/lib/ocrdocs-updater/backups/`).
+- Final evidence: `/api/health?deep=1` -> `status: ok`, `data.status: ok`,
+  `warnings: []`, `criticalFields: {valid: 2444, invalid: 0,
+  protectedInvalid: 0, empty: 26199}`, `originalFiles.missing: 0`;
+  `GET /api/critical-fields/review` -> `count: 0`.
+
 ## Review workflow
 
 1. Open `http://ocr.local/` and click the amber status-bar button

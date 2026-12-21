@@ -25,6 +25,9 @@ test('publish_live.ps1 enforces fast-forward main-only clean-worktree gates', as
   assert.match(script, /run', 'build'/);
   assert.match(script, /run', 'test:deployment'/);
   assert.match(script, /test_ocrdocs_health_gate\.py/);
+  assert.match(script, /--basetemp/);
+  assert.match(script, /Join-Path \$tmp '\.pytest-basetemp'/);
+  assert.match(script, /gate-\{0\}\.log/);
   assert.match(script, /ls-remote/);
   assert.match(script, /merge-base', '--is-ancestor'/);
   assert.match(script, /@\('push', \$Remote, "\$\{head\}:refs\/heads\/\$Branch"\)/);
