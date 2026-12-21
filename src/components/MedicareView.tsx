@@ -175,7 +175,7 @@ function ExpiryCell({ row }: { row: MedicarePatient }) {
     <span className={tone} title={`Valid expiry ${display} (accepted 09/2026 - 09/2031)`}>
       {display}
       {m !== null && (
-        <span className="ml-1.5 text-[10px] opacity-70">· {expiryMonthsLabel(m)}</span>
+        <span className="text-[10px] opacity-70">{' · '}{expiryMonthsLabel(m)}</span>
       )}
     </span>
   );

@@ -124,13 +124,20 @@ const fixtureRows = [
     dob_iso: '1959-05-30',
     medicare_number: '8123456717',
   }),
+  // A lowercase prose sentence mis-read from the source document — not a name.
+  baseRow('pG', {
+    full_name: 'status if changes occurred following',
+    name_display: 'status if changes occurred following',
+    dob_iso: '1980-02-02',
+    medicare_number: '8123456718',
+  }),
 ];
 
 const fixturePath = path.join(tempDir, 'medicare_index.json');
 fs.writeFileSync(fixturePath, JSON.stringify(fixtureRows));
 const COMPLETE_IDS = ['p1', 'p2', 'p3', 'p4', 'p9', 'pA', 'pB', 'pC'];
 const VALID_COMPLETE_IDS = new Set(['p1', 'p2', 'p3', 'p4', 'pA', 'pB', 'pC']);
-const EXCLUDED_IDS = ['p5', 'p6', 'p7', 'p8', 'pD', 'pE', 'pF'];
+const EXCLUDED_IDS = ['p5', 'p6', 'p7', 'p8', 'pD', 'pE', 'pF', 'pG'];
 
 async function loadServer() {
   process.env.NODE_ENV = 'test';
@@ -263,16 +270,16 @@ test('Medicare tab: complete rows only, expiry featured first, random valid butt
     const res = await getJson('/api/medicare/summary');
     assert.equal(res.status, 200);
     const s = res.body;
-    assert.equal(s.patients, 15);
+    assert.equal(s.patients, 16);
     assert.equal(s.completePatients, 8);
     assert.equal(s.completeWithExpiry, 4);
     assert.equal(s.completeWithoutExpiry, 4);
     assert.equal(s.completeVerified, 7);
-    assert.equal(s.excludedIncomplete, 7);
+    assert.equal(s.excludedIncomplete, 8);
   });
 
   await t.test('detail route refuses incomplete rows; random-valid returns only valid complete rows', async () => {
-    for (const excluded of ['p5', 'pD', 'pE', 'pF']) {
+    for (const excluded of ['p5', 'pD', 'pE', 'pF', 'pG']) {
       const missing = await getJson(`/api/medicare/patients/${excluded}`);
       assert.equal(missing.status, 404, `${excluded} must not be accessible by id`);
     }

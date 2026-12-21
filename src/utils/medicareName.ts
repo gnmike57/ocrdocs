@@ -18,7 +18,14 @@
  */
 
 export type MedicareNameStatus = 'ok' | 'incomplete' | 'missing' | 'suspect' | 'form_label';
-export type MedicareNameReason = 'empty' | 'too_few_tokens' | 'all_initials' | 'too_long' | 'invalid_character' | null;
+export type MedicareNameReason =
+  | 'empty'
+  | 'too_few_tokens'
+  | 'all_initials'
+  | 'too_long'
+  | 'invalid_character'
+  | 'prose_fragment'
+  | null;
 
 export interface CleanedMedicareName {
   valid: boolean;
@@ -78,7 +85,7 @@ function statusForInvalid(tokens: string[], upstream?: string | null): MedicareN
   if (up === 'suspect' || up === 'form_label' || up === 'missing') return up;
   if (tokens.length === 0) return 'missing';
   if (tokens.length === 1) return 'incomplete';
-  return 'missing';
+  return 'suspect';
 }
 
 export function cleanMedicareName(
@@ -138,6 +145,9 @@ export function cleanMedicareName(
   if (displayTokens.length < 2) return fail('too_few_tokens');
   if (!displayTokens.some((t) => t.length >= 2)) return fail('all_initials');
   if (displayTokens.some((t) => t.length > 30)) return fail('too_long');
+  // Real name tokens begin with a capital; all-lowercase rows are prose fragments from
+  // the source documents ("status if changes occurred following", "be contacted to arrange").
+  if (displayTokens.some((t) => !/^[A-Z]/.test(t))) return fail('prose_fragment');
   const displayName = [title, ...displayTokens].filter(Boolean).join(' ');
   return {
     valid: true,
