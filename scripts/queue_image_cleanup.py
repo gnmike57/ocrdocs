@@ -8,6 +8,8 @@ Two explicit stages, each requiring its own dry-run and operator approval:
   stage2a extracted queue images whose latest extraction has zero non-empty
           structured fields, excluding confirmed-irrelevant and sidecar-
           protected documents
+  stage2b extracted queue images with at least one non-empty structured field,
+          excluding confirmed-irrelevant and sidecar-protected documents
 
 Default mode is a read-only dry-run. It selects candidates from the live
 SQLite database plus evidence/queue endpoints, checks every safety gate, and
@@ -54,7 +56,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 VERSION = 1
-STAGES = ("stage1", "stage2a")
+STAGES = ("stage1", "stage2a", "stage2b")
 DEFAULT_API_BASE = "http://127.0.0.1:3000"
 DEFAULT_EVIDENCE = "/home/flak3dd/gates_survey/ai_verified.jsonl"
 DEFAULT_ALLOWED_ROOTS = (
@@ -473,10 +475,10 @@ def select_candidates(con, queue_ids, docs, verified_ids, protected_ids, stage):
             if docs[i]["mime_type"].startswith("image/") and i in verified_ids
         }
         return selected, {}
-    if stage == "stage2a":
+    if stage in ("stage2a", "stage2b"):
         nonempty = nonempty_latest_field_map(con)
         valid_latest = latest_valid_extracted_image_ids(con)
-        selected = {
+        common = {
             i
             for i in queue_in_db
             if docs[i]["mime_type"].startswith("image/")
@@ -484,8 +486,11 @@ def select_candidates(con, queue_ids, docs, verified_ids, protected_ids, stage):
             and i in valid_latest
             and i not in verified_ids
             and i not in protected_ids
-            and nonempty.get(i, 0) == 0
         }
+        if stage == "stage2a":
+            selected = {i for i in common if nonempty.get(i, 0) == 0}
+        else:
+            selected = {i for i in common if nonempty.get(i, 0) > 0}
         return selected, {"nonempty": nonempty, "valid_latest": valid_latest}
     raise CleanupError("unknown stage")
 
@@ -676,6 +681,34 @@ def _aggregate_counts(selected, docs, entries):
     }
 
 
+def write_queue_snapshot(path: str, ids):
+    """Write a restricted (0600) JSON array of queue document ids for offline
+    maintenance apply. Contains identifiers only; never printed."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    if os.path.exists(path):
+        raise CleanupError("queue snapshot output already exists; refusing to overwrite")
+    payload = (json.dumps(sorted(ids)) + "\n").encode("utf-8")
+    tmp = f"{path}.tmp.{os.getpid()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    return sha256_bytes(payload)
+
+
 def write_manifest(path: str, meta: dict, entries):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     if os.path.exists(path):
@@ -826,6 +859,18 @@ def run_dry_run(args):
                 "selected_not_confirmed",
                 len(selected & evidence["confirmed"]) == 0,
             )
+        elif args.stage == "stage2b":
+            add_gate(
+                gates,
+                "selected_extracted_positive_fields",
+                all(e["status"] == "extracted" for e in entries)
+                and sum(1 for i in selected if sel_aux["nonempty"].get(i, 0) <= 0) == 0,
+            )
+            add_gate(
+                gates,
+                "selected_not_confirmed",
+                len(selected & evidence["confirmed"]) == 0,
+            )
         else:
             add_gate(
                 gates,
@@ -882,8 +927,12 @@ def run_dry_run(args):
                  protected_files=protected_files)
         add_gate(gates, "identifier_bboxes_zero", deps["identifier_bboxes"] == 0,
                  rows=deps["identifier_bboxes"])
-        add_gate(gates, "corpus_reconciliation_zero", deps["corpus_reconciliation"] == 0,
-                 rows=deps["corpus_reconciliation"])
+        if args.stage == "stage2b":
+            add_gate(gates, "corpus_reconciliation_in_scope", True,
+                     rows=deps["corpus_reconciliation"])
+        else:
+            add_gate(gates, "corpus_reconciliation_zero", deps["corpus_reconciliation"] == 0,
+                     rows=deps["corpus_reconciliation"])
         add_gate(gates, "approved_or_corrected_zero", deps["approved_or_corrected_docs"] == 0,
                  docs=deps["approved_or_corrected_docs"])
         add_gate(gates, "portraits_zero", deps["portraits"] == 0, rows=deps["portraits"])
@@ -925,8 +974,14 @@ def run_dry_run(args):
         if args.manifest_out:
             add_gate(gates, "manifest_output_creatable", not os.path.exists(args.manifest_out) and
                      os.access(nearest_existing_dir(args.manifest_out), os.W_OK))
+        if args.queue_ids_out:
+            add_gate(gates, "queue_snapshot_output_creatable", not os.path.exists(args.queue_ids_out) and
+                     os.access(nearest_existing_dir(args.queue_ids_out), os.W_OK))
 
         overall_ok = all(g["ok"] for g in gates.values())
+        snapshot_sha = None
+        if args.queue_ids_out and overall_ok:
+            snapshot_sha = write_queue_snapshot(args.queue_ids_out, queue_ids)
         report = {
             "mode": "dry_run",
             "stage": args.stage,
@@ -949,6 +1004,7 @@ def run_dry_run(args):
             "evidence_confirmed": len(evidence["confirmed"]),
             "quarantine_dir": quarantine_dir,
             "backup_dir": backup_dir,
+            "queue_ids_snapshot_sha256": snapshot_sha,
         }
         manifest_sha = None
         if args.manifest_out and overall_ok:
@@ -974,6 +1030,7 @@ def run_dry_run(args):
                 "audit_orphans": report["audit_orphans"],
                 "quarantine_dir": quarantine_dir,
                 "backup_dir": backup_dir,
+                "queue_ids_snapshot_sha256": snapshot_sha,
             }
             manifest_sha, written_meta = write_manifest(args.manifest_out, meta, entries)
             report["manifest_sha256"] = manifest_sha
@@ -1184,11 +1241,22 @@ def _verify_manifest_live(args, meta, entries, manifest_sha):
     if len(entry_ids) != len(set(entry_ids)):
         raise CleanupError("duplicate document entries in manifest")
 
-    api_base = args.api_base or DEFAULT_API_BASE
-    health = fetch_health(api_base)
-    if not health["ok"]:
-        raise CleanupError("service health/jobs gate is not idle")
-    queue_ids, queue_total = fetch_queue_ids(api_base)
+    if args.offline_maintenance:
+        if not args.queue_ids:
+            raise CleanupError("--offline-maintenance requires --queue-ids snapshot")
+        queue_ids, queue_total = load_queue_file(args.queue_ids)
+        queue_sha = sha256_file(args.queue_ids)
+        expected_snapshot_sha = meta.get("queue_ids_snapshot_sha256")
+        if expected_snapshot_sha and queue_sha != expected_snapshot_sha:
+            raise CleanupError("offline queue snapshot hash does not match manifest")
+        queue_source = "offline_snapshot"
+    else:
+        api_base = args.api_base or DEFAULT_API_BASE
+        health = fetch_health(api_base)
+        if not health["ok"]:
+            raise CleanupError("service health/jobs gate is not idle")
+        queue_ids, queue_total = fetch_queue_ids(api_base)
+        queue_source = "api"
     if queue_total != meta.get("queue_total"):
         raise CleanupError("live queue total does not match manifest")
     if any(i not in queue_ids for i in entry_ids):
@@ -1232,12 +1300,12 @@ def _verify_manifest_live(args, meta, entries, manifest_sha):
                 raise CleanupError("manifest entry is not an image")
             if args.stage == "stage1" and did not in evidence["confirmed"]:
                 raise CleanupError("manifest stage1 id is not evidence-confirmed")
-            if args.stage == "stage2a" and did in evidence["confirmed"]:
-                raise CleanupError("manifest stage2a id became evidence-confirmed")
+            if args.stage in ("stage2a", "stage2b") and did in evidence["confirmed"]:
+                raise CleanupError("manifest stage2 id became evidence-confirmed")
 
         thumbs_by_stem = scan_thumbs(data_root)
-        nonempty = nonempty_latest_field_map(con) if args.stage == "stage2a" else None
-        valid_latest = latest_valid_extracted_image_ids(con) if args.stage == "stage2a" else None
+        nonempty = nonempty_latest_field_map(con) if args.stage in ("stage2a", "stage2b") else None
+        valid_latest = latest_valid_extracted_image_ids(con) if args.stage in ("stage2a", "stage2b") else None
         for e in entries:
             did = e["id"]
             found = sorted(thumbs_by_stem.get(did, []))
@@ -1253,6 +1321,9 @@ def _verify_manifest_live(args, meta, entries, manifest_sha):
             if args.stage == "stage2a":
                 if e["status"] != "extracted" or did not in valid_latest or nonempty.get(did, 0) != 0:
                     raise CleanupError("manifest stage2a entry no longer has zero fields")
+            elif args.stage == "stage2b":
+                if e["status"] != "extracted" or did not in valid_latest or nonempty.get(did, 0) <= 0:
+                    raise CleanupError("manifest stage2b entry no longer has positive fields")
         dep_maps = deps_maps(con, entry_ids)
         for e in entries:
             did = e["id"]
@@ -1263,7 +1334,10 @@ def _verify_manifest_live(args, meta, entries, manifest_sha):
             if approved != int(e.get("deps", {}).get("approved_or_corrected", 0)):
                 raise CleanupError("manifest approved/corrected state changed")
         expected_deps = _sum_deps(entries)
-        for k in ("identifier_bboxes", "corpus_reconciliation", "portraits"):
+        zero_required = ["identifier_bboxes", "portraits"]
+        if args.stage in ("stage1", "stage2a"):
+            zero_required.append("corpus_reconciliation")
+        for k in zero_required:
             if expected_deps.get(k, 0) != 0:
                 raise CleanupError("manifest has non-zero protected dependency counts")
         if expected_deps.get("approved_or_corrected_docs", 0) != 0:
@@ -1306,6 +1380,8 @@ def _verify_manifest_live(args, meta, entries, manifest_sha):
             "expected_deps": expected_deps,
             "meta": meta,
             "entries": entries,
+            "queue_source": queue_source,
+            "offline_maintenance": bool(args.offline_maintenance),
         }
     finally:
         con.close()
@@ -1318,6 +1394,8 @@ def run_apply(args):
         raise CleanupError("--apply requires --manifest")
     if not args.stage:
         raise CleanupError("--apply requires --stage")
+    if args.queue_ids_out:
+        raise CleanupError("--queue-ids-out is only valid for dry-run")
     meta, entries, manifest_sha = load_manifest(args.manifest)
     if meta.get("stage") != args.stage:
         raise CleanupError("manifest stage does not match --stage")
@@ -1412,6 +1490,8 @@ def run_apply(args):
             "quarantine_dir": pre["quarantine_dir"],
             "expected_queue_total_after": meta["queue_total"] - len(entries),
             "expected_documents_total_after": meta["documents_total"] - len(entries),
+            "queue_source": pre["queue_source"],
+            "offline_maintenance": pre["offline_maintenance"],
         },
     }, (0 if overall_ok else 1)
 
@@ -1422,7 +1502,8 @@ def build_parser():
     ap.add_argument("--data-root", help="data dir holding thumbs/, headshots/, rear_licences/, backups/")
     ap.add_argument("--stage", choices=STAGES, help="cleanup stage")
     ap.add_argument("--evidence", help="ai_verified.jsonl path")
-    ap.add_argument("--queue-ids", help="JSON array of queue ids (dry-run alternative to API)")
+    ap.add_argument("--queue-ids", help="JSON array of queue ids (dry-run alternative to API; required for offline maintenance apply)")
+    ap.add_argument("--queue-ids-out", help="dry-run: write restricted (0600) queue id snapshot for offline maintenance apply")
     ap.add_argument("--api-base", default=None, help=f"API base URL (default {DEFAULT_API_BASE})")
     ap.add_argument("--allowed-root", action="append", default=None,
                     help="allowed original storage root (repeatable; defaults to live roots)")
@@ -1437,6 +1518,8 @@ def build_parser():
     ap.add_argument("--expected-manifest-sha256", default=None)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--maintenance-confirmed", action="store_true")
+    ap.add_argument("--offline-maintenance", action="store_true",
+                    help="apply with services stopped using --queue-ids snapshot instead of live API checks")
     return ap
 
 

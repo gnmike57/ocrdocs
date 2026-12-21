@@ -1,11 +1,13 @@
-# Unassigned Queue Image Cleanup Plan (Proposed)
+# Unassigned Queue Image Cleanup Plan
 
-Date: 2026-12-21 (dry-run added 2026-12-22)
-Status: **PROPOSED — read-only audit and Stage 1 / Stage 2A dry-runs complete; no live data changed; apply NOT executed.**
-Scope: The Identities tab **Unassigned Queue** (`unassigned` API total **16,393**), not the OCR job queue.
-Authority for this document: read-only SQLite (`mode=ro`, `PRAGMA query_only=ON`) and GET API requests against the live GX10 service only. No files, rows, thumbnails, sidecars, or Medicare data were modified. Dry-run selection lives only in restricted manifests on the host `/tmp`; nothing was deployed or pushed.
+Date: 2026-12-21 (dry-runs 2026-12-22; Stages 1, 2A, and 2B executed 2026-12-22)
+Status: **EXECUTED — Stages 1, 2A, and 2B applied back-to-back after all dry-run gates passed; originals and thumbnails are retained in quarantine for rollback/retention (no permanent purge).**
+Scope: The Identities tab **Unassigned Queue** (`unassigned` API total started at **16,393**), not the OCR job queue.
+Authority for this document: read-only SQLite (`mode=ro`, `PRAGMA query_only=ON`) and GET API requests for the audit/dry-runs; apply ran in a maintenance window with services stopped, using frozen manifests and verified SQLite backups. No patient-level rows, filenames, ids, raw text, or field values are included here; only aggregate counts and fixed labels.
 
 ## 1. Recommendation
+
+> Historical pre-approval recommendation: all three image cleanup stages (1, 2A, and 2B) were subsequently executed back-to-back per operator directive — see 1.1 for actual outcome.
 
 Run a **staged, quarantine-first, full-document cleanup** with an explicit dry-run gate before every apply step:
 
@@ -16,9 +18,9 @@ Run a **staged, quarantine-first, full-document cleanup** with an explicit dry-r
 2. **Stage 2A (optional second approval): remove extracted images that yielded zero structured fields**
    - **1,053 images / 770,359,919 bytes (~0.72 GiB)**, excluding confirmed-irrelevant and sidecar-protected docs.
    - All are already OCR'd (`status='extracted'`) but have **zero non-empty structured fields** in the latest extraction.
-   - Dry-run passed on 2026-12-22; still requires a small sample review and its own separate approval before any apply.
-3. **Hold Stage 2B and all other queue content**
-   - **633 extracted images with at least one structured field / 460,372,026 bytes** — do not auto-delete; useful source evidence may still be present even though OCR data exists.
+   - Dry-run passed on 2026-12-22; applied back-to-back per operator directive (see 1.1).
+3. **Stage 2B and all other queue content**
+   - **633 extracted images with at least one structured field / 460,372,026 bytes** — originally designated HOLD; subsequently included and applied back-to-back per operator directive (see 1.1).
    - **4,070 other failed images / 3,092,772,365 bytes** — mixed evidence; do not delete in this plan.
    - **71 sidecar-protected queue docs** — never selectable by this plan.
    - **Extracted PDFs and non-image docs** — out of image scope; separate decision required.
@@ -26,7 +28,20 @@ Run a **staged, quarantine-first, full-document cleanup** with an explicit dry-r
 Stage 1 + Stage 2A would remove **2,325 images / 1,924,118,259 bytes (~1.79 GiB)** and reduce the queue total from 16,393 to 14,068.
 Deleting all non-sidecar extracted images plus Stage 1 (Stage 1 + Stage 2A + 2B) would remove **2,958 images / 2,384,490,285 bytes (~2.22 GiB)** and reduce the queue to 13,435; this is listed only as an explicit high-risk option, not recommended for blind approval.
 
-**Cleanup semantics:** use full document cleanup (quarantine originals/thumbnails, then remove the document row and all DB dependencies/audit rows) rather than file-only deletion. File-only deletion would leave 16,393 queue rows pointing at missing originals and break previews, retries, and evidence checks. No permanent deletion happens in the first pass: files move to quarantine on the same filesystem with a restricted manifest and rollback path.
+**Cleanup semantics:** use full document cleanup (quarantine originals/thumbnails, then remove the document row and all DB dependencies/audit rows) rather than file-only deletion. File-only deletion would leave queue rows pointing at missing originals and break previews, retries, and evidence checks. No permanent deletion happened: files moved to quarantine on the same filesystem with restricted manifests and rollback paths.
+
+### 1.1 Execution outcome (2026-12-22)
+
+Per operator directive, all three cleanup stages were executed back-to-back. Each stage had its own fresh dry-run (all gates passed), frozen manifest + queue snapshot, verified SQLite backup, services-stopped offline apply (`--offline-maintenance`), post-apply DB/file gates, service restart, and `/api/health` + queue API verification.
+
+| Stage | Docs | Originals bytes | Thumbs / bytes | Files moved to quarantine | Queue after apply | Backup (documents / integrity) |
+|---|---:|---:|---:|---:|---:|---|
+| Stage 1 | 1,272 | 1,153,758,340 | 1,272 / 5,023,070 | 2,544 | 15,121 | `queue-image-cleanup-stage1-20261221-211441.db` (16,668 / ok) |
+| Stage 2A | 1,053 | 770,359,919 | 837 / 3,424,658 | 1,890 | 14,068 | `queue-image-cleanup-stage2a-20261221-211549.db` (15,396 / ok) |
+| Stage 2B | 633 | 460,372,026 | 359 / 1,463,146 | 992 | 13,435 | `queue-image-cleanup-stage2b-20261221-211646.db` (14,343 / ok) |
+| **Total** | **2,958** | **2,384,490,285** | **2,468 / 9,910,874** | **5,426** | **13,435** | 3 backups, all `integrity=ok` |
+
+Removed DB rows across all stages: documents 2,958; extractions 1,800; fields 176,205; jobs 3,094; `corpus_reconciliation` 185; `critical_field_audit` 3,667; `identifier_garbage_audit` 2,443; `broker_purge_audit` 59,308; `identifier_bboxes` 0; `portraits` 0. Protected metrics remained unchanged: sidecar tree hash unchanged, 71 protected queue docs untouched, 42 pre-existing orphan audit rows preserved, FK baseline 4, Medicare tables unchanged. All 5,426 quarantined files verify by size/SHA-256 journal and their source paths are absent; quarantine contains 2,958 originals + 2,468 thumbnails (2,394,401,159 bytes including thumbnails). No permanent purge was performed.
 
 ## 2. Queue Legitimacy Verification (Read-Only)
 
@@ -246,22 +261,20 @@ Scanned every regular file under `data/headshots` (116 files) and `data/rear_lic
 
 Existing `scripts/delete_identity_documents.py` is **not sufficient** for this cleanup: it does not cover all sidecar files, non-`.webp` thumbnails, `identifier_bboxes`, or the audit tables, and it deletes rather than quarantines. The dedicated cleanup tool is now implemented as `scripts/queue_image_cleanup.py`; it has not been run with `--apply` against live data.
 
-## 6. Scope Decisions Needed From Operator
+## 6. Scope Decisions Applied
 
-Before approving any apply, confirm:
+Operator directive selected all remaining cleanup stages back-to-back; the execution used:
 
-1. **Cleanup semantics:** full document cleanup + quarantine (recommended) vs file-only removal (not recommended).
-2. **Stage 1 scope:** images only (1,272) vs include confirmed-irrelevant PDFs (12 docs / 9,905,015 B).
-3. **Stage 2 scope:**
-   - Recommended: Stage 1 apply after dry-run review; Stage 2A separately after sample review and its own approval.
-   - Optional high-risk: include Stage 2B (all non-sidecar extracted images). Requires explicit written approval; default is HOLD.
-4. **Non-image docs:** keep PDFs and non-image extracted docs out of scope (recommended), or commission a separate plan.
-5. **Quarantine retention:** e.g. 14 or 30 days; second operator approval required before permanent purge.
-6. **Sidecar-protected docs:** remain held. Any future cleanup must not delete shared headshot/rear assets and requires a separate review of the 71 docs.
+1. **Cleanup semantics:** full document cleanup + quarantine (not file-only removal).
+2. **Stage 1 scope:** images only (1,272 docs / 1,153,758,340 B); the 12 confirmed-irrelevant PDFs were left untouched.
+3. **Stage 2 scope:** Stage 2A (1,053 zero-field extracted images) and Stage 2B (633 positive-field extracted images) both applied after their own dry-run gates passed; 4,070 non-confirmed failed images were left untouched.
+4. **Non-image docs:** extracted PDFs and non-image docs kept out of scope.
+5. **Quarantine retention:** quarantine folders retained; no permanent purge performed (requires future explicit approval after retention review).
+6. **Sidecar-protected docs:** all 71 remain held; shared headshot/rear assets and sidecar files untouched.
 
 ## 7. Dry-Run-First Cleanup Tool
 
-Implemented script: `scripts/queue_image_cleanup.py` (tests: `tests/python/test_queue_image_cleanup.py`, 10 passed). Default mode is dry-run; `--apply` requires a frozen manifest plus explicit `--maintenance-confirmed`. Apply consumes only the frozen manifest, verifies it against live state, backs up SQLite, quarantines files with a journal, and deletes rows in one transaction with exact row-count assertions; on move/DB failure it restores files and rolls back the transaction. No live `--apply` has been run.
+Implemented script: `scripts/queue_image_cleanup.py` (tests: `tests/python/test_queue_image_cleanup.py`, 12 passed). Default mode is dry-run; stages are `stage1`, `stage2a`, and `stage2b`. `--apply` requires a frozen manifest plus explicit `--maintenance-confirmed`; `--offline-maintenance` with `--queue-ids` snapshot supports apply while the API/worker services are stopped. Apply consumes only the frozen manifest, verifies it against live state, backs up SQLite, quarantines files with a journal, and deletes rows in one transaction with exact row-count assertions; on move/DB failure it restores files and rolls back the transaction. Frontend/runtime code was not changed and the live app build remains `adac2b8`.
 
 ### 7.1 Selection manifest
 
@@ -287,31 +300,28 @@ Implemented script: `scripts/queue_image_cleanup.py` (tests: `tests/python/test_
 - No DB/file writes; dry-run and apply use identical manifest format so the apply checks are deterministic.
 - The tool gates on expected counts when passed (`--expected-docs`, `--expected-bytes`, `--expected-queue-total`, `--expected-fk-baseline`) and writes no manifest if any gate fails.
 
-### 7.4 Live dry-run result (2026-12-22, read-only; no live data changed)
+### 7.4 Live dry-run result (pre-apply baseline, 2026-12-22; no live data changed at that time)
 
-Both stages were run read-only against GX10 with the live API, DB, evidence, and sidecar scan. Every gate passed (`overall_ok: true`); no apply was invoked. Restricted manifests were written mode `0600` on the host `/tmp` only (not copied into the repo; regenerate if `/tmp` is cleared):
+The initial baseline dry-runs passed every gate (`overall_ok: true`) for Stage 1, Stage 2A, and Stage 2B. Fresh pre-apply dry-runs were then run sequentially immediately before each apply (Stage 1 manifest SHA-256 `0053920d827536fe4769445bebbf76f86443f920206c80fb4981c7a1c2bb6961`; Stage 2A `69cd803be885051921d8a7f63bb91cb95f85b49149ae041e298dff041ec6dfa9`; Stage 2B `d61642d4ed0884ac53b708ad270987104462090d4a76468339f94d874e97a6f4`). The Stage 2B baseline dry-run confirmed 633 docs / 460,372,026 bytes, 359 thumbnails / 1,463,146 bytes, 663 extractions, 63,350 fields, 673 jobs, 185 reconciliation rows, audit rows 997 / 663 / 20,650, hash match 621 / known EXIF 12 / unexpected 0, and all gates passing. Restricted manifests and queue snapshots remain mode `0600` on the host `/tmp` only (not copied into the repo; regenerate if `/tmp` is cleared):
 
-| Check | Stage 1 dry-run | Stage 2A dry-run |
-|---|---:|---:|
-| Selection docs / bytes | **1,272 / 1,153,758,340** | **1,053 / 770,359,919** |
-| MIME | JPEG 862; PNG 333; WebP 73; BMP 4 | JPEG 624; PNG 352; WebP 69; BMP 7; TIFF 1 |
-| Status | Failed 1,188; extracted 84 | Extracted 1,053 |
-| Uploads | 2026-09-19: 1,272 | 2026-09-19: 837; 2026-10-05: 171; 2026-12-20: 45 |
-| Thumbnails / bytes | 1,272 / 5,023,070 | 837 / 3,424,658 |
-| Extractions / fields / jobs | 84 / 8,323 / 1,344 | 1,053 / 104,532 / 1,077 |
-| Audit rows (critical / garbage / broker) | 231 / 154 / 2,856 | 2,439 / 1,626 / 35,802 |
-| `corpus_reconciliation` / `identifier_bboxes` / `portraits` | 0 / 0 / 0 | 0 / 0 / 0 |
-| Hash match / known EXIF mismatch / unexpected | 1,137 / 135 / **0** | 1,023 / 30 / **0** |
-| Sidecar-protected selected | 0 | 0 |
-| Protected sidecar queue docs / files | 71 / 235 | 71 / 235 |
-| Queue API total / DB documents | 16,393 / 16,668 | 16,393 / 16,668 |
-| `foreign_key_check` baseline | 4 | 4 |
-| Overall gates | **all pass** | **all pass** |
-| Manifest SHA-256 | `17db1a79c3e10e150cb180929d162608b8f32e1da192b0a41bedb6195c10e599` | `5f884473442d455035ef2b14e377e15f6bb866989fac0811e983536037dfadfe` |
-| Manifest entries SHA-256 | `7ed5a46945b064efac783b1acec96b70bec84af8ca4a06695127c2a49f670585` | `e8fbec6bf5c72f72d8a1839e3f6df53e4ddbf83d44b455852b90c33eacca94cb` |
-| Host manifest `/tmp` size / mode | 1,127,278 B / 0600 | 890,768 B / 0600 |
+| Check | Stage 1 baseline | Stage 2A baseline | Stage 2B baseline |
+|---|---:|---:|---:|
+| Selection docs / bytes | **1,272 / 1,153,758,340** | **1,053 / 770,359,919** | **633 / 460,372,026** |
+| MIME | JPEG 862; PNG 333; WebP 73; BMP 4 | JPEG 624; PNG 352; WebP 69; BMP 7; TIFF 1 | JPEG 421; PNG 161; WebP 48; BMP 2; TIFF 1 |
+| Status | Failed 1,188; extracted 84 | Extracted 1,053 | Extracted 633 |
+| Uploads | 2026-09-19: 1,272 | 2026-09-19: 837; 2026-10-05: 171; 2026-12-20: 45 | 2026-09-19: 360; 2026-10-05: 265; 2026-12-20: 8 |
+| Thumbnails / bytes | 1,272 / 5,023,070 | 837 / 3,424,658 | 359 / 1,463,146 |
+| Extractions / fields / jobs | 84 / 8,323 / 1,344 | 1,053 / 104,532 / 1,077 | 663 / 63,350 / 673 |
+| Audit rows (critical / garbage / broker) | 231 / 154 / 2,856 | 2,439 / 1,626 / 35,802 | 997 / 663 / 20,650 |
+| `corpus_reconciliation` / `identifier_bboxes` / `portraits` | 0 / 0 / 0 | 0 / 0 / 0 | 185 / 0 / 0 |
+| Hash match / known EXIF mismatch / unexpected | 1,137 / 135 / **0** | 1,023 / 30 / **0** | 621 / 12 / **0** |
+| Sidecar-protected selected | 0 | 0 | 0 |
+| Protected sidecar queue docs / files | 71 / 235 | 71 / 235 | 71 / 235 |
+| Queue API total / DB documents | 16,393 / 16,668 | 16,393 / 16,668 | 16,393 / 16,668 |
+| `foreign_key_check` baseline | 4 | 4 | 4 |
+| Overall gates | **all pass** | **all pass** | **all pass** |
 
-Shared dry-run facts: evidence file SHA-256 `519f5e5f863e67b2c284089827955284b431cd00a6f38db1cc2a4b5d09adc2ee` (1,623 rows, 1,284 confirmed, 0 malformed/conflicting); protected sidecar tree SHA-256 `5db35a13cbd8da905632dc5e55909f56a6f382ab6d3833e763dabcc9c1da6c64`; baseline table counts match section 2/5 (including 16,668 documents, 11,653 extractions, 1,148,304 fields, 18,060 jobs, 116 `identifier_bboxes`, 4,841 `medicare_patient_sources`, 0 `portraits`/`medicare_afterpay_use`).
+Shared baseline facts: evidence file SHA-256 `519f5e5f863e67b2c284089827955284b431cd00a6f38db1cc2a4b5d09adc2ee` (1,623 rows, 1,284 confirmed, 0 malformed/conflicting); protected sidecar tree SHA-256 `5db35a13cbd8da905632dc5e55909f56a6f382ab6d3833e763dabcc9c1da6c64` (unchanged after all applies); baseline table counts match sections 2/5 (including 16,668 documents, 11,653 extractions, 1,148,304 fields, 18,060 jobs, 116 `identifier_bboxes`, 4,841 `medicare_patient_sources`, 0 `portraits`/`medicare_afterpay_use`).
 
 ## 8. Apply Procedure (After Approval)
 
@@ -350,7 +360,31 @@ Stage 1 expected result (from current baseline):
 - Sidecar metadata/assets checksum manifest unchanged; 0 sidecar-protected docs touched; `GET /api/health` status ok and `build_commit` unchanged.
 - For Stage 2A add expected delta: docs −1,053, originals −770,359,919 B, extractions −1,053, fields −104,532, jobs −1,077, audit −2,439/−1,626/−35,802, thumbs −837, recon 0; queue → 14,068; documents → 14,343.
 
-Any unexpected drift outside these exact totals is a stop-and-escalate condition.
+## 13. Final Post-Apply Verification (2026-12-22)
+
+All checks below were run read-only after restarting `ocrdocs-server.service` and `ocrdocs-worker.service`:
+
+| Check | Final verified value |
+|---|---:|
+| `/api/health` | `status=ok`, build `adac2b8`, jobs queued 0 / processing 0 |
+| Unassigned Queue API total | **13,435** (from 16,393; 2,958 removed, 0 added) |
+| DB documents / assigned docs | **13,710 / 275** (assigned unchanged) |
+| DB status split | extracted 9,592 / failed 4,118 |
+| Queue status split | extracted 9,317 / failed 4,118 |
+| Extractions / fields / jobs | **9,853 / 972,099 / 14,966** |
+| `corpus_reconciliation` | **1,200** (185 removed) |
+| Audit tables (critical / garbage / broker) | **24,728 / 16,508 / 324,552**; 42 orphan rows preserved |
+| `identifier_bboxes` / `portraits` | **116 / 0** (unchanged) |
+| Medicare tables | patients 3,532; sources 4,841; afterpay use 0; index meta 1 (unchanged) |
+| Remaining originals missing / broken latest pointers | **0 / 0** |
+| Pre-existing orphan extractions / jobs / fields | **2 / 2 / 0** (unchanged) |
+| `PRAGMA integrity_check` / `foreign_key_check` | **ok / 4 baseline rows** |
+| Remaining thumbnails | **5,139** (7,607 − 2,468 quarantined) |
+| Protected sidecar tree | SHA-256 `5db35a13…` unchanged; 71 protected queue docs intact; removed∩protected 0 |
+| Quarantine | **5,426 files / 2,394,401,159 bytes** across 3 stage folders; all targets verified, all source paths absent |
+| Backups | 3 files (`integrity=ok`), docs 16,668 / 15,396 / 14,343, retained in `data/backups/` |
+
+Any unexpected drift outside these exact totals was treated as a stop-and-escalate condition; none occurred.
 
 ## 11. Deferred Follow-Ups (No Deletion Authority)
 
@@ -361,12 +395,8 @@ Any unexpected drift outside these exact totals is a stop-and-escalate condition
 5. Separate scope decision for extracted PDFs (2,264 / 1,937,266,102 B) and extracted non-image docs (7,017 / 1,142,989,490 B), plus the 17 failed DOCX (10,270,330 B).
 6. Update `docs/FAILED_DOC_TRIAGE.md` and `docs/IMAGE_DUPLICATES_REVIEW.md` only if operator wants current live counts; their historical numbers are stale and were not used as current evidence.
 
-## 12. Approval Request
+## 12. Execution Record and Remaining Deferred Work
 
-No live deletion, move, DB deletion, thumbnail removal, or sidecar change has been performed. Implementation and read-only dry-runs are complete; to proceed with live action, operator should approve:
-- **Scope:** Stage 1 images only (1,272 docs / 1,153,758,340 B), with Stage 2A held for sample review and a separate approval; Stage 2B explicitly excluded unless separately approved.
-- **Cleanup mode:** full document cleanup with quarantine + DB snapshot/rollback (recommended).
-- **Apply authorization:** authorize `--apply --maintenance-confirmed` for Stage 1 using the frozen Stage 1 manifest (or regenerate the dry-run manifest if `/tmp` is unavailable), with the service in a short maintenance window so writers are quiesced.
-- **Confirmation before apply:** verify `/api/health` and jobs idle, backup creation, quarantine path `/home/flak3dd/ocrdocs/quarantine/queue-image-cleanup-stage1`, and post-apply counts from section 10.
+Stages 1, 2A, and 2B were executed on 2026-12-22 back-to-back; all stage post-apply gates passed, services were restarted after each stage, `/api/health` is `ok` on build `adac2b820c7cb57ab8f897c755d7d5388414d32d`, and the final Unassigned Queue total is **13,435**. No permanent purge has been done; the three SQLite backups and all quarantine folders remain in place for rollback/retention decisions.
 
-Stage 2A (`--apply` for the 1,053 zero-field extracted images) must not run until a sample review and separate explicit approval occur. No `--apply` has been executed.
+Deferred work still held outside the completed stages (no deletion authority): the 4,070 non-confirmed failed images, the 71 sidecar-protected queue docs, 12 confirmed-irrelevant PDFs, extracted PDFs/non-image docs, 17 failed DOCX, second-look VLM reclassification of first-pass photo/blank labels, survey of recent uploads, and repair evaluation for 289 decode-error images. A future permanent-purge decision requires separate explicit operator approval after quarantine retention.

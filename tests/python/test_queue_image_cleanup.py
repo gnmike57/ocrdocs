@@ -177,6 +177,7 @@ def build_corpus(tmp_path: Path, *, protect_s1=False, upload_date="2026-09-19T00
     _write(data_root / "thumbs" / f"{DOC_S2A}.png", b"thumb-s2a-png")
     _write(data_root / "thumbs" / f"{DOC_S2A_SIDECAR}.webp", b"thumb-side")
     _write(data_root / "thumbs" / f"{DOC_S2A_BACKUP}.webp", b"thumb-backup")
+    _write(data_root / "thumbs" / f"{DOC_S2B}.webp", b"thumb-s2b-webp")
     _write(data_root / "thumbs" / f"{DOC_ASSIGNED}.webp", b"thumb-assigned")
 
     # Sidecars: active JSONL references one zero-field doc; a backup file references
@@ -299,6 +300,21 @@ def test_dry_run_stage2a_selects_zero_field_extracted_images_and_excludes_sideca
     assert report["selection"]["deps"]["critical_field_audit"] == 1
     assert report["selection"]["thumbs"] == 1
     assert report["protected"]["sidecar_docs_in_queue"] == 2
+
+
+def test_dry_run_stage2b_selects_positive_field_extracted_images_and_excludes_sidecar(tmp_path):
+    corpus = build_corpus(tmp_path)
+    res = run_cli(base_args(corpus, "stage2b") + ["--expected-docs", "1"])
+    assert res.returncode == 0, res.stdout + res.stderr
+    report = json.loads(res.stdout)
+    assert report["overall_ok"] is True
+    assert report["selection"]["docs"] == 1
+    assert report["selection"]["statuses"] == {"extracted": 1}
+    assert report["selection"]["mimes"] == {"image/jpeg": 1}
+    assert report["selection"]["deps"]["extractions"] == 1
+    assert report["selection"]["deps"]["fields"] == 1
+    assert report["selection"]["thumbs"] == 1
+    assert report["gates"]["sidecar_protected_zero"]["ok"] is True
 
 
 def test_dry_run_fails_closed_on_protected_sidecar_in_stage1(tmp_path):
@@ -473,6 +489,37 @@ def test_apply_dry_run_manifest_then_apply_quarantines_and_deletes_exact_rows(tm
     # Sidecars untouched.
     assert (corpus["data_root"] / "headshots" / "index.jsonl").exists()
     assert (corpus["data_root"] / "headshots" / "index.jsonl.bak").exists()
+
+
+def test_offline_apply_uses_queue_snapshot_without_api(tmp_path, api_server):
+    corpus = build_corpus(tmp_path)
+    manifest = tmp_path / "offline.manifest.jsonl"
+    snapshot = tmp_path / "queue_snapshot.json"
+    dry = run_cli(base_args(corpus, "stage1") + [
+        "--api-base", api_server,
+        "--manifest-out", str(manifest),
+        "--queue-ids-out", str(snapshot),
+        "--quarantine-dir", str(tmp_path / "q-offline"),
+    ])
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    dry_report = json.loads(dry.stdout)
+    assert dry_report["overall_ok"] is True
+    assert snapshot.exists()
+    if sys.platform != "win32":
+        assert oct(snapshot.stat().st_mode & 0o777) == "0o600"
+    # Shut the API fixture down: offline apply must not call it.
+    res = run_cli([
+        "--apply", "--maintenance-confirmed", "--offline-maintenance", "--stage", "stage1",
+        "--manifest", str(manifest), "--queue-ids", str(snapshot),
+        "--api-base", "http://127.0.0.1:1",
+    ])
+    assert res.returncode == 0, res.stdout + res.stderr
+    report = json.loads(res.stdout)
+    assert report["overall_ok"] is True
+    assert report["applied"]["offline_maintenance"] is True
+    assert report["applied"]["queue_source"] == "offline_snapshot"
+    assert report["applied"]["documents"] == 2
+    assert not corpus["paths"]["s1_fail"].exists()
 
 
 def test_apply_refuses_when_live_state_changed_after_dry_run(tmp_path, api_server):
