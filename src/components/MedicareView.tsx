@@ -144,14 +144,24 @@ function monthsUntil(iso: string): number | null {
   return monthsUntilExpiry(iso);
 }
 
+/** Friendly Australian date display: API keeps ISO YYYY-MM-DD, the UI shows DD/MM/YYYY. */
+function displayDob(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : iso || '—';
+}
+
+function expiryMonthsLabel(m: number): string {
+  return m < 0 ? `expired ${Math.abs(m)}mo ago` : m === 0 ? 'this month' : `in ${m}mo`;
+}
+
 function ExpiryCell({ row }: { row: MedicarePatient }) {
   // OWNER RULE: the expiry is only ever MM/YY or MM/YYYY inside 09/2026..09/2031. The
   // importer has already cleared anything else, and displayExpiry re-checks defensively,
-  // so a rejected value can never reach the screen -- not even as a raw fallback.
+  // so a rejected value can never reach the screen -- not even as a raw tooltip.
   const display = displayExpiry(row.expiry_best_date);
   if (!display) {
     return (
-      <span className="text-slate-600" title="No expiry outside the accepted 09/2026 - 09/2031 window">
+      <span className="text-slate-600" title="No expiry inside the accepted 09/2026 - 09/2031 window">
         —
       </span>
     );
@@ -162,12 +172,10 @@ function ExpiryCell({ row }: { row: MedicarePatient }) {
   const m = monthsUntil(row.expiry_best_date);
   const tone = m === null ? 'text-slate-400' : m < 0 ? 'text-rose-400' : m <= 3 ? 'text-amber-300' : 'text-slate-300';
   return (
-    <span className={tone} title={`${row.expiry_best_word || 'expiry'} (${row.expiry_best_precision})`}>
+    <span className={tone} title={`Valid expiry ${display} (accepted 09/2026 - 09/2031)`}>
       {display}
       {m !== null && (
-        <span className="ml-1.5 text-[10px] opacity-70">
-          {m < 0 ? `${Math.abs(m)}mo ago` : m === 0 ? 'this mo' : `${m}mo`}
-        </span>
+        <span className="text-[10px] opacity-70">{' · '}{expiryMonthsLabel(m)}</span>
       )}
     </span>
   );
@@ -390,7 +398,10 @@ export const MedicareView: React.FC = () => {
                     </span>
                   )}
                 </div>
-                <h1 className="text-xl sm:text-2xl font-bold tracking-wide text-slate-100 font-mono flex items-center gap-2 break-words">
+                <h1
+                  data-testid="medicare-detail-name"
+                  className="text-xl sm:text-2xl font-bold tracking-wide text-slate-100 font-mono flex items-center gap-2 break-words"
+                >
                   <UserRound className="w-5 h-5 sm:w-6 sm:h-6 text-matrix-400 shrink-0" />
                   <NameCell row={selected} />
                 </h1>
@@ -430,7 +441,7 @@ export const MedicareView: React.FC = () => {
                   </div>
                   <div className="min-w-0">
                     <div className="text-[9px] uppercase tracking-widest text-slate-500">DOB</div>
-                    <div className="text-slate-200">{selected.dob_iso || '—'}</div>
+                    <div className="text-slate-200">{displayDob(selected.dob_iso)}</div>
                   </div>
                   <div className="min-w-0">
                     <div className="text-[9px] uppercase tracking-widest text-slate-500">Medicare</div>
@@ -446,7 +457,7 @@ export const MedicareView: React.FC = () => {
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-5 border-t border-matrix-500/10">
               <StatCard label="Medicare" value={selected.medicare_number || '—'} tone="cyan" />
-              <StatCard label="DOB" value={selected.dob_iso || '—'} />
+              <StatCard label="DOB" value={displayDob(selected.dob_iso)} />
               <StatCard label="Sex" value={selected.sex || '—'} />
               <StatCard label="Records" value={selected.record_count} />
             </div>
@@ -471,8 +482,16 @@ export const MedicareView: React.FC = () => {
                 {/* Only an in-window MM/YYYY value is shown. A rejected detection is not
                     rendered raw, per the owner's rule. */}
                 <DetailRow label="Best date" value={displayExpiry(selected.expiry_best_date) || '—'} mono />
+                <DetailRow
+                  label="Status"
+                  value={(() => {
+                    const m = displayExpiry(selected.expiry_best_date) ? monthsUntil(selected.expiry_best_date) : null;
+                    return m === null ? '—' : expiryMonthsLabel(m);
+                  })()}
+                />
                 <DetailRow label="Precision" value={selected.expiry_best_precision || '—'} />
-                <DetailRow label="All tokens" value={selected.expiry_tokens || '—'} />
+                {/* Raw expiry tokens are deliberately NOT rendered: rejected detections are
+                    cleared by the owner's rule and must never be displayed. */}
               </DetailBlock>
 
               <DetailBlock title="Address">
@@ -540,10 +559,10 @@ export const MedicareView: React.FC = () => {
               Medicare Index
             </h1>
             <p className="text-[11px] sm:text-sm text-slate-400 mt-2 max-w-3xl font-mono leading-relaxed">
-              Only patients that carry <span className="text-cyan-300">all of a Medicare number, a DOB and a full name</span>{' '}
-              are listed; incomplete archive rows are excluded. Patients with a correlated{' '}
-              <span className="text-cyan-300">expiry</span> are featured first (soonest expiry first) with their name and
-              DOB shown alongside, and patients without an expiry are listed last. Only an{' '}
+              Only patients that carry <span className="text-cyan-300">all of a Medicare number, a DOB and a real full name</span>{' '}
+              are listed; form-label artifacts are stripped from names and incomplete or label-only rows are excluded. Patients
+              with a correlated <span className="text-cyan-300">expiry</span> are featured first (soonest expiry first) with
+              their name and DOB shown alongside, and patients without an expiry are listed last. Only an{' '}
               <span className="text-cyan-300">MM/YY or MM/YYYY</span> date between{' '}
               <span className="text-cyan-300">09/2026 and 09/2031</span> is accepted; every other detected expiry is
               cleared as incorrect — the rejected count is shown above, the values are not.
@@ -827,7 +846,7 @@ export const MedicareView: React.FC = () => {
                     </div>
                   </td>
                   <td className="px-2.5 py-2 text-xs font-mono text-slate-300 whitespace-nowrap">
-                    {row.dob_iso || '—'}
+                    {displayDob(row.dob_iso)}
                   </td>
                   <td className="px-2.5 py-2 text-xs font-mono text-slate-400">{row.sex || '—'}</td>
                   <td className="px-2.5 py-2 text-xs font-mono whitespace-nowrap">

@@ -27,6 +27,12 @@ import {
   isExpiredMonth,
   type ExpiryCensus,
 } from '../../src/utils/medicareExpiry';
+import { cleanMedicareName } from '../../src/utils/medicareName';
+import {
+  cleanMedicareAddress,
+  cleanMedicareFreeText,
+  parseMedicareAddressLocation,
+} from '../../src/utils/medicareFields';
 
 const DEFAULT_INDEX_PATH = 'data/medicare_index.json';
 
@@ -39,7 +45,7 @@ const DEFAULT_INDEX_PATH = 'data/medicare_index.json';
  * database would keep serving values the current code would reject. That happened once:
  * tightening the expiry window produced no change on screen until this was noticed.
  */
-const MEDICARE_IMPORT_RULE_VERSION = 2;
+const MEDICARE_IMPORT_RULE_VERSION = 6;
 
 export interface MedicareIndexRow {
   patient_id: string;
@@ -321,16 +327,53 @@ export function syncMedicareIndex(db: DatabaseType): { loaded: boolean; rows: nu
       const rawExpiry = r.expiry_best_date ?? '';
       const storedExpiry = canonicalExpiry(rawExpiry);
       const hasExpiry = storedExpiry ? 1 : 0;
+      // OWNER FIX: the upstream `full_name` often concatenated form labels ("Title Mr
+      // First Name Joel", "Mother Parent DOB", "Pauline PATIENT Winstanley"), and the
+      // upstream `name_status = 'ok'` was unreliable. Clean the name here, require a
+      // real full name (>= 2 name tokens), store the cleaned values and let the
+      // completeness filter exclude rows without one.
+      const cleanedName = cleanMedicareName(r.full_name, r.title, r.name_status);
+      const cleanFullName = cleanedName.valid ? cleanedName.displayName : '';
+      const cleanTitle = cleanedName.valid ? cleanedName.title : '';
+      const cleanSurname = cleanedName.valid ? cleanedName.surname : '';
+      const cleanGiven = cleanedName.valid ? cleanedName.givenName : '';
+      const cleanMiddle = cleanedName.valid ? cleanedName.middleNames : '';
+      const cleanAddress = cleanMedicareAddress(r.address_full);
+      const parsedLocation = parseMedicareAddressLocation(cleanAddress);
+      const cleanSuburb = String(r.suburb ?? '').trim() || parsedLocation.suburb || '';
+      const cleanState = String(r.state ?? '').trim() || parsedLocation.state || '';
+      const cleanPostcode = String(r.postcode ?? '').trim() || parsedLocation.postcode || '';
+      const cleanReferrer = cleanMedicareFreeText(r.referrer);
+      const cleanTests = cleanMedicareFreeText(r.tests);
+      const cleanDiagnoses = cleanMedicareFreeText(r.diagnoses);
+      const searchRow = {
+        ...r,
+        full_name: cleanFullName,
+        name_display: cleanFullName,
+        name_status: cleanedName.status,
+        title: cleanTitle,
+        surname: cleanSurname,
+        given_name: cleanGiven,
+        middle_names: cleanMiddle,
+        address_full: cleanAddress,
+        suburb: cleanSuburb,
+        state: cleanState,
+        postcode: cleanPostcode,
+        referrer: cleanReferrer,
+        tests: cleanTests,
+        diagnoses: cleanDiagnoses,
+        expiry_best_date: storedExpiry,
+      };
       insertPatient.run({
         patient_id: r.patient_id,
-        full_name: r.full_name ?? '',
-        name_display: r.name_display ?? '',
-        name_status: r.name_status ?? 'ok',
+        full_name: cleanFullName,
+        name_display: cleanFullName,
+        name_status: cleanedName.status,
         name_flags: r.name_flags ?? '',
-        title: r.title ?? '',
-        surname: r.surname ?? '',
-        given_name: r.given_name ?? '',
-        middle_names: r.middle_names ?? '',
+        title: cleanTitle,
+        surname: cleanSurname,
+        given_name: cleanGiven,
+        middle_names: cleanMiddle,
         dob_iso: r.dob_iso ?? '',
         sex: r.sex ?? '',
         medicare_number: r.medicare_number ?? '',
@@ -340,13 +383,13 @@ export function syncMedicareIndex(db: DatabaseType): { loaded: boolean; rows: nu
         mrn: r.mrn ?? '',
         phone: r.phone ?? '',
         email: r.email ?? '',
-        address_full: r.address_full ?? '',
-        suburb: r.suburb ?? '',
-        state: r.state ?? '',
-        postcode: r.postcode ?? '',
-        referrer: r.referrer ?? '',
-        tests: r.tests ?? '',
-        diagnoses: r.diagnoses ?? '',
+        address_full: cleanAddress,
+        suburb: cleanSuburb,
+        state: cleanState,
+        postcode: cleanPostcode,
+        referrer: cleanReferrer,
+        tests: cleanTests,
+        diagnoses: cleanDiagnoses,
         expiry_tokens: r.expiry_tokens ?? '',
         expiry_best_word: r.expiry_best_word ?? '',
         expiry_best_date: storedExpiry,
@@ -358,11 +401,11 @@ export function syncMedicareIndex(db: DatabaseType): { loaded: boolean; rows: nu
         doc_dates_range: r.doc_dates_range ?? '',
         source_files: r.source_files ?? '',
         needs_review: asInt(r.needs_review, 0),
-        name_suspect: asInt(r.name_suspect, 0),
+        name_suspect: cleanedName.valid ? 0 : asInt(r.name_suspect, 0),
         completeness: asInt(r.completeness, 0),
-        // Index the canonical (rule-checked) expiry, not the raw one, so a rejected value
-        // can never be found by searching for it.
-        search_blob: searchBlob({ ...r, expiry_best_date: storedExpiry }),
+        // Index the canonical (rule-checked) expiry and the CLEANED name fields, so a
+        // rejected expiry or concatenated label artifact can never be found by search.
+        search_blob: searchBlob(searchRow),
       });
       for (const src of splitSources(r.source_files ?? '')) {
         insertSource.run(r.patient_id, src);

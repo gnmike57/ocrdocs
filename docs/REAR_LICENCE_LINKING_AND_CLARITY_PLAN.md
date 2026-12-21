@@ -1,9 +1,11 @@
 # Rear-licence linking and clarity follow-ups — comprehensive plan
 
 **Status:** implemented and deployed on the GX10, 2026-12-21.
-Final code build `587ec7f` (the docs-only commit on top is the deployed tip,
-code-identical) adds automatic server-persisted identifier bboxes on top of
-`03c22b3`; it carries rear evidence/linking (expiry + MM-YY/month-year ladder,
+Final rear/clarity code build `587ec7f` (the docs-only commit on top is the
+deployed tip, code-identical) adds automatic server-persisted identifier bboxes
+on top of `03c22b3`; the Medicare tab was later cleaned further at `a142cb1`
+(see `docs/MEDICARE_TAB_FIXES.md`). It carries rear evidence/linking (expiry +
+MM-YY/month-year ladder,
 local-VLM sidecar evidence: 67 rows `expiryMonth/Year`, 61 rear rows placed on
 30 profiles, 9 unassigned), docx media preview, sticky strip/collapsible
 groups/breakdown cap/lightbox rotate, **Compare / crop** side-by-side view,

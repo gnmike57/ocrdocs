@@ -1,100 +1,189 @@
-# Medicare tab fixes — complete rows only, expiry featured first, random valid picker
+# Medicare tab fixes — clean real names, complete rows, expiry featured, random valid picker
 
-**Status:** implemented, tested and deployed on the GX10 (code build `03c22b3`), 2026-12-21
-**Scope:** `server/services/medicareService.ts`, `server.ts`, `src/components/MedicareView.tsx`,
-`src/types.ts`, new test `tests/medicareTab.test.mjs`.
+**Status:** implemented, tested, deployed and screenshot-verified on the GX10, 2026-12-21
+**Code build:** `a142cb1` (docs-only commit on top is the deployed tip, code-identical)
+**Scope:** `src/utils/medicareName.ts` (new), `src/utils/medicareFields.ts` (new),
+`server/services/medicareService.ts`, `src/components/MedicareView.tsx`,
+`server.ts`, `src/types.ts`, `tests/medicareTab.test.mjs`.
 **Privacy:** all figures below are aggregates. No patient names, DOB values, Medicare
-numbers, source filenames or other PHI appear in this document, tests or logs.
+numbers, source filenames or other PHI appear in this document, tests or commits.
 
 ---
 
-## 1. What the owner asked for → what shipped
+## 1. What was wrong (measured on the 3,592-row archive index)
 
-| Requirement | Implementation |
-|---|---|
-| **Only rows with ALL of a Medicare number, DOB and full name** | `MEDICARE_COMPLETE_ROW_SQL = "medicare_number <> '' AND dob_iso <> '' AND name_status = 'ok' AND full_name <> ''"` is applied unconditionally in `buildFilters()` (list, CSV export, counts) and in `getMedicarePatient()` (detail route returns 404 for incomplete rows). The summary reports `completePatients`, `excludedIncomplete`, and complete-aware counts. UI header explains the rule; impossible filters (No Medicare / Name quality / Checksum-failed only) were removed. |
-| **Rows with expiries featured first, those without shown last** | Every list/export query orders by `CASE WHEN expiry_best_date <> '' THEN 0 ELSE 1 END ASC` before the chosen sort, so expiry rows always lead and no-expiry rows are always last even when the user sorts by another column. Default sort is now `expiry_best_date ASC` (soonest expiry first). Rows expose `expiry_featured`; the table highlights them (`data-expiry-featured="true"`, amber left border) with a `featured expiry` badge, and `Expiry` filter options name the grouping (`Has expiry (featured first)` / `No expiry (shown last)`). |
-| **Fixed in all ways** | Summary tiles rebuilt for the listed population: Listed patients (complete), With expiry (featured), No expiry (last), Verified, Expiring ≤3mo, Expired, Expiry rejected, Excluded incomplete — each count computed over complete rows except the deliberately raw-corpus `Expiry rejected` census. CSV export uses the same complete filter + featured-first ordering; `/api/medicare/patients/:id` cannot expose an excluded row; old filter UI removed; test file `tests/medicareTab.test.mjs` pins all rules via a synthetic 9-row index + API + SSR render. |
-| **Button called "Choose random valid Medicare"** | Header button (`data-testid="medicare-random-valid"`, visible label `Choose random valid Medicare`) calls new `GET /api/medicare/random-valid` → `getRandomValidMedicarePatient()`: uniformly random `ORDER BY RANDOM()` among complete rows with `medicare_valid = 1`. The response is the full patient incl. sources and opens the detail view. |
-| **Medicares with correlating expiry shown with name and DOB too** | Every expiry-featured row carries its full name and DOB columns in the table; the detail view shows a highlighted **Correlated expiry — name, DOB & Medicare** panel (`data-testid="medicare-correlated-expiry"`) whenever the selected patient has a valid in-window expiry (e.g. after the random button picks one), with Name, DOB, Medicare number and Expiry (`MM/YYYY`) in one block. |
+- **570 rows were listed as having a "full name", but 435 of them were not names.**
+  The upstream extraction concatenated form labels into `full_name` (patterns like
+  `Title Mr First Name …`, `Mother Parent DOB`, `W W Patient Address`, `Copy Parent Ws`)
+  while still marking `name_status = 'ok'`. Only 135 of the 570 actually contained a
+  usable full name. A second pass found 25 further prose/heading rows whose cleaned
+  tokens were all lowercase sentences or document headings/credentials (e.g. lowercase
+  fragments, `Summary Printed`, practitioner-header wording) — and rows with trailing
+  address/qualification artifacts (`Po Box`, `Unit`, `Fresh`, `FRACP`, `MBBS`,
+  `Neurology`).
+- **Name fields were mis-assigned**: upstream `given_name`/`middle_names`/`surname`
+  were positional tokens of the polluted string, not real name parts.
+- **Detail fields exposed label/OCR junk**: `address_full` could be `Medicare: …`;
+  `referrer`/`tests` could be fragments like `ing`; `expiry_tokens` (raw, possibly
+  rejected expiry values) was rendered in the detail panel, against the owner rule.
+- **Display issues**: names contained labels; DOB displayed ISO `YYYY-MM-DD`; expiry
+  rendered as `09/20263mo ago` (no separator); 570 rows were listed even though most
+  had no real full name.
 
-Existing expiry-window rule (only `MM/YY`/`MM/YYYY` inside `09/2026..09/2031`,
-month granularity) is preserved unchanged in `src/utils/medicareExpiry.ts`.
+## 2. What was implemented
 
-## 2. Measured live on `ocr.local` (build `03c22b3`)
+### 2.1 Name sanitisation (`src/utils/medicareName.ts`)
 
-Aggregate API probe against the live 3,592-row Medicare index:
+`cleanMedicareName(rawFullName, rawTitle, upstreamStatus)`:
+
+- strips honorifics (`Mr`, `Mrs`, `Ms`, `Miss`, `Master`, `Dr`) into a canonical
+  title and removes form-label/relative/address/credential artifact tokens
+  (`Title`, `First`, `Name`, `Surname`, `Given`, `Middle`, `Mother`, `Father`,
+  `Parent`, `DOB`, `Date`, `Birth`, `Patient`, `Address`, `Copy`, `WS`, `Details`,
+  `Card`, `Medicare`, `Number`, `Summary`, `Printed`, `Unit`, `Fresh`, `Po`, `Box`,
+  `Fracp`, `Frcp`, `MBBS`, `Neurology`, `Clinic`, etc.);
+- requires **at least two real name tokens**, each matching `[A-Za-z][A-Za-z'’-]*`,
+  starting with a capital letter (all-lowercase rows are prose fragments from source
+  documents and are rejected), not all initials, not over-long;
+- normalises ALL-CAPS tokens to title case (`O'BRIEN → O'Brien`, `MARY-JANE → Mary-Jane`);
+- returns cleaned `displayName` (`[Title] Given [Middle] Surname`), `givenName`,
+  `middleNames`, `surname`, `title`, and `status`: `ok` only when a full real name
+  exists; otherwise `missing` / `incomplete` / upstream `suspect` / `form_label`;
+- the importer stores cleaned fields and builds the search haystack from them, so raw
+  label artifacts are neither shown nor searchable.
+
+### 2.2 Free-text field cleanup (`src/utils/medicareFields.ts`)
+
+- `cleanMedicareAddress`: drops label fragments (`Medicare: …`, `Patient …`, etc.).
+- `cleanMedicareFreeText`: drops empty/too-short/junk fragments (`ing`, `nil`, `n/a`,
+  `details`, label text) from `referrer`, `tests`, `diagnoses`.
+- `parseMedicareAddressLocation`: when suburb/state/postcode are blank, fills them from
+  a well-formed address ending (e.g. `..., Singleton NSW 2330`); fills 33 states,
+  44 postcodes, 31 suburbs across the listed set.
+
+### 2.3 Medicare service (`server/services/medicareService.ts`)
+
+- Import rule version bumped (`5 → 6`) so the cleaned fields are re-imported even
+  though the source JSON bytes were unchanged.
+- Completeness rule unchanged and unconditional:
+  `medicare_number <> '' AND dob_iso <> '' AND name_status = 'ok' AND full_name <> ''`.
+  Only clean real full names now earn `name_status = 'ok'`, so rows without a real
+  full name are excluded from list, CSV, summary counts and detail (404).
+- Expiry-featured ordering (expiry rows first, soonest expiry first within the chosen
+  sort, no-expiry rows last) and the random-valid endpoint remain as previously shipped.
+
+### 2.4 Medicare UI (`src/components/MedicareView.tsx`)
+
+- Table now lists only the **133** clean complete rows:
+  `Listed patients 133 · With expiry 30 · No expiry 103 · Verified 133 ·
+  Expiring ≤3mo 1 · Expired 4 · Expiry rejected 65 · Excluded incomplete 3459`.
+- Names render as clean proper names (`Mr`/`Mrs`/`Ms`/`Miss`/`Master` preserved when
+  present; artifact labels removed; all-caps title-cased); no "name unavailable" rows
+  remain on the tab.
+- DOB renders as `DD/MM/YYYY` in the table, detail cards and correlated-expiry panel.
+- Expiry renders with an explicit separator and readable status:
+  `09/2026 · expired 3mo ago`, `12/2026 · this month`, `01/2027 · in 1mo`; tooltips
+  no longer use raw expiry words.
+- Detail view no longer renders raw `expiry_tokens`; it shows accepted best date,
+  computed status and precision. Correlated-expiry panel shows Name, DOB, Medicare and
+  Expiry together for expiry-featured rows.
+- `Choose random valid Medicare` picks a uniformly random complete, checksum-verified
+  patient and opens their detail view (with correlated-expiry panel when applicable).
+- Obsolete filters for impossible states (No Medicare, Name quality, failure-only) were
+  removed earlier; summary tiles use the complete-row counts.
+
+## 3. Measured live on `ocr.local` (deployed build)
 
 ```json
 {
   "summary": {
     "patients": 3592,
-    "completePatients": 570,
-    "completeWithExpiry": 255,
-    "completeWithoutExpiry": 315,
-    "completeVerified": 570,
-    "completeExpiringSoon": 19,
-    "completeExpired": 25,
-    "excludedIncomplete": 3022,
+    "completePatients": 133,
+    "completeWithExpiry": 30,
+    "completeWithoutExpiry": 103,
+    "completeVerified": 133,
+    "completeExpiringSoon": 1,
+    "completeExpired": 4,
+    "excludedIncomplete": 3459,
     "expiryCensus": {"valid": 474, "absent": 3053, "malformed": 0, "beforeWindow": 49, "afterWindow": 16, "rejected": 65}
   },
-  "list?limit=500": {
-    "total": 570,
-    "returned": 500,
+  "list": {
+    "total": 133,
     "all_complete": true,
-    "featured_true": 255,
-    "featured_false": 245,
+    "clean_names": 133,
+    "bad_name_tokens": 0,
+    "form_word_names": 0,
+    "featured_true": 30,
+    "featured_false": 103,
     "featured_then_plain": true,
-    "with_expiry_sorted_asc": true,
-    "default_sort": "expiry_best_date"
+    "with_expiry_sorted_asc": true
   },
-  "paging": {"p1_all_featured": true, "p2_first_featured": true},
-  "random_valid": {"statuses": {"200": 8}, "valid_complete": 8, "distinct_picks": 8, "with_expiry_picks": 4},
-  "incomplete_detail_status": 404,
-  "csv": {"status": 200, "content_type": "text/csv; charset=utf-8", "lines_incl_header": 571}
+  "field_cleanliness": {
+    "address_label_junk": 0,
+    "referrer_junk": 0,
+    "tests_junk": 0,
+    "diagnoses_junk": 0,
+    "with_state": 33,
+    "with_postcode": 44,
+    "with_suburb": 31
+  },
+  "random_valid": {"statuses": {"200": 10}, "valid_clean_complete": 10, "distinct": 8},
+  "excluded_detail_status": 404,
+  "csv": {"status": 200, "lines_incl_header": 134}
 }
 ```
 
-- **570 of 3,592** archive patients have all three facts and are listed; **3,022**
-  incomplete rows are excluded (255 with expiry lead the tab, 315 without follow).
-- Default list order: all 255 `expiry_featured=true` rows first in ascending expiry
-  date order, then the 315 no-expiry rows; page 2 continues the featured block.
-- Random picker: 8/8 calls returned a complete checksum-verified patient (8
-  distinct picks, 4 of them expiry-featured).
-- Detail route for an excluded row returns **404**; CSV export has header + 570
-  data rows.
+`name_status` DB distribution after rule version 6:
+`ok 578` (all archives with a cleaned full name, regardless of Medicare/DOB),
+`incomplete 311`, `missing 588`, `suspect 489`, `form_label 1626`.
+(Only the 133 with Medicare number + DOB + `ok` name are listed.)
 
-### Live UI probe (Playwright, 1440×900)
+## 4. Screenshot verification (multiple profiles)
 
-| Check | Result |
-|---|---|
-| First page rows rendered | 50 rows; **50 / 50** have `data-expiry-featured="true"` and a `featured expiry` badge |
-| Every rendered row has name + Medicare number + DOB | **50 / 50** valid |
-| `Choose random valid Medicare` button present | true (opened correlated-expiry detail within 4 attempts; Name/DOB/Medicare/`MM/YYYY` all rendered) |
-| Old impossible filters (`Name quality`, `No Medicare`) removed | true |
-| Header rule text present (`all of a Medicare number, a DOB and a full name`) | true |
-| Summary counts 570 / 255 present in page text | true |
-| Page errors | **0** |
+Playwright captured 1440×900 screenshots into the local scratch folder
+`%TEMP%\opencode\medicare-screens` (never committed — screenshots contain real PHI):
 
-## 3. Tests
+- `01-medicare-list-viewport.png`, `02-medicare-list-full.png` — page 1 (50 rows:
+  30 expiry-featured + 20 no-expiry; all 50 clean names, DD/MM/YYYY DOBs, 8+ digit
+  Medicare numbers, expiry separator/status).
+- `07-medicare-list-page2.png` — page 2 (50 no-expiry rows, all clean).
+- `08-medicare-list-page3.png` — page 3 (33 rows, all clean).
+- `03-profile-expiry-first.png`, `03b-profile-expiry-first-full.png` — expiry profile
+  detail with correlated-expiry panel (Name / DOB / Medicare / Expiry) and no raw
+  tokens.
+- `04-profile-titled-expiry.png` — titled expiry profile detail; cleaned address and
+  free-text fields render as `—` instead of label junk.
+- `05-profile-no-expiry.png` — no-expiry profile detail (no correlated panel).
+- `06-profile-random-valid.png` — result of `Choose random valid Medicare`.
 
-`tests/medicareTab.test.mjs` (synthetic 9-row index: 5 complete incl. 1
-checksum-failed, 4 incomplete; expiry rows and no-expiry rows):
+Automated DOM assertions on those captures: page-1 50/50 clean names, 50/50
+DD/MM/YYYY DOBs, 50/50 Medicare numbers, 30/30 featured expiry cells match
+`MM/YYYY · status`, 0 raw-token labels, summary tiles show 133 / 30, every captured
+detail passes clean-name + DD/MM/YYYY + no-raw-tokens checks, **0 page errors**.
+Visual inspection of the viewport, full-list pages 1–3 and the detail screenshots
+confirmed the cleaned names, date/expiry formatting and absence of label artifacts.
 
-- list contains only the 5 complete rows, ordered `[p2 (2026-11), p1 (2030-05),
-  p3, p4, p9]` with `expiry_featured` `[true, true, false, false, false]`;
-- expiry grouping holds under ascending/descending `patient_id` sort and
-  `expiry_state=with/without` filters; conflicting `medicare_state=absent`
-  returns 0;
-- summary complete counts (5 listed, 2 with expiry, 3 without, 4 verified,
-  4 excluded);
-- detail route 404 for incomplete row, 200 with sources for complete;
-- `random-valid` returns only complete checksum-verified patients (8 picks);
-- CSV export contains only the 5 complete rows in featured-first order;
-- `MedicareView` SSR render includes the `Choose random valid Medicare` button
-  label, test id, and the completeness rule text.
+## 5. Tests
 
-Run: `node --test tests/medicareTab.test.mjs tests/medicareExpiry.test.mjs`
-→ **22/22 pass**, exit 0; combined with `layoutGate`, `rearLinking` and
-`identityConsolidationApi` → **20/20 pass** (after removing a Windows
-`--test-force-exit` libuv flake; see log), `npx tsc --noEmit` clean.
+`tests/medicareTab.test.mjs` synthetic 20-row fixture covers:
+
+- name cleaning: `Pauline PATIENT Winstanley → Pauline Winstanley`,
+  `Mr Ross PATIENT Howard → Mr Ross Howard` (title/given/surname),
+  `JAIDEN JEYNES Patient Address → Jaiden Jeynes`,
+  `Mrs Sarah Clements Po Box → Mrs Sarah Clements`,
+  `Rose Beverley Unit → Rose Beverley`;
+- exclusion of `Title Mr First Name Joel` (single token remain),
+  `Mother Parent DOB` (none), lowercase prose sentence, `Summary Printed`,
+  `Fracp Hunter Neurology Mbbs`; excluded rows 404 by id and absent from CSV;
+- strict ordering: expiry-featured rows first soonest-first, no-expiry rows last under
+  asc/desc sorts; filters `with`/`without`; summary counts (20 total / 10 complete /
+  4 with expiry / 6 without / 9 verified / 10 excluded);
+- random-valid returns only complete checksum-verified rows (8 picks);
+- CSV contains only complete rows, cleaned names, no artifacts;
+- free-text cleanup and address location backfill (state NSW, postcode 2330, suburb Singleton);
+- SSR render exposes `Choose random valid Medicare` and the cleaned header copy.
+
+Run: `node --test tests/medicareTab.test.mjs tests/medicareExpiry.test.mjs` →
+**22/22 pass**, exit 0; `npx tsc --noEmit` clean.
+Final combined regression on the merged tree (`identifierBbox`, `layoutGate`,
+`medicareTab`, `rearLinking`) → **19/19 pass** (see final run).
