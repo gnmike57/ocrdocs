@@ -40,6 +40,7 @@ async function loadDirector() {
 const CONFIG = {
   enabled: true,
   workerSilenceSeconds: 90,
+  localAfterSeconds: 20,
   cloudAfterSeconds: 600,
   reviewAfterSeconds: 1800,
   maxJobsPerCycle: 3,
@@ -95,6 +96,42 @@ test('resilience ladder: escalation decisions', async (t) => {
       kinds(notConfigured.decide(snapshot({ workerPollAgeSeconds: 999, queuedJobs: [job('a', 700)] }))),
       ['ensure-worker'],
     );
+  });
+
+  await t.test('local-ocr fallback is selected before cloud rescue when configured', () => {
+    const director = createOcrFallbackDirector(CONFIG);
+    const young = director.decide(
+      snapshot({ workerPollAgeSeconds: 999, queuedJobs: [job('a', 5)], localConfigured: true }),
+    );
+    assert.deepEqual(kinds(young), ['ensure-worker'], 'young job waits for the local-after threshold');
+
+    const ready = director.decide(
+      snapshot({ workerPollAgeSeconds: 999, queuedJobs: [job('a', 60)], localConfigured: true }),
+    );
+    assert.deepEqual(kinds(ready), ['ensure-worker', 'local-ocr'], 'local fallback runs before cloud');
+
+    const oldEnoughForCloud = createOcrFallbackDirector(CONFIG);
+    const both = oldEnoughForCloud.decide(
+      snapshot({ workerPollAgeSeconds: 999, queuedJobs: [job('a', 700)], cloudConfigured: true, localConfigured: true }),
+    );
+    assert.deepEqual(kinds(both), ['ensure-worker', 'local-ocr', 'cloud-rescue']);
+    assert.equal(both[1].documentId, 'doc-a');
+
+    const disabledLocal = createOcrFallbackDirector(CONFIG);
+    assert.deepEqual(
+      kinds(disabledLocal.decide(snapshot({ workerPollAgeSeconds: 999, queuedJobs: [job('a', 60)] }))),
+      ['ensure-worker'],
+      'without localConfigured the local rung is never selected',
+    );
+  });
+
+  await t.test('local-ocr circuit breaker opens after repeated failures and recovers', () => {
+    const director = createOcrFallbackDirector(CONFIG);
+    const failing = snapshot({ workerPollAgeSeconds: 999, queuedJobs: [job('a', 60)], localConfigured: true });
+    for (let i = 0; i < CONFIG.breakerThreshold; i += 1) director.recordOutcome('local-ocr', false);
+    assert.deepEqual(kinds(director.decide(failing)), ['ensure-worker'], 'open breaker skips local-ocr');
+    director.recordOutcome('local-ocr', true);
+    assert.deepEqual(kinds(director.decide(failing)), ['ensure-worker', 'local-ocr']);
   });
 
   await t.test('the guarantee: a job past the review ceiling always becomes a terminal action', () => {

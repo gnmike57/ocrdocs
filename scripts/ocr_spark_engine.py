@@ -687,6 +687,41 @@ def run_pass_ocr(image: Image.Image, pass_num: int) -> Tuple[str, List[str], Dic
         except Exception as e:
             logging.warning(f"[!] Hybrid read failed on pass {pass_num}: {e}")
 
+    # Local fallback: whenever the hybrid reader was unavailable/failed/timed
+    # out (or on passes past MAX_HYBRID_PASSES), never return an empty page
+    # while local Tesseract is present. This is the last-resort local OCR path
+    # when models/GPU/services are down.
+    if not engines_used and pytesseract is not None:
+        try:
+            fallback_lines = []
+            if ocr_hybrid is not None and hasattr(ocr_hybrid, "tesseract_lines"):
+                fallback_lines = _run_with_timeout(
+                    ocr_hybrid.tesseract_lines, enhanced_img, timeout=ENGINE_TIMEOUT_SECONDS
+                )
+                for ln in fallback_lines:
+                    _merge(ln.text, ln.conf)
+                if fallback_lines:
+                    engines_used.append("Tesseract")
+            if not engines_used:
+                conf_map: Dict[str, float] = {}
+                try:
+                    conf_map = _run_with_timeout(
+                        _tesseract_lines_with_confidence, enhanced_img, timeout=ENGINE_TIMEOUT_SECONDS
+                    )
+                except Exception:
+                    conf_map = {}
+                raw = _run_with_timeout(
+                    pytesseract.image_to_string, enhanced_img, lang="eng", timeout=ENGINE_TIMEOUT_SECONDS
+                )
+                for line in (raw or "").splitlines():
+                    clean = line.strip()
+                    if clean:
+                        _merge(clean, conf_map.get(clean, 0.65))
+                if collected:
+                    engines_used.append("Tesseract")
+        except Exception as e:  # noqa: BLE001 - local Tesseract fallback is best-effort
+            logging.warning(f"[!] Local Tesseract fallback failed on pass {pass_num}: {e}")
+
     try:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()

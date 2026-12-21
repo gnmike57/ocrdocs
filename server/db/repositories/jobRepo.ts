@@ -127,6 +127,18 @@ export function createJobRepo(db: DatabaseType) {
     },
 
     /**
+     * Return a job to the queue after an optimistic claim that could not
+     * complete — e.g. the single-upload handler marks the job processing to
+     * probe a PDF's native text layer, finds it empty, and must hand the job
+     * to the OCR worker instead of failing it.
+     */
+    requeue(jobId: string): void {
+      db.prepare(
+        `UPDATE jobs SET status = 'queued', started_at = NULL, completed_at = NULL, error = NULL WHERE id = ?`,
+      ).run(jobId);
+    },
+
+    /**
      * Expire worker leases that have gone stale, so a job whose worker died is
      * not abandoned in 'processing' forever. Jobs with retries left go back to
      * 'queued'; jobs that have burned their retry budget are failed outright

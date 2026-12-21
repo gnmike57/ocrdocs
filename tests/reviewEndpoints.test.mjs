@@ -136,6 +136,7 @@ test('Phase 4 — human review loop over a real native-text PDF', async (t) => {
   let baseUrl;
   let serverModule;
   let extractionId;
+  let nativeDocumentId;
 
   t.before(async () => {
     serverModule = await loadServer();
@@ -179,13 +180,48 @@ test('Phase 4 — human review loop over a real native-text PDF', async (t) => {
     assert.equal(abn.value, '51 824 753 556');
 
     extractionId = upload.json.extraction.id;
+    nativeDocumentId = upload.json.document.id;
     assert.ok(extractionId, 'extraction id must be exposed so review endpoints are reachable');
   });
 
+  await t.test('a scanned PDF with no native text layer is queued for OCR, not marked failed', async () => {
+    const upload = await uploadPdf(baseUrl, buildTextPdf([]), 'scan-no-text.pdf');
+    assert.equal(upload.status, 202, 'a scanned PDF must be handed to OCR, not completed with zero fields');
+    assert.equal(upload.json.status, 'needs_ocr');
+    assert.equal(upload.json.document.status, 'uploaded');
+    assert.equal(upload.json.job.status, 'queued', 'the job must remain queued for a worker / local fallback');
+
+    const docRes = await fetch(`${baseUrl}/api/documents/${upload.json.document.id}`);
+    const docBody = await docRes.json();
+    assert.equal(docBody.document.status, 'uploaded');
+    assert.equal(docBody.jobs[0].status, 'queued');
+    assert.equal(docBody.extractions.length, 0);
+  });
+
+  await t.test('plain text uploads are extracted natively on the server', async () => {
+    const boundary = '----reviewTextBoundary';
+    const text = 'Family Name: TESTERSON\nGiven Names: JORDAN\nDate of Birth: 01/01/1990\nBSB: 062-000\n';
+    const body =
+      `--${boundary}\r\n` +
+      `Content-Disposition: form-data; name="file"; filename="note.txt"\r\n` +
+      `Content-Type: text/plain\r\n\r\n` +
+      text +
+      `\r\n--${boundary}--\r\n`;
+    const res = await fetch(`${baseUrl}/api/documents`, {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
+      body,
+    });
+    assert.equal(res.status, 201);
+    const bodyJson = await res.json();
+    assert.equal(bodyJson.job.status, 'completed');
+    assert.equal(bodyJson.document.status, 'extracted');
+    assert.equal(bodyJson.extraction.metadata.engineUsed, 'native-text');
+    assert.equal(bodyJson.extraction.fields.find((f) => f.name === 'Bank State Branch (BSB)').value, '062-000');
+  });
+
   await t.test('the extraction id round-trips through GET /api/documents/:id', async () => {
-    const listRes = await fetch(`${baseUrl}/api/documents`);
-    const docs = await listRes.json();
-    const docRes = await fetch(`${baseUrl}/api/documents/${docs[0].id}`);
+    const docRes = await fetch(`${baseUrl}/api/documents/${nativeDocumentId}`);
     const docBody = await docRes.json();
     assert.equal(docBody.extractions[0].id, extractionId);
   });

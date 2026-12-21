@@ -31,8 +31,9 @@ guarantees. It exists because these are not hypothetical:
 | 0 | Upload of a PDF with a text layer | Native `pdf-parse` extraction runs immediately on the request thread | `server.ts` upload handler |
 | 1 | Worker polling normally | The full GPU worker claims jobs from the shared queue (`GET /api/jobs/claim`) | `scripts/dgx_worker.py` |
 | 2 | No worker poll for `OCRDOCS_WORKER_SILENCE_SECONDS` (default 90s) and queued jobs exist | **ensure-worker**: systemd restart of `ocrdocs-worker.service` → else start one `ocrdocs-worker-lite@1` → else the server spawns a detached local worker from the active release | `server/services/ocrFallbackDirector.ts` + executors in `server.ts` |
-| 3 | Still no worker, and a job is older than `OCRDOCS_RESCUE_CLOUD_AFTER_SECONDS` (default 600s), and cloud is configured | **cloud-rescue**: `scripts/cloud_rescue.py` parses the original with LlamaCloud and posts the result back as a normal worker result | same |
-| 4 | A job reaches `OCRDOCS_RESCUE_REVIEW_AFTER_SECONDS` (default 1800s) | **mark-review**: the job is failed with an explicit reason and the document becomes `needs_review` — terminal, visible, reviewable. The file stays on disk and can be reprocessed later | same |
+| 3 | Still no worker and a job is older than `OCRDOCS_LOCAL_FALLBACK_AFTER_SECONDS` (default 20s), with the local fallback enabled | **local-ocr**: `scripts/local_ocr_fallback.py` claims the queued job and resolves it with local Tesseract/pdfium or text extraction (no GPU, no cloud, no model download) and posts the result back; a single upload while no worker has polled also kicks this after a 4s grace period | same + `scripts/local_ocr_fallback.py` |
+| 4 | Still no worker, and a job is older than `OCRDOCS_RESCUE_CLOUD_AFTER_SECONDS` (default 600s), and cloud is configured | **cloud-rescue**: `scripts/cloud_rescue.py` parses the original with LlamaCloud and posts the result back as a normal worker result | same |
+| 5 | A job reaches `OCRDOCS_RESCUE_REVIEW_AFTER_SECONDS` (default 1800s) | **mark-review**: the job is failed with an explicit reason and the document becomes `needs_review` — terminal, visible, reviewable. The file stays on disk and can be reprocessed later | same |
 
 Every rung is protected by a **circuit breaker**: after
 `OCRDOCS_RESCUE_BREAKER_THRESHOLD` consecutive failures (default 3) the rung
@@ -51,7 +52,8 @@ importing the app in tests can never leave a background actor behind.
 | The server restarts mid-upload of a finished result | The result is written to the **spool** (`OCRDOCS_WORKER_SPOOL_DIR`) *before* the POST is attempted; `flush_spool()` replays it before the next claim. The result endpoint is idempotent, so replay is a no-op when it already landed | `spool_result`, `flush_spool` |
 | Crash mid-write | Spool writes are temp-file + rename, so a partial JSON file can never make a job unsendable | `spool_result` |
 | Operator needs to see worker state | `worker-heartbeat.json` (host, pid, server list, spool backlog, current state) is written every loop | `write_heartbeat` |
-| All GPU engines are missing/broken | The engine chain already degrades (Tesseract-only path); a lite worker needs no GPU at all | `scripts/ocr_spark_engine.py` |
+| All GPU engines are missing/broken | The engine chain already degrades (Tesseract-only path); a `run_pass_ocr` fallback runs plain local Tesseract when the hybrid reader fails/times out or is unavailable; a lite worker needs no GPU at all | `scripts/ocr_spark_engine.py` |
+| The GPU worker process/unit is gone and cannot be restarted | `scripts/local_ocr_fallback.py` claims queued jobs directly over the worker API and resolves them with only local Tesseract / pdftoppm / pypdfium2 / stdlib text parsers | `server.ts` (`runLocalOcrFallback`) + `scripts/local_ocr_fallback.py` |
 
 ## The host layer (watchdog + systemd + updater)
 
@@ -78,6 +80,10 @@ All of these have safe defaults; see `.env.example` for the annotated list.
 | `OCRDOCS_RESILIENCE_ENABLED` | `true` | Master switch for the server ladder |
 | `OCRDOCS_RESCUE_POLL_SECONDS` | `30` | Ladder evaluation interval |
 | `OCRDOCS_WORKER_SILENCE_SECONDS` | `90` | No claim poll for this long ⇒ worker absent |
+| `OCRDOCS_LOCAL_FALLBACK_ENABLED` | `true` | Enable the local Tesseract/CLI fallback rung |
+| `OCRDOCS_LOCAL_FALLBACK_AFTER_SECONDS` | `20` | Job age before the local fallback rung may claim it |
+| `OCRDOCS_LOCAL_OCR_PYTHON` | auto (host venvs, else `OCRDOCS_PYTHON`) | Interpreter for the local fallback script |
+| `OCRDOCS_TESSERACT` | auto (`PATH`, common install dirs) | Explicit Tesseract binary for the fallback |
 | `OCRDOCS_RESCUE_CLOUD_AFTER_SECONDS` | `600` | Job age before the cloud rung may act |
 | `OCRDOCS_RESCUE_REVIEW_AFTER_SECONDS` | `1800` | Job age before it becomes `needs_review` |
 | `OCRDOCS_RESCUE_MAX_JOBS_PER_CYCLE` | `3` | Cap on cloud/review actions per cycle |
@@ -119,9 +125,10 @@ false with jobs queued means the ladder is actively steering.
 ## Tests
 
 ```bash
-node --test tests/fallbackDirector.test.mjs              # 10 ladder-logic tests
-python -m pytest tests/python/test_worker_resilience.py  # 5 worker-transport tests
-node --test tests/dgxJobEndpoints.test.mjs tests/jobLeaseAndHardening.test.mjs
+node --test tests/fallbackDirector.test.mjs              # ladder logic including local-ocr rung
+python -m pytest tests/python/test_worker_resilience.py  # worker-transport
+python -m pytest tests/python/test_local_ocr_fallback.py # local Tesseract/CLI fallback
+node --test tests/dgxJobEndpoints.test.mjs tests/jobLeaseAndHardening.test.mjs tests/reviewEndpoints.test.mjs
 ```
 
 The ladder tests prove the four invariants that matter: no steering when the
@@ -131,8 +138,25 @@ review ceiling always receives an action, so it can never sit in the queue
 forever. The Python tests prove spool-and-replay with an injected sender, so the
 one path that matters during a server outage is verified without a server.
 
+## Upload native-text path
+
+`POST /api/documents` probes native text for PDFs and plain-text formats
+(`.txt/.xml/.json`) locally. For PDFs, pdf-parse v2 prefixes every page with a
+`-- N of M --` marker, so a scanned PDF with no text layer still returns a
+non-empty string. The upload handler strips those markers and requires real
+alphanumeric content before treating a PDF as extracted. A PDF with no usable
+native text is **not** marked failed: its job is returned to `queued` so the
+worker or the local Tesseract fallback claims it normally.
+
 ## Honest limits
 
+* The local fallback is Tesseract/text extraction only: handwriting and
+  low-quality photos still get the quality ceiling of local Tesseract, not the
+  GPU/VLM engines. It resolves the queue and validates fields through the same
+  server-side matcher, but it does not claim GPU accuracy.
+* `DGX_WORKER_TOKEN` must be configured for the fallback to authenticate to the
+  worker endpoints (the same secret the real worker uses; it is inherited by
+  the child environment, never passed in argv).
 * The cloud rung needs credentials (`LLAMA_CLOUD_API_KEY` + `OCRDOCS_LLAMAPARSE=full`)
   or an explicit `OCRDOCS_CLOUD_RESCUE_CMD`. Without them that rung reports
   itself unconfigured and jobs go straight to review at the ceiling — by design,

@@ -97,7 +97,7 @@ export function createHeadshotService(headshotsRoot: string): HeadshotService {
           continue; // tolerate a trailing partial line from an interrupted run
         }
         const docId = String(rec.docId ?? '');
-        const identityId = String(rec.identityId ?? '');
+        const recordIdentityId = String(rec.identityId ?? '');
         const subdir = rec.subdir ? String(rec.subdir) : undefined;
         const faces = Array.isArray(rec.headshots) ? rec.headshots : [];
         for (const f of faces) {
@@ -105,6 +105,13 @@ export function createHeadshotService(headshotsRoot: string): HeadshotService {
           const crop = String((f as { crop?: unknown }).crop ?? '');
           if (!crop) continue;
           const verified = Boolean((f as { verified?: unknown }).verified);
+          // A face may carry its own identityId (per-crop adjudication); older
+          // index rows keep a single record-level identityId for every crop.
+          const faceIdentityRaw = (f as { identityId?: unknown }).identityId;
+          const identityId =
+            typeof faceIdentityRaw === 'string' && faceIdentityRaw.trim()
+              ? faceIdentityRaw.trim()
+              : recordIdentityId;
           const photo: IdentityPhoto = {
             crop,
             url: photoUrl(subdir, crop),

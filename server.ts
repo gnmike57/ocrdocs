@@ -280,6 +280,10 @@ const MAX_JOB_ATTEMPTS = Number(process.env.OCRDOCS_MAX_JOB_ATTEMPTS || 3);
 // before a user notices anything.
 let lastWorkerPollAtMs: number | null = null;
 let resilienceState: DirectorState | null = null;
+// Set by startServer(): when a single upload or batch lands while no worker is
+// polling, kick the local Tesseract fallback after a short grace period so the
+// document resolves locally instead of waiting for the next ladder cycle.
+let scheduleLocalFallbackSoon: (() => void) | null = null;
 
 // Field extraction runs 99 regexes synchronously on the request thread, so an
 // unbounded document would block the event loop for every other request. The
@@ -335,6 +339,17 @@ function csvEscape(value: unknown): string {
   const str = value === null || value === undefined ? '' : String(value);
   const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
   return `"${safe.replace(/"/g, '""')}"`;
+}
+
+// pdf-parse v2 prefixes each page with a "-- N of M --" marker. A scanned PDF
+// with no text layer still returns those markers, so a bare non-empty check
+// used to mark scans as "extracted" with zero fields and never send them to
+// the OCR worker. Strip the markers and require real alphanumeric content.
+const PDF_PAGE_MARKER_RE = /^\s*--\s*\d+\s+of\s+\d+\s*--\s*$/gm;
+function hasMeaningfulNativeText(text: string): boolean {
+  const cleaned = text.replace(PDF_PAGE_MARKER_RE, ' ').replace(/\s+/g, ' ').trim();
+  const alnum = (cleaned.match(/[A-Za-z0-9]/g) || []).length;
+  return alnum >= 8;
 }
 
 function capExtractionText(text: string): { text: string; truncated: boolean } {
@@ -849,36 +864,55 @@ app.post('/api/documents', upload.single('file'), async (req, res) => {
     const document = inserted.document;
 
     const job = jobRepo.enqueue({ documentId: document.id });
+    const ext = path.extname(req.file.originalname).toLowerCase();
+    const isPdf = req.file.mimetype === 'application/pdf' || ext === '.pdf';
+    const isPlainTextFormat = ext === '.txt' || ext === '.xml' || ext === '.json';
 
-    if (req.file.mimetype !== 'application/pdf') {
+    if (!isPdf && !isPlainTextFormat) {
+      scheduleLocalFallbackSoon?.();
       return res.status(202).json({
         document,
         job,
         status: 'needs_ocr',
-        message: 'Image OCR requires the DGX worker, which is not connected yet. The document is queued.',
+        message: 'Queued for OCR. A worker (or the local Tesseract fallback) will process it.',
       });
     }
 
+    // Optimistically mark processing while probing native text; if there is no
+    // usable text layer the job is returned to the queue for OCR instead of
+    // being failed. Previously a scanned PDF was marked failed here and no
+    // worker would ever claim it.
     jobRepo.markProcessing(job.id);
 
     let text = '';
-    const parser = new PDFParse({ data: fileBuffer });
+    let engineUsed = 'native-pdf-text';
     try {
-      const result = await parser.getText();
-      text = result.text ?? '';
-    } finally {
-      await parser.destroy();
+      if (isPdf) {
+        const parser = new PDFParse({ data: fileBuffer });
+        try {
+          const result = await parser.getText();
+          text = result.text ?? '';
+        } finally {
+          await parser.destroy();
+        }
+      } else {
+        engineUsed = 'native-text';
+        text = fileBuffer.toString('utf8');
+      }
+    } catch (parseError) {
+      console.warn(`[EXTRACT] Native text probe failed for document ${document.id}; queueing OCR:`, parseError);
+      text = '';
     }
 
-    if (!text.trim()) {
-      jobRepo.markFailed(job.id, 'No extractable text layer; likely a scanned PDF requiring OCR.');
-      documentRepo.updateStatus(document.id, 'failed');
+    if (!text.trim() || (isPdf && !hasMeaningfulNativeText(text))) {
+      jobRepo.requeue(job.id);
+      documentRepo.updateStatus(document.id, 'uploaded');
+      scheduleLocalFallbackSoon?.();
       return res.status(202).json({
         document: documentRepo.getById(document.id),
         job: jobRepo.getById(job.id),
         status: 'needs_ocr',
-        message:
-          'No native text layer found. This looks like a scanned PDF and needs the DGX OCR worker, which is not connected yet.',
+        message: 'No usable native text layer found. Queued for OCR (worker or local fallback).',
       });
     }
 
@@ -894,7 +928,7 @@ app.post('/api/documents', upload.single('file'), async (req, res) => {
       rawText: capped.text,
       extractionVersion: extractionRepo.nextVersionForDocument(document.id),
       extractionJson: JSON.stringify({
-        engineUsed: 'native-pdf-text',
+        engineUsed,
         textTruncated: capped.truncated,
       }),
     });
@@ -1289,6 +1323,7 @@ app.post('/api/documents/batch', bulkUpload(IMPORT_MAX_FILES), async (req, res) 
       return res.status(500).json({ error: 'Folder preparation failed', importId, code: prepared.code });
     }
     const finalized = await importService.finalize(importId);
+    scheduleLocalFallbackSoon?.();
     // Anything the allow-list refused is now in the private quarantine with an
     // intake record; tell the caller how much and where, rather than hiding it.
     const quarantined = (staged.sourceFiles || []).filter((f) => f.outcome === 'unsupported').length;
@@ -2245,6 +2280,51 @@ function pythonCommand(): string {
 }
 
 /**
+ * Interpreter used by local fallback/worker processes. On the GX10 the system
+ * python3 lacks pypdfium2/pytesseract; the OCR virtualenvs already present on
+ * the host have the full local stack, so prefer them when they exist.
+ */
+function localOcrPython(): string {
+  if (process.env.OCRDOCS_LOCAL_OCR_PYTHON) return process.env.OCRDOCS_LOCAL_OCR_PYTHON;
+  if (process.platform !== 'win32') {
+    for (const candidate of [
+      '/mnt/nvme/ocr_pipeline/venv/bin/python3',
+      '/home/nick/ocr-runtime/venv/bin/python3',
+    ]) {
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return pythonCommand();
+}
+
+function localOcrScriptPath(): string {
+  return path.join(process.cwd(), 'scripts', 'local_ocr_fallback.py');
+}
+
+function localOcrConfigured(): boolean {
+  return process.env.OCRDOCS_LOCAL_FALLBACK_ENABLED !== 'false' && existsSync(localOcrScriptPath());
+}
+
+async function runLocalOcrFallback(port: number, maxJobs: number): Promise<boolean> {
+  if (!localOcrConfigured()) return false;
+  // The script reads DGX_WORKER_TOKEN from the inherited environment rather
+  // than argv, so the secret never appears in the process list.
+  if (!process.env.DGX_WORKER_TOKEN) return false;
+  return runProcess(
+    localOcrPython(),
+    [
+      localOcrScriptPath(),
+      '--server',
+      `http://127.0.0.1:${port}`,
+      '--max-jobs',
+      String(Math.max(1, maxJobs)),
+    ],
+    240_000,
+    false,
+  );
+}
+
+/**
  * Run one external process and resolve to its success, with a hard timeout.
  * Everything here MUST be async spawn, never spawnSync: these commands run on
  * the server's only event loop (a measured LlamaCloud parse took ~77s), and a
@@ -2297,7 +2377,7 @@ async function ensureWorkerAlive(port: number): Promise<boolean> {
   if (now - lastLocalWorkerSpawnAtMs < LOCAL_WORKER_SPAWN_COOLDOWN_MS) return false;
   lastLocalWorkerSpawnAtMs = now;
   try {
-    const child = spawn(pythonCommand(), [script], {
+    const child = spawn(localOcrPython(), [script], {
       detached: true,
       stdio: 'ignore',
       env: {
@@ -2363,8 +2443,13 @@ async function runCloudRescue(action: DirectorAction, port: number): Promise<boo
   return ok;
 }
 
-async function applyRescueAction(action: DirectorAction, port: number): Promise<boolean> {
+async function applyRescueAction(
+  action: DirectorAction,
+  port: number,
+  maxJobsPerCycle: number = 1,
+): Promise<boolean> {
   if (action.kind === 'ensure-worker') return ensureWorkerAlive(port);
+  if (action.kind === 'local-ocr') return runLocalOcrFallback(port, maxJobsPerCycle);
   if (action.kind === 'cloud-rescue') return runCloudRescue(action, port);
   if (action.kind === 'mark-review' && action.jobId && action.documentId) {
     // The end of the ladder is a visible, reviewable state â€” never a silent
@@ -2485,6 +2570,7 @@ async function startServer(options?: {
             attempts: Number((row as { attempts?: number }).attempts) || 0,
           })),
           cloudConfigured: cloudRescueCommand().configured,
+          localConfigured: localOcrConfigured(),
         });
         // Executors are async (they must not block the event loop), so the
         // outcome MUST be awaited: a bare Promise is truthy and would make the
@@ -2492,7 +2578,10 @@ async function startServer(options?: {
         // from the circuit breakers. Sequential await also keeps one cycle's
         // actions from running concurrently with each other.
         for (const action of actions) {
-          director.recordOutcome(action.kind, await applyRescueAction(action, config.port));
+          director.recordOutcome(
+            action.kind,
+            await applyRescueAction(action, config.port, resilienceConfig.maxJobsPerCycle),
+          );
         }
       } catch (err) {
         console.error('[RESILIENCE] cycle failed:', err);
@@ -2504,9 +2593,25 @@ async function startServer(options?: {
     const pollMs = Math.max(5, Number(process.env.OCRDOCS_RESCUE_POLL_SECONDS) || 30) * 1000;
     resilienceTimer = setInterval(runCycle, pollMs);
     resilienceTimer.unref();
+    let lastLocalKickAtMs = 0;
+    scheduleLocalFallbackSoon = () => {
+      if (!localOcrConfigured()) return;
+      const now = Date.now();
+      if (now - lastLocalKickAtMs < 8_000) return;
+      lastLocalKickAtMs = now;
+      const timer = setTimeout(async () => {
+        const pollAge = lastWorkerPollAtMs === null ? null : (Date.now() - lastWorkerPollAtMs) / 1000;
+        if (pollAge !== null && pollAge <= Math.min(resilienceConfig.workerSilenceSeconds, 15)) return;
+        if (jobRepo.listQueuedWithAge().length === 0) return;
+        const ok = await runLocalOcrFallback(config.port, 1);
+        if (ok) console.log('[RESILIENCE] local OCR fallback resolved a queued job');
+      }, 4_000);
+      timer.unref();
+    };
     console.log(
-      `[RESILIENCE] ladder armed: worker silence ${resilienceConfig.workerSilenceSeconds}s, cloud after ` +
-        `${resilienceConfig.cloudAfterSeconds}s, review after ${resilienceConfig.reviewAfterSeconds}s, poll ${pollMs / 1000}s`,
+      `[RESILIENCE] ladder armed: worker silence ${resilienceConfig.workerSilenceSeconds}s, local after ` +
+        `${resilienceConfig.localAfterSeconds}s, cloud after ${resilienceConfig.cloudAfterSeconds}s, review after ` +
+        `${resilienceConfig.reviewAfterSeconds}s, poll ${pollMs / 1000}s`,
     );
   }
 
@@ -2518,6 +2623,7 @@ async function startServer(options?: {
       onShutdown: async () => {
         if (queueTimer) clearInterval(queueTimer);
         if (resilienceTimer) clearInterval(resilienceTimer);
+        scheduleLocalFallbackSoon = null;
         closeDb();
       },
     },

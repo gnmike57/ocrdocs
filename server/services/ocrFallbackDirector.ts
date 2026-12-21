@@ -18,9 +18,12 @@
  *   1. worker healthy            -> do nothing (the worker will claim the job)
  *   2. worker silent             -> ensure-worker (systemd restart / lite
  *                                   instance / detached local spawn)
- *   3. still silent, cloud ready -> cloud-rescue for jobs older than the
+ *   3. still silent, job older   -> local-ocr (local Tesseract/CLI fallback
+ *                                   claims and resolves the job with no GPU or
+ *                                   cloud dependency)
+ *   4. still silent, cloud ready -> cloud-rescue for jobs older than the
  *                                   cloud threshold (last-resort OCR)
- *   4. nothing worked, job old   -> mark-review (terminal, visible, reviewable;
+ *   5. nothing worked, job old   -> mark-review (terminal, visible, reviewable;
  *                                   the file is kept and can be reprocessed)
  *
  * Every rung is protected by a circuit breaker so a permanently broken
@@ -29,7 +32,7 @@
  * (half-open). A failing rung is skipped, not retried in a hot loop.
  */
 
-export type RescueActionKind = 'ensure-worker' | 'cloud-rescue' | 'mark-review';
+export type RescueActionKind = 'ensure-worker' | 'local-ocr' | 'cloud-rescue' | 'mark-review';
 
 export interface QueuedJobInfo {
   id: string;
@@ -51,12 +54,16 @@ export interface DirectorSnapshot {
   queuedJobs: QueuedJobInfo[];
   /** True when a cloud rescue command is configured AND its credentials exist. */
   cloudConfigured: boolean;
+  /** True when the local Tesseract/CLI fallback script exists and is enabled. */
+  localConfigured?: boolean;
 }
 
 export interface DirectorConfig {
   enabled: boolean;
   /** Worker polls every few seconds; this much silence means it is gone. */
   workerSilenceSeconds: number;
+  /** Age at which a queued job may be picked up by the local Tesseract fallback. */
+  localAfterSeconds: number;
   /** Age at which a still-unclaimed job is worth a cloud rescue. */
   cloudAfterSeconds: number;
   /** Hard ceiling: after this age a job becomes a terminal review item. */
@@ -95,6 +102,7 @@ export interface DirectorState {
 export const DEFAULT_DIRECTOR_CONFIG: DirectorConfig = {
   enabled: true,
   workerSilenceSeconds: 90,
+  localAfterSeconds: 20,
   cloudAfterSeconds: 600,
   reviewAfterSeconds: 1800,
   maxJobsPerCycle: 3,
@@ -110,6 +118,7 @@ export function directorConfigFromEnv(source: NodeJS.ProcessEnv = process.env): 
   return {
     enabled: source.OCRDOCS_RESILIENCE_ENABLED !== 'false',
     workerSilenceSeconds: num(source.OCRDOCS_WORKER_SILENCE_SECONDS, DEFAULT_DIRECTOR_CONFIG.workerSilenceSeconds),
+    localAfterSeconds: num(source.OCRDOCS_LOCAL_FALLBACK_AFTER_SECONDS, DEFAULT_DIRECTOR_CONFIG.localAfterSeconds),
     cloudAfterSeconds: num(source.OCRDOCS_RESCUE_CLOUD_AFTER_SECONDS, DEFAULT_DIRECTOR_CONFIG.cloudAfterSeconds),
     reviewAfterSeconds: num(source.OCRDOCS_RESCUE_REVIEW_AFTER_SECONDS, DEFAULT_DIRECTOR_CONFIG.reviewAfterSeconds),
     maxJobsPerCycle: num(source.OCRDOCS_RESCUE_MAX_JOBS_PER_CYCLE, DEFAULT_DIRECTOR_CONFIG.maxJobsPerCycle),
@@ -131,6 +140,7 @@ export function createOcrFallbackDirector(
 ) {
   const tiers: Record<RescueActionKind, TierWatermark> = {
     'ensure-worker': emptyTier(),
+    'local-ocr': emptyTier(),
     'cloud-rescue': emptyTier(),
     'mark-review': emptyTier(),
   };
@@ -177,6 +187,19 @@ export function createOcrFallbackDirector(
     }
 
     const oldestFirst = [...snapshot.queuedJobs].sort((a, b) => b.ageSeconds - a.ageSeconds);
+    const localAfter = config.localAfterSeconds ?? DEFAULT_DIRECTOR_CONFIG.localAfterSeconds;
+    if (snapshot.localConfigured && oldestFirst[0] && breakerAllows('local-ocr', snapshot.now)) {
+      const oldest = oldestFirst[0];
+      if (oldest.ageSeconds >= localAfter) {
+        actions.push({
+          kind: 'local-ocr',
+          jobId: oldest.id,
+          documentId: oldest.documentId,
+          reason: `queued ${Math.round(oldest.ageSeconds)}s with ${silence}; local Tesseract fallback available`,
+        });
+        escalations += 1;
+      }
+    }
     let jobActions = 0;
     for (const job of oldestFirst) {
       if (jobActions >= config.maxJobsPerCycle) break;
@@ -242,6 +265,7 @@ export function createOcrFallbackDirector(
       queuedJobs: lastSnapshot?.queuedJobs.length ?? 0,
       tiers: {
         'ensure-worker': { ...tiers['ensure-worker'] },
+        'local-ocr': { ...tiers['local-ocr'] },
         'cloud-rescue': { ...tiers['cloud-rescue'] },
         'mark-review': { ...tiers['mark-review'] },
       },

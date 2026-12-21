@@ -331,6 +331,39 @@ def test_run_pass_ocr_returns_real_varying_confidence(tesseract_available):
     assert all(0.0 <= c <= 1.0 for c in line_confidences.values())
 
 
+def test_run_pass_ocr_falls_back_to_local_tesseract_when_hybrid_fails(monkeypatch, tesseract_available):
+    if not tesseract_available:
+        pytest.skip("tesseract binary not found on this machine")
+    img = _make_text_image()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("hybrid engines unavailable")
+
+    if engine.ocr_hybrid is not None:
+        monkeypatch.setattr(engine.ocr_hybrid, "recognize_page", boom)
+    text, engines_used, line_confidences = engine.run_pass_ocr(img, pass_num=1)
+    assert "Tesseract" in engines_used, "local Tesseract fallback must run when the hybrid reader fails"
+    assert text.strip(), "fallback OCR must return readable text"
+    assert line_confidences
+
+
+def test_run_pass_ocr_uses_plain_tesseract_when_hybrid_lines_fail(monkeypatch, tesseract_available):
+    if not tesseract_available:
+        pytest.skip("tesseract binary not found on this machine")
+    img = _make_text_image()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("both hybrid paths unavailable")
+
+    if engine.ocr_hybrid is None:
+        pytest.skip("hybrid module not imported")
+    monkeypatch.setattr(engine.ocr_hybrid, "recognize_page", boom)
+    monkeypatch.setattr(engine.ocr_hybrid, "tesseract_lines", boom)
+    text, engines_used, _ = engine.run_pass_ocr(img, pass_num=1)
+    assert "Tesseract" in engines_used
+    assert text.strip()
+
+
 def test_extract_fields_uses_real_confidence_not_flat_constant(tesseract_available):
     if not tesseract_available:
         pytest.skip("tesseract binary not found on this machine")

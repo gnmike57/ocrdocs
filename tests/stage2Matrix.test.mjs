@@ -53,7 +53,7 @@ function readJson(p) {
   return JSON.parse(fs.readFileSync(p, 'utf8'));
 }
 
-test('field-inventory.json matches the live catalogue (100 fields: 91 app + 9 core)', async () => {
+test('field-inventory.json matches the live catalogue (101 fields: 92 app + 9 core)', async () => {
   for (const [, p] of Object.entries(ARTIFACTS)) {
     assert.ok(fs.existsSync(p), `artifact missing: ${p}`);
   }
@@ -64,8 +64,8 @@ test('field-inventory.json matches the live catalogue (100 fields: 91 app + 9 co
   );
 
   const inventory = readJson(ARTIFACTS.inventory);
-  assert.equal(inventory.total, 100, 'inventory.total === 100');
-  assert.equal(inventory.applicationFields, 91, '91 application fields');
+  assert.equal(inventory.total, 101, 'inventory.total === 101');
+  assert.equal(inventory.applicationFields, 92, '92 application fields');
   assert.equal(inventory.coreIdentifiers, 9, '9 core identifiers');
   assert.equal(inventory.criticalIdentifiers, 9, '9 critical identifiers (structural)');
 
@@ -90,11 +90,11 @@ test('field-inventory.json matches the live catalogue (100 fields: 91 app + 9 co
 
   const nums = inventory.fields.map((f) => f.number).sort((a, b) => a - b);
   assert.deepEqual(
-    nums.slice(0, 91),
-    Array.from({ length: 91 }, (_, i) => i + 1),
-    'app field numbers contiguous 1..91',
+    nums.slice(0, 92),
+    Array.from({ length: 92 }, (_, i) => i + 1),
+    'app field numbers contiguous 1..92',
   );
-  assert.deepEqual(nums.slice(91), [101, 102, 103, 104, 105, 106, 107, 108, 109], 'core numbers 101..109');
+  assert.deepEqual(nums.slice(92), [101, 102, 103, 104, 105, 106, 107, 108, 109], 'core numbers 101..109');
 });
 
 test('format-matrix.json covers all formats x applicants within declared limits', () => {
