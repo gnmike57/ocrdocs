@@ -55,21 +55,26 @@ importing the app in tests can never leave a background actor behind.
 | All GPU engines are missing/broken | The engine chain already degrades (Tesseract-only path); a `run_pass_ocr` fallback runs plain local Tesseract when the hybrid reader fails/times out or is unavailable; a lite worker needs no GPU at all | `scripts/ocr_spark_engine.py` |
 | The GPU worker process/unit is gone and cannot be restarted | `scripts/local_ocr_fallback.py` claims queued jobs directly over the worker API and resolves them with only local Tesseract / pdftoppm / pypdfium2 / stdlib text parsers | `server.ts` (`runLocalOcrFallback`) + `scripts/local_ocr_fallback.py` |
 
-## The host layer (watchdog + systemd + updater)
+## The host layer (systemd + updater; watchdog optional/deferred)
+
+In the current operator-approved minimal configuration, resilience is systemd
+`Restart=always` on the server/worker plus the updater's atomic release switch,
+strict health gate, and automatic rollback. The watchdog script/installer files
+remain in the repository as an optional layer but are **not installed/enabled**
+(no `ocrdocs-watchdog.timer`, no `/usr/local/sbin/ocrdocs-watchdog`).
 
 | Failure | Handler |
 |---------|---------|
-| Server process dies | systemd `Restart=always` drop-in (installed by the resilience installer) |
-| Server process alive but not answering | Watchdog: restart → health wait → fall back to the previous release → health wait → CRITICAL log if still down |
-| `node` missing or broken after a host/package change | Watchdog: reinstall via apt (when available) and restart |
-| Worker unit stopped/deleted | Watchdog: start worker → start lite instance → detached worker from the active release |
-| Queued job older than `OCRDOCS_WATCHDOG_QUEUE_CRITICAL_SECONDS` (default 3600s) | CRITICAL log with the exact queue evidence (the ladder should have parked it; this is the alarm that something is wrong with the ladder itself) |
-| No verified database backup in the last 24h | Watchdog: SQLite online backup + `PRAGMA integrity_check`, rotated to `OCRDOCS_WATCHDOG_BACKUP_KEEP` (default 7) |
-| Bad code release | The existing updater (`ocrdocs-auto-update.sh`) switches atomically and rolls back on failed health; the watchdog adds a second, independent rollback path |
-| Host reboot | All units are `WantedBy=multi-user.target`; the timer uses `Persistent=true` |
+| Server process dies | systemd `Restart=always` (`RestartSec=3`) |
+| Server release unhealthy after switch | Updater strict health gate restores previous release and restarts server |
+| Worker process dies | systemd `Restart=always` (`RestartSec=5`); server resilience ladder also restarts/starts worker or local fallback |
+| Queued job stuck | Server resilience ladder (ensure-worker → local-ocr → cloud-rescue → mark-review); health `resilience` block reports steering |
+| Bad code release | Updater builds in isolated builder, verifies SQLite backup, switches atomically, strict health-gates, rolls back on failure |
+| Host reboot | `WantedBy=multi-user.target` units; updater timer uses `OnBootSec=3min` and `OnUnitActiveSec=3min` (note `Persistent=true` is inert for monotonic timers) |
+| Daily watchdog backup | Deferred with watchdog; updater still creates a verified pre-switch SQLite backup and retains recent backups |
 
-The watchdog never deletes documents, uploads, releases or backups, and never
-edits the database. It is observe-and-repair, not destructive.
+The optional watchdog (if installed later with explicit approval) never deletes
+documents, uploads, releases or backups, and never edits the database.
 
 ## Configuration
 
@@ -96,23 +101,25 @@ All of these have safe defaults; see `.env.example` for the annotated list.
 | `OCRDOCS_WORKER_HEARTBEAT` | `<download dir>/worker-heartbeat.json` | Worker liveness file |
 
 Watchdog settings live in `/etc/default/ocrdocs-watchdog` (`AUTO_REPAIR`,
-`QUEUE_CRITICAL_SECONDS`, `BACKUP`, `BACKUP_KEEP`, `BACKUP_INTERVAL_SECONDS`).
+`QUEUE_CRITICAL_SECONDS`, `BACKUP`, `BACKUP_KEEP`, `BACKUP_INTERVAL_SECONDS`)
+only when the optional watchdog layer is installed (not installed in the
+current minimal systemd-restart configuration).
 
 ## Install / verify
 
 ```bash
-# Host-level layer (root, on the machine serving ocr.local):
-sudo bash scripts/install_ocrdocs_resilience.sh
-# (the release updater remains a separate install: scripts/install_ocrdocs_auto_update.sh)
+# Release updater (canonical; installs health gate + timer + path trigger):
+sudo bash scripts/install_ocrdocs_auto_update.sh
+# Optional watchdog layer (deferred per operator decision; requires approval):
+# sudo bash scripts/install_ocrdocs_resilience.sh
 ```
 
 Verification:
 
 ```bash
-curl -s http://127.0.0.1:3000/api/health | python3 -m json.tool   # resilience block
-cat /var/lib/ocrdocs-updater/watchdog-status.json                 # watchdog findings/actions
-systemctl list-timers ocrdocs-watchdog.timer
-journalctl -u ocrdocs-watchdog.service -n 100 --no-pager
+curl -s http://127.0.0.1:3000/api/health | python3 -m json.tool   # status/data.status/warnings + resilience block
+systemctl list-timers ocrdocs-update.timer
+systemctl is-active ocrdocs-update.path
 journalctl -u ocrdocs-server.service | grep RESILIENCE
 cat /mnt/nvme/ocrdocs_worker/worker-heartbeat.json                # worker state + spool backlog
 ```

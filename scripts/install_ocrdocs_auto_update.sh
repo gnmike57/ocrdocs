@@ -116,6 +116,7 @@ chmod 0644 /etc/default/ocrdocs-update
 # restart-only configuration may not create its log).
 cat >/etc/logrotate.d/ocrdocs <<'LOGROTATE'
 /var/log/ocrdocs-auto-update.log /var/log/ocrdocs-watchdog.log {
+  su root root
   daily
   rotate 14
   compress

@@ -17,26 +17,36 @@ The installer creates:
 - `/var/lib/ocrdocs-updater/` — root-owned previous/last-good release pointers,
   a pending-worker marker, and verified SQLite backups;
 - `/usr/local/sbin/ocrdocs-auto-update` — the updater;
-- `ocrdocs-update.service` and `ocrdocs-update.timer` — a root-owned systemd
-  timer that checks every 15 minutes.
+- `/usr/local/sbin/ocrdocs-health-gate` — the strict PHI-free `/api/health` validator;
+- `ocrdocs-update.service`, `ocrdocs-update.timer` — a root-owned systemd
+  timer that checks every 3 minutes; and `ocrdocs-update.path` — an immediate
+  push trigger that watches `/home/nick/ocrdocs-push.git/refs/heads`.
 
 The updater obtains clean tracked files from the repository's `main` branch,
 runs `npm ci`, the TypeScript check, and `npm run build` as an isolated
 builder account that cannot read the runtime data, makes and integrity-checks a
 SQLite backup, validates the server bundle, switches the symlink, restarts the
-server, and waits for `/api/health` to report the new commit. If the health
-check fails, it restores the durable previous release and restarts it. The
-worker is refreshed only after its current `processing` jobs drain; a busy
-worker is left running and retried by the next timer pass. The updater also
-atomically refreshes its own script and validated systemd unit files from a
-successful release, so a future updater fix does not require a second manual
-deployment.
+server, and waits for `/api/health` to pass the strict gate: expected
+`build_commit`, top-level `status=ok`, `data.originalFiles.missing=0`, Medicare
+loaded with matching counts, zero invalid critical fields, live OCR/DGX worker
+services, resilience enabled/worker present, and no warnings except the
+legitimate `jobs_pending` warning while jobs are queued/processing (deploy
+mode). If the gate fails, it restores the durable previous release and restarts
+it. The worker is refreshed only after its current `processing` jobs drain; a
+busy worker is left running and retried by the next pass. The updater also
+atomically refreshes its own script, the health-gate helper, and validated
+systemd unit files from a successful release, so a future updater fix does not
+require a second manual deployment. The watchdog layer is optional and is not
+installed in the current minimal restart-only configuration.
 
-The timer follows the repository's `main` branch. That branch is a trusted
-release channel: a maintainer who can push to it can cause code to run on the
-GX10. Protect the branch and review pushes. The timer never runs
-`apt`, `dgx_setup.sh`, or Python dependency installers; the existing GPU/Python
-runtime remains separately managed.
+The timer and path unit follow the repository's `main` branch. That branch is a
+trusted release channel: a maintainer who can push to it can cause code to run
+on the GX10. Protect the branch and review pushes. The local Windows publisher
+`scripts/publish_live.ps1` (scheduled task `OCRDocsLivePublisher`, every 1
+minute) runs release gates in a clean detached worktree and pushes fast-forward
+`main` to `/home/nick/ocrdocs-push.git`; it never force-pushes or pushes other
+refs. The updates never run `apt`, `dgx_setup.sh`, or Python dependency
+installers; the existing GPU/Python runtime remains separately managed.
 
 ## Install or repair it on the GX10
 
@@ -54,17 +64,18 @@ starts one update synchronously and enables the timer.
 Useful checks:
 
 ```bash
-systemctl status ocrdocs-update.timer
+systemctl status ocrdocs-update.timer ocrdocs-update.path
 systemctl list-timers ocrdocs-update.timer
 readlink -f /home/flak3dd/ocrdocs-current
 curl -s http://127.0.0.1:3000/api/health | python3 -m json.tool
+sudo python3 /usr/local/sbin/ocrdocs-health-gate --url http://127.0.0.1:3000/api/health --expected-commit "$(tr -d '[:space:]' < "$(readlink -f /home/flak3dd/ocrdocs-current)/.ocrdocs-release")" --mode idle
 journalctl -u ocrdocs-update.service -n 100 --no-pager
 ```
 
 The `build_commit` in the health response must match the commit in the current
-release. A browser refresh is not a deployment mechanism: if the live asset is
-still old, inspect the updater log and the symlink rather than clearing site
-data.
+release and the strict health gate must exit 0. A browser refresh is not a
+deployment mechanism: if the live asset is still old, inspect the updater log
+and the symlink rather than clearing site data.
 
 ## Runtime data is a separate deployment artifact
 
@@ -191,27 +202,24 @@ a new commit/release instead.
 - Rotate the GX10 password and any tokens that have been pasted into chat or
   logs. The supplied password is not stored by this repository or installer.
 
-## Temporary deploy channel: the on-host push repo (2026-10-03)
+## Canonical deploy channel: on-host bare repo + auto-push publisher
 
-GitHub push from the owner's Windows machine is currently denied. The stored
-HTTPS credential belongs to account `gnmike57`, which has no write access to
-`ttfwap-lang/ocrdocs` (HTTP 403 on push), and the local `~/.ssh/id_ed25519`
-key is not registered with any GitHub account (`git@github.com: Permission
-denied (publickey)`). Until GitHub access is restored, deployments go through
-a bare repository on the GX10 itself:
+Deployments go through the on-host bare repository `/home/nick/ocrdocs-push.git`.
+The local Windows publisher is the canonical source sync:
 
-- `/etc/systemd/system/ocrdocs-update.service.d/repo.conf` pins
-  `OCRDOCS_UPDATE_REPO=/home/nick/ocrdocs-push.git`. The drop-in is
-  documented on the host as temporary; remove it after GitHub access works
-  (the updater then falls back to the public GitHub URL from the installer).
-- Push a checkout with: `git push gx10:/home/nick/ocrdocs-push.git main`
-  (the `gx10` ssh alias in `~/.ssh/config` provides user/key; mDNS or the
-  LAN IP both work).
-- The 15-minute `ocrdocs-update.timer` fetches, builds in the isolated
-  builder account, health-gates and promotes atomically; a cycle takes
-  roughly 2-4 minutes after the tick.
+- Scheduled task `OCRDocsLivePublisher` runs `scripts/publish_live.ps1` every
+  minute. It checks that local `main` is fast-forward ahead of the bare repo,
+  runs `npm run lint`, `npm run build`, `npm run test:deployment`, and the
+  focused pytest gates in a clean detached worktree (never including dirty
+  working-tree files), then pushes `main:refs/heads/main` (no force, no other
+  refs).
+- The bare repo's `refs/heads` change triggers `ocrdocs-update.path`; the
+  3-minute `ocrdocs-update.timer` is the fallback. The update cycle takes
+  roughly 30–60 seconds (build + strict health gate + worker refresh); a busy
+  worker may defer its own refresh until the queue drains.
 - Watch progress with `sudo tail -f /var/log/ocrdocs-auto-update.log` and
-  confirm `build_commit` in `/api/health` matches the pushed HEAD.
+  confirm `build_commit` in `/api/health` matches the pushed HEAD. Logs rotate
+  daily via `/etc/logrotate.d/ocrdocs`.
 
-Everything else about the updater (builder isolation, SQLite backup,
-health gate, rollback, worker drain) is unchanged and continues to apply.
+Everything else about the updater (builder isolation, SQLite backup, strict
+health gate, rollback, worker drain) continues to apply.

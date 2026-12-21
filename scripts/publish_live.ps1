@@ -78,13 +78,15 @@ function Invoke-Gate {
   param([string]$Name, [string]$Exe, [string[]]$GateArgs, [string]$WorkingDirectory)
   $oldLocation = Get-Location
   $oldEap = $ErrorActionPreference
+  $gateLog = Join-Path $StateDir ("gate-{0}.log" -f $Name)
   try {
     $ErrorActionPreference = 'Continue'
     Set-Location -LiteralPath $WorkingDirectory
-    & $Exe @GateArgs *> (Join-Path $WorkingDirectory ".gate-$Name.log")
+    & $Exe @GateArgs *> $gateLog
     $code = $LASTEXITCODE
   } catch {
     $code = 1
+    try { ("gate exception: " + $_.Exception.Message) | Add-Content -LiteralPath $gateLog -Encoding UTF8 } catch { }
   } finally {
     $ErrorActionPreference = $oldEap
     Set-Location -LiteralPath $oldLocation
@@ -188,7 +190,8 @@ try {
     $gates += Invoke-Gate 'lint' 'npm' @('--prefix', $tmp, 'run', 'lint') $tmp
     $gates += Invoke-Gate 'build' 'npm' @('--prefix', $tmp, 'run', 'build') $tmp
     $gates += Invoke-Gate 'test_deployment' 'npm' @('--prefix', $tmp, 'run', 'test:deployment') $tmp
-    $gates += Invoke-Gate 'python_tests' 'python' @('-m', 'pytest', 'tests/python/test_critical_field_rules.py', 'tests/python/test_ocrdocs_health_gate.py', 'tests/python/test_queue_image_cleanup.py', '-q') $tmp
+    $pytestBase = Join-Path $tmp '.pytest-basetemp'
+    $gates += Invoke-Gate 'python_tests' 'python' @('-m', 'pytest', 'tests/python/test_critical_field_rules.py', 'tests/python/test_ocrdocs_health_gate.py', 'tests/python/test_queue_image_cleanup.py', '-q', '--basetemp', $pytestBase) $tmp
   } finally {
     $oldEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
