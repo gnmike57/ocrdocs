@@ -223,3 +223,17 @@ The local Windows publisher is the canonical source sync:
 
 Everything else about the updater (builder isolation, SQLite backup, strict
 health gate, rollback, worker drain) continues to apply.
+
+## Observability (off-host monitor)
+
+The Windows task `GX10BlackBoxMonitor` runs
+`scripts/gx10_blackbox_monitor.ps1` every two minutes as an observe-only
+black-box check of `ocr.local` and `hack.local` (health + strict gate, commit
+freshness, Jingwei autonomy checks, off-host backup staleness). It never
+restarts or modifies the host. See [GX10_BLACKBOX_MONITOR.md](GX10_BLACKBOX_MONITOR.md)
+for signals, sinks, allowlisted fields, and verification commands.
+
+The host updater records its stage progress in
+`/var/lib/ocrdocs-updater/current-run.json` and, on a non-zero exit, a fixed-shape
+root-owned `last-failure.json` (`at`, `runStartedAt`, `commit`, `stage`,
+`exitCode`; stage labels only). Both files are removed by the next successful run.
