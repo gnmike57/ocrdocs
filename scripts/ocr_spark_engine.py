@@ -12,7 +12,6 @@
 # ==============================================================================
 
 import os
-import re
 import sys
 import gc
 import json
@@ -22,7 +21,6 @@ import logging
 
 import threading
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
-from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, Any, List, Tuple, Optional
 
@@ -186,14 +184,11 @@ logging.basicConfig(
 # ==============================================================================
 from au_field_extractor import (  # noqa: E402
     BANK_FIELD_PATTERNS,
-    _australian_today,
-    _overlaps,
     extract_australian_banking_fields,
     validate_australian_abn,
     validate_australian_bsb,
     validate_australian_dob,
     validate_australian_phone,
-    validate_australian_postcode,
 )
 
 # ==============================================================================
