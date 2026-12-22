@@ -335,8 +335,8 @@ export const CompareLightbox: React.FC<CompareLightboxProps> = ({
       d.moved = true;
       let x = Math.min(d.start.x, p.x);
       let y = Math.min(d.start.y, p.y);
-      let w = Math.min(1, Math.max(MIN_CROP, Math.abs(dx)));
-      let h = Math.min(1, Math.max(MIN_CROP, Math.abs(dy)));
+      const w = Math.min(1, Math.max(MIN_CROP, Math.abs(dx)));
+      const h = Math.min(1, Math.max(MIN_CROP, Math.abs(dy)));
       x = Math.min(Math.max(0, x), 1 - w);
       y = Math.min(Math.max(0, y), 1 - h);
       applyBBox({ x, y, w, h });

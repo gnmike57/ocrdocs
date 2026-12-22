@@ -46,7 +46,11 @@ keeper in a temp directory. `-Once` runs one pass.
 | Prune | SelfTest keeps exactly 7 of 9 |
 | Task | installed, started manually, `LastTaskResult 0`, next run 04:10 |
 
-## Drill from a copy
+## Drill from a copy (verified)
+
+The copied OCRdocs file was scp'd back to
+`/var/lib/ocrdocs-updater/restore-drills/incoming/app-copy.db` (0600) and run
+with `--backup`: integrity ok, 13,710 documents, deploy gate ok, 41.75 s.
 
 Copy a file from here to `/var/lib/ocrdocs-updater/restore-drills/incoming/`
 (mode 0600) on GX10 and run the restore drill with `--backup <that path>`;

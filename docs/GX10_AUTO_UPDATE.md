@@ -190,6 +190,18 @@ specific release manually, stop the application services, point
 `ocrdocs-worker.service`. Do not edit files inside a release directory; create
 a new commit/release instead.
 
+Prove a backup can actually serve before relying on it:
+
+```bash
+sudo python3 scripts/ocrdocs_restore_drill.py \
+  --expected-commit "$(basename "$(readlink -f /home/flak3dd/ocrdocs-current)" | cut -c1-12)"
+```
+
+The drill copies the newest usable backup to scratch, starts the current
+release against it on a loopback port, checks the reported document count and
+worker claim, runs the strict deploy gate, and writes an allowlisted report.
+See `docs/GX10_RESTORE_DRILL.md` for flags and the measured 2026-12-23 run.
+
 ## Security and operational notes
 
 - The updater stores no passwords or API keys. It uses the public GitHub
