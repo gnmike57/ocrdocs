@@ -20,7 +20,7 @@
     "test:integration": "node --test --test-timeout=30000 tests/dgxJobEndpoints.test.mjs tests/identities.test.mjs",
     "test:worker": "node --test --test-timeout=30000 tests/stage7TestIntegrity.test.mjs",
     "test:browser": "node --test --test-timeout=120000 tests/browser/suiteContract.test.mjs tests/browser/reviewFlow.test.mjs tests/browser/criticalFieldsReview.test.mjs",
-    "test:deployment": "node --test --test-timeout=30000 tests/deployment/suiteContract.test.mjs tests/deployment/autoUpdateContract.test.mjs tests/deployment/publishLiveContract.test.mjs tests/deployment/blackboxMonitorContract.test.mjs",
+    "test:deployment": "node --test --test-timeout=30000 tests/deployment/suiteContract.test.mjs tests/deployment/autoUpdateContract.test.mjs tests/deployment/publishLiveContract.test.mjs tests/deployment/blackboxMonitorContract.test.mjs tests/deployment/chatProvidersContract.test.mjs",
     "test:layout": "node --test --test-timeout=30000 tests/layoutGate.test.mjs tests/rearLinking.test.mjs tests/medicareTab.test.mjs tests/identifierBbox.test.mjs",
     "test:all": "npm run test:unit && npm run test:integration && npm run test:worker && npm run test:browser && npm run test:deployment && npm run test:layout",
     "test:python": "python -m pytest tests/python -q",

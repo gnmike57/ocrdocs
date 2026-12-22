@@ -776,7 +776,68 @@ app.get('/api/dgx/telemetry-report', (_req, res) => {
   });
 });
 
-// Gemini Multi-turn Chatbot Endpoint
+// Chat fallback chain: every configured LLM is attempted, in order, until one
+// answers. Local hub first (all of its advertised models), then Hinoki, then
+// Gemini. A provider without credentials is skipped, never fatal.
+type ChatProvider = { name: string; baseUrl: string; apiKey: string; models: string[] };
+
+const CHAT_TIMEOUT_MS = Math.max(5000, Number(process.env.OCRDOCS_CHAT_TIMEOUT_MS) || 45000);
+
+async function hubModels(baseUrl: string): Promise<string[]> {
+  const configured = (process.env.OCRDOCS_CHAT_MODELS || '')
+    .split(',').map((m) => m.trim()).filter(Boolean);
+  try {
+    const res = await fetch(`${baseUrl.replace(/\/$/, '')}/models`, { signal: AbortSignal.timeout(2500) });
+    if (res.ok) {
+      const data = await res.json() as { data?: Array<{ id?: string }> };
+      const live = (data.data || []).map((m) => m.id).filter((id): id is string => Boolean(id));
+      if (live.length > 0) return [...new Set([...configured, ...live])];
+    }
+  } catch {
+    // hub model discovery is optional; configured models still get tried
+  }
+  return configured;
+}
+
+async function openAICompatibleReply(
+  provider: ChatProvider, model: string,
+  messages: Array<{ role: string; content: string }>, systemInstruction: string,
+): Promise<string> {
+  const res = await fetch(`${provider.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(provider.apiKey ? { authorization: `Bearer ${provider.apiKey}` } : {}),
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: 'system', content: systemInstruction },
+        ...messages.map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content })),
+      ],
+      temperature: 0.7,
+    }),
+    signal: AbortSignal.timeout(CHAT_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
+  const text = data.choices?.[0]?.message?.content;
+  if (!text || !text.trim()) throw new Error('empty reply');
+  return text;
+}
+
+async function geminiReply(
+  model: string, messages: Array<{ role: string; content: string }>, systemInstruction: string,
+): Promise<string> {
+  const response = await getAIClient().models.generateContent({
+    model,
+    contents: messages.map((m) => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.content }] })),
+    config: { systemInstruction, temperature: 0.7 },
+  });
+  return response.text || '';
+}
+
+// Multi-turn chat with LLM fallback (local hub models -> Hinoki -> Gemini).
 app.post('/api/chat', async (req, res) => {
   try {
     const { messages, systemInstruction } = req.body;
@@ -784,36 +845,57 @@ app.post('/api/chat', async (req, res) => {
       return res.status(400).json({ error: "Missing or invalid 'messages' array" });
     }
 
-    const ai = getAIClient();
-
-    // Map conversation messages to GenAI format
-    const formattedContents = messages.map((m: { role: string; content: string }) => ({
-      role: m.role === 'user' ? 'user' : 'model',
-      parts: [{ text: m.content }],
-    }));
-
     const defaultSystemInstruction =
       'You are a Senior Australian Banking OCR Systems Architect. ' +
       'You specialize in enterprise OCR pipelines, a multi-pass Tesseract/PaddleOCR/EasyOCR/Surya ensemble running on NVIDIA DGX (Grace Blackwell) GPU clusters, ' +
       'VRAM throttling, CUDA stream concurrency, DuckDB integration, APRA banking regulatory formats, ' +
       'and ultra-high recall typo-tolerant regex extraction across Australian mortgage, credit card, ' +
       'and KYC banking application forms. Give clear, production-grade technical guidance with code snippets.';
+    const instruction = systemInstruction || defaultSystemInstruction;
 
-    const response = await ai.models.generateContent({
-      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-      contents: formattedContents,
-      config: {
-        systemInstruction: systemInstruction || defaultSystemInstruction,
-        temperature: 0.7,
-      },
+    const providers: ChatProvider[] = [];
+    const hubUrl = process.env.OCRDOCS_CHAT_HUB_URL || 'http://127.0.0.1:5555/v1';
+    providers.push({ name: 'hub', baseUrl: hubUrl, apiKey: process.env.OCRDOCS_CHAT_HUB_KEY || '', models: await hubModels(hubUrl) });
+    const hinokiKey = process.env.HINOKI_API_KEY || '';
+    if (hinokiKey) {
+      providers.push({
+        name: 'hinoki',
+        baseUrl: process.env.HINOKI_BASE_URL || 'https://inference.hinoki.security/v1',
+        apiKey: hinokiKey,
+        models: (process.env.HINOKI_MODELS || process.env.HINOKI_MODEL || 'hinoki-offensive')
+          .split(',').map((m) => m.trim()).filter(Boolean),
+      });
+    }
+    const geminiKey = process.env.GEMINI_API_KEY || '';
+    if (geminiKey) {
+      providers.push({ name: 'gemini', baseUrl: '', apiKey: geminiKey, models: [process.env.GEMINI_MODEL || 'gemini-2.5-flash'] });
+    }
+
+    const errors: Array<{ provider: string; model: string; error: string }> = [];
+    for (const provider of providers) {
+      for (const model of provider.models) {
+        try {
+          const reply = provider.name === 'gemini'
+            ? await geminiReply(model, messages, instruction)
+            : await openAICompatibleReply(provider, model, messages, instruction);
+          if (!reply.trim()) throw new Error('empty reply');
+          return res.json({ reply, provider: provider.name, model, attempts: errors.length + 1 });
+        } catch (error) {
+          errors.push({ provider: provider.name, model, error: errorMessage(error).slice(0, 160) });
+        }
+      }
+    }
+
+    console.error('Chat API Error: no provider answered', errors);
+    return res.status(502).json({
+      error: 'No configured LLM answered (tried all models)',
+      attempts: errors.length,
+      providers: providers.map((p) => p.name),
     });
-
-    const reply = response.text || 'No response generated.';
-    return res.json({ reply });
   } catch (error) {
-    console.error('Gemini Chat API Error:', error);
+    console.error('Chat API Error:', error);
     return res.status(500).json({
-      error: errorMessage(error) || 'Failed to communicate with Gemini API',
+      error: errorMessage(error) || 'Failed to communicate with the LLM providers',
     });
   }
 });
