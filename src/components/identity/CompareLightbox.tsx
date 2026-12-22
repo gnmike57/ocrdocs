@@ -734,6 +734,7 @@ export const CompareLightbox: React.FC<CompareLightboxProps> = ({
                       onError={handleImgError}
                       className="absolute max-w-none select-none pointer-events-none"
                       style={{
+                        maxWidth: 'none',
                         width: natural.w * effectiveScale,
                         height: natural.h * effectiveScale,
                         left: paneSize.w / 2 - (bbox.x + bbox.w / 2) * natural.w * effectiveScale,

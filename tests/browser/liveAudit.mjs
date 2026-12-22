@@ -165,6 +165,23 @@ try {
     if (await compare.count()) {
       await compare.click();
       await page.locator('[data-testid="compare-lightbox"]').waitFor({ state: 'visible', timeout: 10000 });
+      const zoom = page.locator('[data-testid="compare-crop-pane"] img').first();
+      await zoom.waitFor({ state: 'visible', timeout: 15000 });
+      await page.waitForFunction(() => {
+        const img = document.querySelector('[data-testid="compare-crop-pane"] img');
+        return Boolean(img && img.complete && img.naturalWidth > 0);
+      }, null, { timeout: 15000 });
+      const crop = await page.locator('[data-testid="compare-crop-pane"]').evaluate((pane) => {
+        const img = pane.querySelector('img');
+        if (!img) return { ok: false, reason: 'no zoom image' };
+        const pr = pane.getBoundingClientRect();
+        const ir = img.getBoundingClientRect();
+        const style = getComputedStyle(img);
+        const coversCenter = ir.left <= pr.left + pr.width / 2 && ir.right >= pr.left + pr.width / 2 &&
+          ir.top <= pr.top + pr.height / 2 && ir.bottom >= pr.top + pr.height / 2;
+        return { ok: style.maxWidth === 'none' && coversCenter, maxWidth: style.maxWidth, img: [ir.width, ir.height], pane: [pr.width, pr.height] };
+      });
+      if (!crop.ok) throw new Error(`crop pane broken: ${JSON.stringify(crop)}`);
       await shot('02b-identity-compare');
       await page.keyboard.press('Escape');
       await page.locator('[data-testid="compare-lightbox"]').waitFor({ state: 'hidden', timeout: 10000 });
