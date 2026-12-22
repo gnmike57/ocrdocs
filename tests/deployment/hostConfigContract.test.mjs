@@ -32,6 +32,6 @@ test('reconciler is check-first, additive, and verifies outcomes', () => {
   assert.match(script, /avahi-resolve -4 -n/);
   assert.match(script, /logrotate -d/);
   assert.match(script, /printf '%s\\n' \$missing >> "\$CONF"/);
-  const out = execFileSync('bash', ['-n', path.join(root, 'scripts/gx10_reconcile_host.sh').replaceAll('\\', '/')], { encoding: 'utf8' });
+  const out = execFileSync('bash', ['-n', 'gx10_reconcile_host.sh'], { cwd: path.join(root, 'scripts'), encoding: 'utf8' });
   assert.equal(out.trim(), '');
 });
