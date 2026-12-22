@@ -1,0 +1,10 @@
+/var/log/ocrdocs-auto-update.log /var/log/ocrdocs-watchdog.log {
+  su root root
+  daily
+  rotate 14
+  compress
+  delaycompress
+  missingok
+  notifempty
+  create 0640 root root
+}

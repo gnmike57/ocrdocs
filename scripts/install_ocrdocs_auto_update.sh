@@ -113,20 +113,13 @@ EOF
 chmod 0644 /etc/default/ocrdocs-update
 
 # Rotate updater/watchdog logs when present; watchdog is optional (minimal
-# restart-only configuration may not create its log).
-cat >/etc/logrotate.d/ocrdocs <<'LOGROTATE'
-/var/log/ocrdocs-auto-update.log /var/log/ocrdocs-watchdog.log {
-  su root root
-  daily
-  rotate 14
-  compress
-  delaycompress
-  missingok
-  notifempty
-  create 0640 root root
-}
-LOGROTATE
-chmod 0644 /etc/logrotate.d/ocrdocs
+# restart-only configuration may not create its log). Template lives in
+# deploy/gx10 so the reconciler and installer cannot drift from each other.
+install -D -m 0644 "$PROJECT_DIR/deploy/gx10/logrotate-ocrdocs" /etc/logrotate.d/ocrdocs
+
+# Canonical deploy channel (also enforced by the host reconciler).
+install -D -m 0644 "$PROJECT_DIR/deploy/gx10/ocrdocs-update.service.d/repo.conf" \
+  /etc/systemd/system/ocrdocs-update.service.d/repo.conf
 
 # The existing units remain in place. These managed drop-ins change only the
 # working directory and persistent paths. Existing queue/import policy (for
@@ -171,6 +164,14 @@ fi
 
 systemctl daemon-reload
 systemctl enable --now ocrdocs-update.timer ocrdocs-update.path
+
+# mDNS aliases, /etc/hosts and the LAN-IP Caddy vhost are reconciled from the
+# same repo templates. OCR-template failures are fatal; mDNS service absence is
+# WARN-only on a fresh host (the reconciler reports it and keeps going).
+if [[ -x "$PROJECT_DIR/scripts/gx10_reconcile_host.sh" || -f "$PROJECT_DIR/scripts/gx10_reconcile_host.sh" ]]; then
+  GX10_TEMPLATES="$PROJECT_DIR/deploy/gx10" bash "$PROJECT_DIR/scripts/gx10_reconcile_host.sh" --apply \
+    || echo "WARN host reconciliation reported drift; see output above" >&2
+fi
 
 echo "Starting the first atomic update (the old release remains available if it fails)..."
 if ! systemctl start ocrdocs-update.service; then
