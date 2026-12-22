@@ -36,7 +36,7 @@ jobs:
       - run: pip install ruff pytest
       - run: pip install -r scripts/requirements.txt
       - run: ruff check scripts tests/python
-      - run: python -m pytest tests/python/test_critical_field_rules.py tests/python/test_ocrdocs_health_gate.py tests/python/test_au_field_extractor_isolation.py -q
+      - run: python -m pytest tests/python/test_critical_field_rules.py tests/python/test_ocrdocs_health_gate.py tests/python/test_au_field_extractor_isolation.py tests/python/test_ocrdocs_restore_drill.py -q
 
   python-advisory:
     runs-on: ubuntu-latest
