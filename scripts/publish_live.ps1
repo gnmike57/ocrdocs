@@ -117,13 +117,12 @@ function Invoke-Gate {
 if ($InstallTask) {
   Ensure-StateDir
   $scriptPath = (Resolve-Path -LiteralPath $PSCommandPath).Path
-  $taskCommand = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -Once' -f $scriptPath
-  $create = & schtasks.exe /Create /TN $TaskName /SC MINUTE /MO 1 /TR $taskCommand /F 2>&1
-  if ($LASTEXITCODE -ne 0) {
-    Write-PublishLog ERROR ("could not register scheduled task: " + ($create | Out-String).Trim())
-    exit 1
-  }
-  Write-PublishLog INFO ("registered scheduled task {0} (every 1 minute)" -f $TaskName)
+  $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -Once' -f $scriptPath)
+  $trigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(1)) -RepetitionInterval (New-TimeSpan -Minutes 1)
+  $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
+    -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
+  Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+  Write-PublishLog INFO ("registered scheduled task {0} (every 1 minute, battery-safe)" -f $TaskName)
   exit 0
 }
 

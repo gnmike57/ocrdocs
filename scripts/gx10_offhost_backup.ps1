@@ -197,7 +197,8 @@ if ($InstallTask) {
   $action = New-ScheduledTaskAction -Execute $pwsh -Argument (
     '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Once' -f $PSCommandPath)
   $trigger = New-ScheduledTaskTrigger -Daily -At 4:10am
-  $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew
+  $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
+    -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
   Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
   Write-Output "INSTALLED $TaskName"
   exit 0
