@@ -42,6 +42,7 @@ reports `state=healthy`, active `hinoki-offensive`.
 
 ## Timeouts and limits
 
-`OCRDOCS_CHAT_TIMEOUT_MS` (default 45000, minimum 5000) bounds each model
-call. Hub model discovery is best-effort; if `/v1/models` is unreachable only
-the configured list is tried.
+`OCRDOCS_CHAT_TIMEOUT_MS` (cloud, default 45000) and
+`OCRDOCS_CHAT_HUB_TIMEOUT_MS` (local hub, default 20000) bound each model call;
+fast failures retry once. Hub model discovery is best-effort; if `/v1/models`
+is unreachable only the configured list is tried.
