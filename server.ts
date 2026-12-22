@@ -782,6 +782,9 @@ app.get('/api/dgx/telemetry-report', (_req, res) => {
 type ChatProvider = { name: string; baseUrl: string; apiKey: string; models: string[] };
 
 const CHAT_TIMEOUT_MS = Math.max(5000, Number(process.env.OCRDOCS_CHAT_TIMEOUT_MS) || 45000);
+// The local hub's currently active model can take ~40 s while a cloud model
+// answers in ~1 s. Cap the hub attempt so the fallback stays interactive.
+const HUB_TIMEOUT_MS = Math.max(5000, Number(process.env.OCRDOCS_CHAT_HUB_TIMEOUT_MS) || 20000);
 
 async function hubModels(baseUrl: string): Promise<string[]> {
   const configured = (process.env.OCRDOCS_CHAT_MODELS || '')
@@ -818,7 +821,7 @@ async function openAICompatibleReply(
       temperature: 0.7,
       stream: false,
     }),
-    signal: AbortSignal.timeout(CHAT_TIMEOUT_MS),
+    signal: AbortSignal.timeout(provider.name === 'hub' ? HUB_TIMEOUT_MS : CHAT_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json() as { choices?: Array<{ message?: { content?: string } }> };

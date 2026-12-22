@@ -14,6 +14,7 @@ const source = fs.readFileSync(path.join(project, 'server.ts'), 'utf8');
 test('chat fallback tries the local hub with all advertised models', () => {
   assert.match(source, /OCRDOCS_CHAT_HUB_URL \|\| 'http:\/\/127\.0\.0\.1:5555\/v1'/);
   assert.match(source, /\/models`, \{ signal: AbortSignal\.timeout/);
+  assert.match(source, /OCRDOCS_CHAT_HUB_TIMEOUT_MS/);
   assert.match(source, /for \(const model of provider\.models\)/);
 });
 
