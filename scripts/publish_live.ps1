@@ -6,8 +6,12 @@ Watches the local `main` branch (via a 1-minute Windows scheduled task named
 OCRDocsLivePublisher). When local main is ahead of the on-host bare repo
 gx10:/home/nick/ocrdocs-push.git, it:
   1. verifies fast-forward safety (remote main must be an ancestor of local main);
-  2. runs release gates in a clean detached git worktree (pre-existing dirty
-     worktree files are never included or touched);
+  2. runs the fast pre-push gates in a clean detached git worktree (pre-existing
+     dirty worktree files are never included or touched): type-check lint,
+     deployment contracts, focused Python gate tests. Target p95 <= 25 s, hard
+     gate < 60 s; the GX10 host updater remains authoritative for dependency
+     install, lint, production build, SQLite backup, strict health gate and
+     rollback;
   3. pushes only main with fast-forward semantics (never --force, never other refs).
 
 The host updater path unit watches the bare repo refs/heads and promotes the
@@ -38,6 +42,8 @@ $StateDir = Join-Path $env:LOCALAPPDATA 'OCRDocsLivePublisher'
 $LogFile = Join-Path $StateDir 'publish.log'
 $StatusFile = Join-Path $StateDir 'status.json'
 $LockFile = Join-Path $StateDir 'publish.lock'
+$MaxLogBytes = 1048576
+$script:RunWatch = $null
 
 function Ensure-StateDir {
   if (-not (Test-Path -LiteralPath $StateDir)) {
@@ -48,6 +54,14 @@ function Ensure-StateDir {
 function Write-PublishLog {
   param([string]$Level, [string]$Message)
   Ensure-StateDir
+  if (Test-Path -LiteralPath $LogFile) {
+    $logItem = Get-Item -LiteralPath $LogFile
+    if ($logItem.Length -gt $MaxLogBytes) {
+      $rotated = Join-Path $StateDir 'publish.log.1'
+      if (Test-Path -LiteralPath $rotated) { Remove-Item -LiteralPath $rotated -Force }
+      Move-Item -LiteralPath $LogFile -Destination $rotated -Force
+    }
+  }
   $line = "{0} [{1}] {2}" -f (Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK'), $Level, $Message
   Add-Content -LiteralPath $LogFile -Value $line -Encoding UTF8
   Write-Output $line
@@ -55,6 +69,10 @@ function Write-PublishLog {
 
 function Write-Status {
   param([hashtable]$Status)
+  if ($null -ne $script:RunWatch) {
+    $Status.completedAt = (Get-Date).ToString('o')
+    $Status.durationMs = [int]$script:RunWatch.ElapsedMilliseconds
+  }
   Ensure-StateDir
   $tmp = "$StatusFile.tmp.$PID"
   ($Status | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $tmp -Encoding UTF8
@@ -79,6 +97,7 @@ function Invoke-Gate {
   $oldLocation = Get-Location
   $oldEap = $ErrorActionPreference
   $gateLog = Join-Path $StateDir ("gate-{0}.log" -f $Name)
+  $watch = [System.Diagnostics.Stopwatch]::StartNew()
   try {
     $ErrorActionPreference = 'Continue'
     Set-Location -LiteralPath $WorkingDirectory
@@ -88,10 +107,11 @@ function Invoke-Gate {
     $code = 1
     try { ("gate exception: " + $_.Exception.Message) | Add-Content -LiteralPath $gateLog -Encoding UTF8 } catch { }
   } finally {
+    $watch.Stop()
     $ErrorActionPreference = $oldEap
     Set-Location -LiteralPath $oldLocation
   }
-  return @{ name = $Name; exitCode = $code }
+  return @{ name = $Name; exitCode = $code; durationMs = [int]$watch.ElapsedMilliseconds }
 }
 
 if ($InstallTask) {
@@ -119,7 +139,11 @@ if ($RemoveTask) {
 
 Ensure-StateDir
 $startedAt = (Get-Date).ToString('o')
+$script:RunWatch = [System.Diagnostics.Stopwatch]::StartNew()
 $status = @{
+  startedAt = $startedAt
+  completedAt = $null
+  durationMs = $null
   checkedAt = $startedAt
   head = $null
   remoteBefore = $null
@@ -188,7 +212,6 @@ try {
     New-Item -ItemType Junction -Path (Join-Path $tmp 'node_modules') -Target $nodeModules | Out-Null
 
     $gates += Invoke-Gate 'lint' 'npm' @('--prefix', $tmp, 'run', 'lint') $tmp
-    $gates += Invoke-Gate 'build' 'npm' @('--prefix', $tmp, 'run', 'build') $tmp
     $gates += Invoke-Gate 'test_deployment' 'npm' @('--prefix', $tmp, 'run', 'test:deployment') $tmp
     $pytestBase = Join-Path $tmp '.pytest-basetemp'
     $gates += Invoke-Gate 'python_tests' 'python' @('-m', 'pytest', 'tests/python/test_critical_field_rules.py', 'tests/python/test_ocrdocs_health_gate.py', '-q', '--basetemp', $pytestBase) $tmp

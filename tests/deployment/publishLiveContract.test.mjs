@@ -22,9 +22,15 @@ test('publish_live.ps1 enforces fast-forward main-only clean-worktree gates', as
   assert.match(script, /worktree', 'add', '--detach'/);
   assert.match(script, /-ItemType Junction/);
   assert.match(script, /run', 'lint'/);
-  assert.match(script, /run', 'build'/);
+  assert.doesNotMatch(script, /run', 'build'/);
   assert.match(script, /run', 'test:deployment'/);
   assert.match(script, /test_ocrdocs_health_gate\.py/);
+  assert.match(script, /durationMs/);
+  assert.match(script, /Stopwatch/);
+  assert.match(script, /startedAt/);
+  assert.match(script, /completedAt/);
+  assert.match(script, /1048576/);
+  assert.match(script, /publish\.log\.1/);
   assert.doesNotMatch(script, /test_queue_image_cleanup\.py/);
   assert.match(script, /--basetemp/);
   assert.match(script, /Join-Path \$tmp '\.pytest-basetemp'/);
@@ -55,4 +61,12 @@ test('publish_live.ps1 enforces fast-forward main-only clean-worktree gates', as
     assert.equal(parse.status, 0, parse.stdout + parse.stderr);
     assert.match(parse.stdout, /PARSE_OK/);
   }
+});
+
+test('test:deployment wires the publisher contract; host updater keeps the build gate', async () => {
+  const packageJson = JSON.parse(await fs.promises.readFile(path.join(project, 'package.json'), 'utf8'));
+  assert.match(packageJson.scripts['test:deployment'], /tests\/deployment\/publishLiveContract\.test\.mjs/);
+  const updater = await fs.promises.readFile(path.join(project, 'scripts', 'ocrdocs-auto-update.sh'), 'utf8');
+  assert.match(updater, /npm --prefix .* run build/);
+  assert.match(updater, /npm --prefix .* run lint/);
 });
