@@ -14,11 +14,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - run: npm ci
+      - run: npx playwright install --with-deps chromium
       - run: npm run lint
       - run: npm run lint:eslint
       - run: npm run build
       - run: npm test
+      - run: npm run test:deployment
+      - run: npm run test:browser
 
   python:
     runs-on: ubuntu-latest
@@ -30,5 +36,16 @@ jobs:
       - run: pip install ruff pytest
       - run: pip install -r scripts/requirements.txt
       - run: ruff check scripts tests/python
+      - run: python -m pytest tests/python/test_critical_field_rules.py tests/python/test_ocrdocs_health_gate.py -q
+
+  python-advisory:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install ruff pytest
+      - run: pip install -r scripts/requirements.txt
       - run: python -m pytest tests/python -q
-        continue-on-error: true

@@ -87,6 +87,24 @@ aggregate counts only.
 6. Also verify `GET /api/critical-fields/review` returns `count: 0` after the
    audit refresh (no row values printed).
 
+## Browser E2E coverage
+
+`tests/browser/criticalFieldsReview.test.mjs` drives the real review panel in
+Chromium through the shared harness (`tests/browser/browserHarness.mjs`,
+Playwright pinned to `1.62.1`). It uploads a synthetic document, marks a BSB
+and a DOB row invalid directly in `critical_field_audit`, clicks
+`2 critical values need review`, edits the BSB item to `083-004` and clears the
+DOB item in the dialog, runs the real `scripts/audit_critical_fields.py
+--apply --backup <tmp>`, asserts `/api/documents/count` reports
+`criticalInvalid: 0`, and reloads to confirm the button disappears with zero
+page errors. `npm run test:browser` runs the contract, the reviewer flow, and
+this critical-fields E2E as explicit files (no glob) and is blocking in CI;
+`CI=true` turns a missing Playwright/browser into a failure instead of a skip.
+On the GX10 host, run it from a writable copy with
+`OCRDOCS_PLAYWRIGHT_MODULE=/home/nick/joefortune/automation-engine/node_modules/playwright`,
+`PLAYWRIGHT_BROWSERS_PATH=/home/nick/.cache/ms-playwright`, and
+`OCRDOCS_TEST_TMPDIR=/tmp`.
+
 ## Rollback / safety
 
 - If a correction is wrong, fix it in the UI (saving another correction) and
