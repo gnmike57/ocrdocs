@@ -22,7 +22,7 @@ folders under `/home/nick/ocr` on the GX10. Read-only pre-checks confirmed:
 | `/home/nick/ocr/rework.unsupported` | 19,284 | 33,490,113,738 | extensionless, `.js`, `.text`, `.dll`, `.zst` |
 | `/home/nick/ocr/quarantine_error` | 296 | 1,283,388,246 | PNG 143, JPEG 135, WebP 12, PDF 5, JSONL manifest 1 |
 | `/home/nick/ocr/rework.failed` | 389 | 2,027,443,273 | `.gz` 337, `.zip` 38, `.rar` 7, `.7z` 5, `.msix` 1, `.tar` 1 |
-| **Total** | **85,456** | **62,276,011,240 (~60.4 GiB)** | |
+| **Total** | **85,456** | **62,276,011,240 (~58.0 GiB / 62.3 GB)** | |
 
 ## Post-purge verification
 
