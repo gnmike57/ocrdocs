@@ -39,7 +39,12 @@ param(
   [string]$PythonPath = $null,
   [string]$WebhookUrl = '',
   [string]$BackupManifestPath = (Join-Path $env:USERPROFILE '.gx10-backups\manifest.json'),
-  [int]$BackupStaleHours = 36
+  [int]$BackupStaleHours = 36,
+  [string]$HostMetricsCommand = 'cat /var/lib/gx10/metrics.json',
+  [int]$HostMetricsMaxAgeSeconds = 600,
+  [double]$HostDiskHighPct = 90,
+  [double]$HostPsiHigh = 25,
+  [switch]$NoHostMetrics
 )
 
 $ErrorActionPreference = 'Stop'
@@ -785,6 +790,12 @@ function Invoke-SelfTest {
     @{ entries = @(@{ service = 'ocrdocs'; copiedAt = $now.AddHours(-40).ToString('o') }) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
     $stale = Get-BackupObservation -ManifestPath $manifestPath -StaleHours 36 -Now $now
     Add-SelfTestResult 'backup_stale_signal' (($stale.signal.ok -eq $false) -and (@($stale.signal.errors) -contains 'backup_copy_stale'))
+  $hostOk = Get-HostMetricsObservation -Metrics @{ at = $now.ToString('o'); diskUsedPct = 50; memPsiAvg10 = 1; failedCriticalUnits = @() } -Now $now
+  $hostBad = Get-HostMetricsObservation -Metrics @{ at = $now.ToString('o'); diskUsedPct = 95; memPsiAvg10 = 40; failedCriticalUnits = @('x.service') } -Now $now
+  $hostStale = Get-HostMetricsObservation -Metrics @{ at = $now.AddHours(-2).ToString('o'); diskUsedPct = 10; memPsiAvg10 = 0; failedCriticalUnits = @() } -Now $now
+  Add-SelfTestResult 'host_metrics_ok' ($hostOk.signal.ok -eq $true)
+  Add-SelfTestResult 'host_metrics_alerts' (($hostBad.signal.ok -eq $false) -and (@($hostBad.signal.errors) -contains 'host_disk_high') -and (@($hostBad.signal.errors) -contains 'host_mem_psi_high') -and (@($hostBad.signal.errors) -contains 'host_failed_units'))
+  Add-SelfTestResult 'host_metrics_stale' (($hostStale.signal.ok -eq $false) -and (@($hostStale.signal.errors) -contains 'host_metrics_stale'))
 
     $statePath = Join-Path $tmp 'state.json'
     Set-Content -LiteralPath $statePath -Value 'not-json{{' -Encoding UTF8
@@ -799,6 +810,38 @@ function Invoke-SelfTest {
     Write-Output ("SELFTEST FAILURES={0}" -f $script:SelfTestFailures)
   }
 }
+
+# ---------------------------------------------------------------------------
+# Host metrics (T11, observe-only): one fixed SSH read of an allowlisted file.
+# ---------------------------------------------------------------------------
+
+function Get-HostMetricsObservation {
+  param($Metrics, [DateTimeOffset]$Now = [DateTimeOffset]::Now, [int]$MaxAgeSeconds = 600, [double]$DiskHighPct = 90, [double]$PsiHigh = 25)
+  if ($null -eq $Metrics) {
+    return @{ signal = @{ ok = $true; errors = @(); pending = $true }; status = @{ metrics = 'absent' } }
+  }
+  $errors = @()
+  try {
+    $stamp = [DateTimeOffset]::Parse([string]$Metrics['at'], [System.Globalization.CultureInfo]::InvariantCulture)
+    $age = ($Now - $stamp).TotalSeconds
+    if ($age -gt $MaxAgeSeconds -or $age -lt -120) { $errors += 'host_metrics_stale' }
+  } catch {
+    $errors += 'host_metrics_invalid'
+  }
+  try {
+    if ([double]$Metrics['diskUsedPct'] -ge $DiskHighPct) { $errors += 'host_disk_high' }
+    if ($null -ne $Metrics['memPsiAvg10'] -and [double]$Metrics['memPsiAvg10'] -ge $PsiHigh) { $errors += 'host_mem_psi_high' }
+    if (@($Metrics['failedCriticalUnits']).Count -gt 0) { $errors += 'host_failed_units' }
+  } catch {
+    $errors += 'host_metrics_invalid'
+  }
+  return @{
+    signal = @{ ok = ($errors.Count -eq 0); errors = @($errors); pending = $false }
+    status = @{ metrics = $(if ($errors.Count -eq 0) { 'ok' } else { 'alert' }); diskUsedPct = $Metrics['diskUsedPct']; memPsiAvg10 = $Metrics['memPsiAvg10'] }
+  }
+}
+
+
 
 # ---------------------------------------------------------------------------
 # Task management
@@ -907,10 +950,20 @@ $jwObs = Get-JingweiObservation -Health $jwHealth -Autonomy $jwAutonomy -Now $no
 
 $backupObs = Get-BackupObservation -ManifestPath $BackupManifestPath -StaleHours $BackupStaleHours -Now $now
 
+$hostMetrics = $null
+if (-not $NoHostMetrics) {
+  $hostRun = Invoke-External -FilePath 'ssh' -Arguments @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', 'gx10', $HostMetricsCommand) -TimeoutMs 12000
+  if ($hostRun.exitCode -eq 0 -and $hostRun.stdout.Trim()) {
+    try { $hostMetrics = ConvertTo-HashtableDeep ($hostRun.stdout | ConvertFrom-Json) } catch { $hostMetrics = $null }
+  }
+}
+$hostObs = Get-HostMetricsObservation -Metrics $hostMetrics -Now $now -MaxAgeSeconds $HostMetricsMaxAgeSeconds -DiskHighPct $HostDiskHighPct -PsiHigh $HostPsiHigh
+
 $signals = @{}
 foreach ($key in $ocrObs.signals.Keys) { $signals[$key] = $ocrObs.signals[$key] }
 foreach ($key in $jwObs.signals.Keys) { $signals[$key] = $jwObs.signals[$key] }
 $signals['backup_copy_stale'] = $backupObs.signal
+$signals['host_metrics'] = $hostObs.signal
 
 $config = Read-MonitorConfig -StateDir $StateDir
 $effectiveWebhook = ''

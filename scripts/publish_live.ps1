@@ -214,7 +214,7 @@ try {
     $gates += Invoke-Gate 'lint' 'npm' @('--prefix', $tmp, 'run', 'lint') $tmp
     $gates += Invoke-Gate 'test_deployment' 'npm' @('--prefix', $tmp, 'run', 'test:deployment') $tmp
     $pytestBase = Join-Path $tmp '.pytest-basetemp'
-    $gates += Invoke-Gate 'python_tests' 'python' @('-m', 'pytest', 'tests/python/test_critical_field_rules.py', 'tests/python/test_ocrdocs_health_gate.py', 'tests/python/test_au_field_extractor_isolation.py', 'tests/python/test_ocrdocs_restore_drill.py', '-q', '--basetemp', $pytestBase) $tmp
+    $gates += Invoke-Gate 'python_tests' 'python' @('-m', 'pytest', 'tests/python/test_critical_field_rules.py', 'tests/python/test_ocrdocs_health_gate.py', 'tests/python/test_au_field_extractor_isolation.py', 'tests/python/test_ocrdocs_restore_drill.py', 'tests/python/test_gx10_inventory.py', '-q', '--basetemp', $pytestBase) $tmp
   } finally {
     $oldEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'

@@ -38,6 +38,21 @@ cmp_install "$TEMPLATES/logrotate-ocrdocs" /etc/logrotate.d/ocrdocs
 cmp_install "$TEMPLATES/gx10-mdns-aliases.service.d/restart.conf" \
   /etc/systemd/system/gx10-mdns-aliases.service.d/restart.conf
 
+# Host metrics (T11): observe-only snapshot used by the off-host monitor.
+if [[ -f /opt/gx10-host-metrics ]] && cmp -s "$TEMPLATES/../../scripts/gx10_host_metrics.py" /opt/gx10-host-metrics; then
+  say OK /opt/gx10-host-metrics
+else
+  drift=1
+  if [[ "$MODE" == apply ]]; then
+    install -m 0755 "$TEMPLATES/../../scripts/gx10_host_metrics.py" /opt/gx10-host-metrics \
+      && say CHANGED /opt/gx10-host-metrics && changed=1
+  else
+    say DRIFT /opt/gx10-host-metrics
+  fi
+fi
+cmp_install "$TEMPLATES/gx10-host-metrics.service" /etc/systemd/system/gx10-host-metrics.service
+cmp_install "$TEMPLATES/gx10-host-metrics.timer" /etc/systemd/system/gx10-host-metrics.timer
+
 # Alias daemon: the version that reads the LAN address from the default route
 # instead of advertising the NordVPN interface (10.5.0.2).
 if cmp -s "$TEMPLATES/gx10_sync_daemon.py" /opt/gx10_sync_daemon.py; then
@@ -158,6 +173,7 @@ if [[ "$MODE" == apply ]]; then
         && systemctl reload caddy || say WARN "caddy reload failed after validation"
     fi
     systemctl restart gx10-mdns-aliases.service || say WARN "mdns alias restart failed"
+    systemctl enable --now gx10-host-metrics.timer >/dev/null 2>&1 || say WARN "host metrics timer could not be enabled"
     sleep 3
   fi
 fi

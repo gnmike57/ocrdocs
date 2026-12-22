@@ -1,0 +1,6 @@
+[Unit]
+Description=GX10 host metrics snapshot (observe-only, allowlisted)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/gx10-host-metrics

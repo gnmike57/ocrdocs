@@ -98,6 +98,19 @@ The live snapshot truthfully reports the actual state: a degraded Jingwei LLM
 profile appears as the `jingwei_llm_degraded` signal rather than a forced
 "healthy" summary.
 
+## Host metrics (T11)
+
+`scripts/gx10_host_metrics.py` runs from `gx10-host-metrics.timer` every five
+minutes and writes `/var/lib/gx10/metrics.json` (0644) with only:
+`at`, `diskUsedPct`, `memAvailablePct`, `memPsiAvg10`,
+`failedCriticalUnits`. The monitor reads that one fixed path over one
+`ssh -o BatchMode=yes gx10 'cat /var/lib/gx10/metrics.json'` command and adds
+the `host_metrics` signal: stale >10 min, `host_disk_high` at >=90 %,
+`host_mem_psi_high` at PSI avg10 >=25, `host_failed_units` when any allowlisted
+critical unit is failed. Missing metrics is `pending`, not an alert. Synthetic
+coverage is in `-SelfTest` (`host_metrics_ok`, `host_metrics_alerts`,
+`host_metrics_stale`, 16/16 pass on 2026-12-23).
+
 Contract coverage: `tests/deployment/blackboxMonitorContract.test.mjs`
 (observe-only/no-restart assertions, allowlist checks, PowerShell parse, and
 `-SelfTest` when PowerShell is present).
