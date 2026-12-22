@@ -7,8 +7,8 @@ and, inside each provider, every model it advertises, until one answers.
 
 1. **Local hub** — `OCRDOCS_CHAT_HUB_URL` (default `http://127.0.0.1:5555/v1`).
    Models are discovered live from `/v1/models` (2.5 s timeout) and merged with
-   `OCRDOCS_CHAT_MODELS` if set. Today the hub advertises `qwen4-unbound`,
-   `muse-glimmer`, `inkling-2-mini`; a model that fails (502, timeout, empty
+   `OCRDOCS_CHAT_MODELS` if set. The live list is authoritative (it switched to
+   `nemo-chonk-solo` when the hub stack changed); a model that fails (502, timeout, empty
    reply) is skipped and the next one is tried.
 2. **Hinoki** — enabled only when `HINOKI_API_KEY` is present.
    `HINOKI_BASE_URL` default `https://inference.hinoki.security/v1`,
