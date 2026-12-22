@@ -24,7 +24,8 @@
     "test:layout": "node --test --test-timeout=30000 tests/layoutGate.test.mjs tests/rearLinking.test.mjs tests/medicareTab.test.mjs tests/identifierBbox.test.mjs",
     "test:all": "npm run test:unit && npm run test:integration && npm run test:worker && npm run test:browser && npm run test:deployment && npm run test:layout",
     "test:python": "python -m pytest tests/python -q",
-    "audit:live": "node scripts/live_dom_audit.mjs"
+    "audit:live": "node scripts/live_dom_audit.mjs",
+    "audit:live-ui": "node tests/browser/liveAudit.mjs"
   },
   "dependencies": {
     "@google/genai": "2.22.0",

@@ -126,6 +126,8 @@ install -D -m 0644 "$PROJECT_DIR/deploy/gx10/ocrdocs-update.service.d/repo.conf"
 # example the queue watcher and purge-unverified setting) is deliberately not
 # overwritten here; preserve the host's current queue.conf and .env.
 install -d -m 0755 /etc/systemd/system/ocrdocs-server.service.d
+install -D -m 0644 "$PROJECT_DIR/deploy/gx10/ocrdocs-server.service.d/oom.conf" \
+  /etc/systemd/system/ocrdocs-server.service.d/zz-ocrdocs-oom.conf
 cat >/etc/systemd/system/ocrdocs-server.service.d/zz-ocrdocs-release.conf <<EOF
 [Service]
 WorkingDirectory=$CURRENT_LINK

@@ -37,6 +37,9 @@ cmp_install "$TEMPLATES/ocrdocs-update.service.d/repo.conf" \
 cmp_install "$TEMPLATES/logrotate-ocrdocs" /etc/logrotate.d/ocrdocs
 cmp_install "$TEMPLATES/gx10-mdns-aliases.service.d/restart.conf" \
   /etc/systemd/system/gx10-mdns-aliases.service.d/restart.conf
+cmp_install "$TEMPLATES/ocrdocs-server.service.d/oom.conf" \
+  /etc/systemd/system/ocrdocs-server.service.d/zz-ocrdocs-oom.conf
+cmp_install "$TEMPLATES/systemd-resolved-fallback.conf" /etc/systemd/resolved.conf.d/fallback.conf
 
 # Host metrics (T11): observe-only snapshot used by the off-host monitor.
 if [[ -f /opt/gx10-host-metrics ]] && cmp -s "$TEMPLATES/../../scripts/gx10_host_metrics.py" /opt/gx10-host-metrics; then
@@ -174,6 +177,7 @@ if [[ "$MODE" == apply ]]; then
     fi
     systemctl restart gx10-mdns-aliases.service || say WARN "mdns alias restart failed"
     systemctl enable --now gx10-host-metrics.timer >/dev/null 2>&1 || say WARN "host metrics timer could not be enabled"
+    systemctl restart systemd-resolved >/dev/null 2>&1 || say WARN "systemd-resolved restart failed"
     sleep 3
   fi
 fi
@@ -191,6 +195,11 @@ for name in ocr.local hack.local; do
     drift=1; say DRIFT "mDNS $name -> ${resolved:-none} (want $LAN_IP)"
   fi
 done
+if getent hosts github.com >/dev/null 2>&1; then
+  say OK "public DNS resolution"
+else
+  say WARN "public DNS resolution failed"
+fi
 
 say SUMMARY "mode=$MODE changed=$changed drift=$drift"
 [[ $drift -eq 0 ]] && exit 0

@@ -816,6 +816,7 @@ async function openAICompatibleReply(
         ...messages.map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content })),
       ],
       temperature: 0.7,
+      stream: false,
     }),
     signal: AbortSignal.timeout(CHAT_TIMEOUT_MS),
   });
@@ -874,14 +875,22 @@ app.post('/api/chat', async (req, res) => {
     const errors: Array<{ provider: string; model: string; error: string }> = [];
     for (const provider of providers) {
       for (const model of provider.models) {
-        try {
-          const reply = provider.name === 'gemini'
-            ? await geminiReply(model, messages, instruction)
-            : await openAICompatibleReply(provider, model, messages, instruction);
-          if (!reply.trim()) throw new Error('empty reply');
-          return res.json({ reply, provider: provider.name, model, attempts: errors.length + 1 });
-        } catch (error) {
-          errors.push({ provider: provider.name, model, error: errorMessage(error).slice(0, 160) });
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const reply = provider.name === 'gemini'
+              ? await geminiReply(model, messages, instruction)
+              : await openAICompatibleReply(provider, model, messages, instruction);
+            if (!reply.trim()) throw new Error('empty reply');
+            return res.json({ reply, provider: provider.name, model, attempts: errors.length + 1 });
+          } catch (error) {
+            const detail = errorMessage(error).slice(0, 160);
+            errors.push({ provider: provider.name, model, error: detail });
+            // A slow local model already consumed the full per-call timeout; a
+            // second identical wait would double the user-visible latency. Only
+            // retry fast failures (upstream 5xx, connection reset).
+            if (/timeout|aborted/i.test(detail)) break;
+            await new Promise((resolve) => setTimeout(resolve, 500));
+          }
         }
       }
     }
