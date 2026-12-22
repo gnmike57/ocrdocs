@@ -28,6 +28,16 @@ test('automatic GX10 updates are atomic, locked, and fail closed', async () => {
   assert.match(updater, /database_backup/);
   assert.match(updater, /PREVIOUS_LINK/);
   assert.match(updater, /LAST_GOOD_LINK/);
+  assert.match(updater, /last-failure\.json/);
+  assert.match(updater, /current-run\.json/);
+  assert.match(updater, /set_stage/);
+  assert.match(updater, /write_failure/);
+  assert.match(updater, /runStartedAt/);
+  assert.match(updater, /exitCode/);
+  assert.match(updater, /control-plane/);
+  assert.match(updater, /-wal/);
+  assert.match(updater, /-shm/);
+  assert.match(updater, /0o600/);
   assert.match(updater, /DATA_ROOT\/\.env/);
   assert.doesNotMatch(updater, /DGX_WORKER_TOKEN\s*=\s*['"][^'"]+['"]/);
   const reconciler = await read('scripts/reconcile_verified_corpus.py');

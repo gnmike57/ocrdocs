@@ -75,6 +75,99 @@ fail() {
   exit 1
 }
 
+# Failure ledger + per-stage progress for the updater (root-owned, 0600).
+# Fixed labels only: a stale current-run.json from a killed process is
+# distinguishable from a recorded failure without logging raw output/PHI.
+RUN_STARTED_AT="$(date --iso-8601=seconds)"
+CURRENT_STAGE="preflight"
+COMMIT=""
+BUILD_DIR=""
+SWITCHED=0
+PREVIOUS_TARGET=""
+
+set_stage() {
+  local candidate="$1"
+  case "$candidate" in
+    preflight|fetch|build|backup|switch|health|worker|control-plane) ;;
+    *) return 0 ;;
+  esac
+  CURRENT_STAGE="$candidate"
+  local tmp="$STATE_ROOT/current-run.json.tmp.$$"
+  if python3 - "$tmp" "$$" "$RUN_STARTED_AT" "$CURRENT_STAGE" <<'PY' 2>/dev/null
+import json
+import os
+import sys
+
+path, pid, started_at, stage = sys.argv[1:5]
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump({"pid": int(pid), "startedAt": started_at, "stage": stage}, handle, sort_keys=True)
+    handle.write("\n")
+os.chmod(path, 0o600)
+PY
+  then
+    chown root:root "$tmp" 2>/dev/null || true
+    mv -Tf -- "$tmp" "$STATE_ROOT/current-run.json" 2>/dev/null || rm -f -- "$tmp" 2>/dev/null || true
+  else
+    rm -f -- "$tmp" 2>/dev/null || true
+  fi
+}
+
+write_failure() {
+  local exit_code="$1"
+  local commit="${COMMIT:-}"
+  [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || commit=""
+  local target="$STATE_ROOT/last-failure.json"
+  local tmp="${target}.tmp.$$"
+  if python3 - "$tmp" "$(date --iso-8601=seconds)" "$RUN_STARTED_AT" "$commit" "$CURRENT_STAGE" "$exit_code" <<'PY' 2>/dev/null
+import json
+import os
+import sys
+
+path, at, started_at, commit, stage, exit_code = sys.argv[1:7]
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(
+        {
+            "at": at,
+            "runStartedAt": started_at,
+            "commit": commit,
+            "stage": stage,
+            "exitCode": int(exit_code),
+        },
+        handle,
+        sort_keys=True,
+    )
+    handle.write("\n")
+os.chmod(path, 0o600)
+PY
+  then
+    chown root:root "$tmp" 2>/dev/null || true
+    mv -Tf -- "$tmp" "$target" 2>/dev/null || rm -f -- "$tmp" 2>/dev/null || true
+  else
+    rm -f -- "$tmp" 2>/dev/null || true
+  fi
+}
+
+on_exit() {
+  local status=$?
+  if [[ "$status" -ne 0 ]]; then
+    write_failure "$status" || true
+  else
+    rm -f -- "$STATE_ROOT/last-failure.json" "$STATE_ROOT/current-run.json" 2>/dev/null || true
+  fi
+  if [[ -n "$BUILD_DIR" && -d "$BUILD_DIR" ]]; then
+    rm -rf -- "$BUILD_DIR"
+  fi
+  if [[ "$status" -ne 0 && "$SWITCHED" -eq 1 && -n "$PREVIOUS_TARGET" && -d "$PREVIOUS_TARGET" ]]; then
+    log ERROR "update failed after switching; restoring previous release ${PREVIOUS_TARGET}"
+    atomic_link "$PREVIOUS_TARGET" || true
+    systemctl restart "$SERVER_SERVICE" || true
+    if systemctl is-active --quiet "$WORKER_SERVICE"; then
+      systemctl restart "$WORKER_SERVICE" || true
+    fi
+  fi
+  exit "$status"
+}
+
 require_command() {
   command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
 }
@@ -91,6 +184,7 @@ id "$BUILD_USER" >/dev/null 2>&1 || fail "build user does not exist: $BUILD_USER
 [[ "$BUILD_USER" != "root" && "$BUILD_USER" != "$SERVICE_USER" ]] || fail "build user must be isolated from the service and root accounts"
 BUILD_GROUP="$(id -gn "$BUILD_USER")"
 git check-ref-format --branch "$BRANCH" >/dev/null 2>&1 || fail "invalid update branch: $BRANCH"
+trap on_exit EXIT
 
 # Code and updater state are root-owned. Only the service account can read the
 # persistent data tree; the isolated builder cannot read that tree at all.
@@ -189,7 +283,9 @@ PY
   # grow without bound.
   find "$BACKUP_ROOT" -maxdepth 1 -type f -name 'app-*.db' -printf '%T@ %p\n' 2>/dev/null \
     | sort -nr | tail -n +4 | cut -d' ' -f2- | while IFS= read -r old_backup; do
-        [[ -n "$old_backup" ]] && rm -f -- "$old_backup"
+        if [[ -n "$old_backup" ]]; then
+          rm -f -- "$old_backup" "$old_backup-wal" "$old_backup-shm"
+        fi
       done
   log INFO "SQLite backup verified before release switch: $backup"
 }
@@ -424,30 +520,12 @@ recover_previous_if_unhealthy
 
 # Keep a shell-safe record of the last successful run without putting secrets
 # in the repository or in the updater's command line.
-printf '%s\n' "$(date --iso-8601=seconds)" >"$STATE_ROOT/last-run-started"
-BUILD_DIR=""
-SWITCHED=0
+printf '%s\n' "$RUN_STARTED_AT" >"$STATE_ROOT/last-run-started"
 PREVIOUS_TARGET="$(current_target)"
-
-on_exit() {
-  local status=$?
-  if [[ -n "$BUILD_DIR" && -d "$BUILD_DIR" ]]; then
-    rm -rf -- "$BUILD_DIR"
-  fi
-  if [[ "$status" -ne 0 && "$SWITCHED" -eq 1 && -n "$PREVIOUS_TARGET" && -d "$PREVIOUS_TARGET" ]]; then
-    log ERROR "update failed after switching; restoring previous release ${PREVIOUS_TARGET}"
-    atomic_link "$PREVIOUS_TARGET" || true
-    systemctl restart "$SERVER_SERVICE" || true
-    if systemctl is-active --quiet "$WORKER_SERVICE"; then
-      systemctl restart "$WORKER_SERVICE" || true
-    fi
-  fi
-  exit "$status"
-}
-trap on_exit EXIT
 
 # The source checkout is updater-owned. It is never the live application and
 # can therefore be reset/fetched without touching runtime data or user files.
+set_stage fetch
 if [[ ! -d "$SOURCE_ROOT/.git" ]]; then
   rm -rf -- "$SOURCE_ROOT"
   install -d -m 0750 -o root -g root "$SOURCE_ROOT"
@@ -465,8 +543,10 @@ git -C "$SOURCE_ROOT" checkout --detach --force "$COMMIT" >/dev/null
 
 PREVIOUS_COMMIT="$(current_commit)"
 if [[ "$PREVIOUS_COMMIT" == "$COMMIT" ]]; then
+  set_stage health
   if health_matches_commit "$COMMIT"; then
     log INFO "already on current commit ${COMMIT}; refreshing worker if needed"
+    set_stage worker
     restart_worker_when_safe "$COMMIT"
     refresh_lite_workers
     atomic_state_link "$(current_target)" "$LAST_GOOD_LINK" || log WARN "could not persist last-good release pointer"
@@ -478,6 +558,7 @@ if [[ "$PREVIOUS_COMMIT" == "$COMMIT" ]]; then
   exit 1
 fi
 
+set_stage build
 log INFO "building release ${COMMIT}"
 BUILD_DIR="$(mktemp -d "$BUILD_ROOT/.build-${COMMIT}.XXXXXX")"
 # git archive is a clean, tracked-file-only input: secrets, data, uploads,
@@ -529,17 +610,22 @@ log INFO "switching current release to ${COMMIT}"
 if [[ -n "$PREVIOUS_TARGET" && -d "$PREVIOUS_TARGET" ]]; then
   atomic_state_link "$PREVIOUS_TARGET" "$PREVIOUS_LINK" || fail "could not persist previous release pointer"
 fi
+set_stage backup
 database_backup
+set_stage switch
 atomic_link "$RELEASE_DIR"
 SWITCHED=1
+set_stage health
 systemctl restart "$SERVER_SERVICE"
 if ! wait_for_health "$COMMIT"; then
   fail "new release did not become healthy; rolling back"
 fi
 
+set_stage control-plane
 refresh_control_plane "$RELEASE_DIR"
 atomic_state_link "$RELEASE_DIR" "$LAST_GOOD_LINK" || log WARN "could not persist last-good release pointer"
 log INFO "server is healthy on ${COMMIT}; refreshing worker when its queue is idle"
+set_stage worker
 restart_worker_when_safe "$COMMIT" 1
 refresh_lite_workers 1
 prune_releases
