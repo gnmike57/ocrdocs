@@ -447,3 +447,33 @@ with their environmental cause.
   traffic fixtures); CI on GitHub runners is the authoritative gate.
 - T12 drill-from-copy executed (41.75 s, gate ok); no longer residual.
 - T11 metrics memory counters are `[N/A]` with this GPU driver; only utilisation.
+
+### Live UI audit (operator request, 2026-12-23)
+
+`tests/browser/liveAudit.mjs` (`npm run audit:live-ui`) drives the live site:
+all three tabs, identity list search, three identity profiles (first/second/last),
+profile copy + side-by-side compare/zoom crop + source preview + review panel,
+export ZIP HEAD, unassigned document profile, Medicare search/detail/Afterpay
+generator, Copilot assistant reply, and 390x844 layouts for every tab plus the
+identity profile. Each run writes screenshots + `summary.json` to
+`%TEMP%\ocr-live-audit\<ts>\`.
+
+Defects found by it and fixed in this pass:
+
+- **Zoomed crop rendered black**: the unlayered global `img { max-width:100% }`
+  outranked Tailwind's layered `max-w-none`, clamping the transformed image to
+  the pane width while its scaled height pushed it off-pane. Inline
+  `maxWidth:none`; the audit now asserts the zoom image covers the pane centre
+  (`src/components/identity/CompareLightbox.tsx`).
+- **OCRdocs OOM-killed** at a 543 MB footprint under whole-host memory pressure
+  (121 GiB total, 4 GiB available). Added `OOMScoreAdjust=-500` drop-in, wired
+  through the reconciler and installer.
+- **systemd-resolved stopped answering**, breaking Hinoki/cloud chat and GitHub
+  fetches while LAN names worked. Added public `FallbackDNS` and a reconcile
+  check for public resolution.
+- **Chat 502**: the active hub model took ~40 s and Hinoki intermittently
+  returned 502; hub attempts are capped at 20 s and fast failures retry once.
+
+The final 21-check run (after the fixes) is recorded with 0 unexpected HTTP
+responses apart from the two documented `/thumb` 404s that trigger the client's
+`/file` fallback.
