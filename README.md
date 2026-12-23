@@ -171,17 +171,34 @@ full local-vs-gx10 matrix.
 
 ## Medicare index (archive PHI tab)
 
-The **Medicare** tab serves the full archive patient-PHI extraction as a
-searchable, filterable, sortable index — 3,592 deduplicated patients with their
-Medicare number, checksum verdict, DOB, expiry dates and the source documents
-behind each value.
+The **Medicare** tab serves the retained archive patient-PHI extraction as a
+searchable, filterable, sortable index — complete profiles plus useful partial
+profiles with their Medicare number, checksum verdict, DOB, expiry dates and
+the source documents behind each value.
 
 The source of truth is `data/medicare_index.json`, produced by the archive scan
-pipeline (`medica/_medica_scan_report/PHI/medicare_index.csv`). On boot
-`server/services/medicareService.ts` imports it into SQLite, guarded by a
-SHA-256 fingerprint so restarts only rewrite the tables when the upstream data
+pipeline (`medica/_medica_scan_report/PHI/medicare_index.csv`) and filtered to
+the retained population. On boot `server/services/medicareService.ts` imports
+it into SQLite, guarded by a SHA-256 fingerprint that includes an import rule
+version, so restarts only rewrite the tables when the upstream data or transform
 actually changed. Point `MEDICARE_INDEX_PATH` at another file to load a
 different corpus.
+
+Retention rule (applied to the source index and enforced again at import):
+
+- **Complete**: non-empty Medicare number, non-empty DOB and a usable cleaned
+  full name (`name_status = 'ok'`).
+- **Useful partial**: non-empty Medicare number, any raw name clue (any name
+  field) or email, and any non-empty raw expiry token. Expired, no-DOB and
+  no-canonical-expiry rows are retained.
+- **Non-retained**: strictly empty/unusable rows failing both rules are removed
+  from the source index and never imported.
+
+Every retained row is listed, readable by id and exportable. Ordering is
+richest-first by tier: complete + unexpired canonical expiry, complete + expired,
+complete + no canonical expiry, then partial + unexpired, partial + expired,
+partial + no canonical expiry; the chosen sort applies inside each tier, with
+profile richness and patient id as tiebreakers.
 
 Two quality signals are surfaced rather than hidden, because the extraction runs
 over OCR'd clinical documents:
@@ -191,16 +208,25 @@ over OCR'd clinical documents:
   real number; `failed` usually means an OCR misread.
 - `name_status` — `ok`, `suspect` (name looks like a sentence fragment),
   `form_label` (a form heading such as "PATIENT DETAILS" was captured) or
-  `missing`. Non-`ok` rows show "name unavailable" rather than presenting a
-  form label as a person, and remain searchable by Medicare number or DOB.
+  `missing`. Complete names render clean; partial/non-`ok` rows keep their raw
+  extracted text visible and tagged `raw` for reference and search (or show
+  "name unavailable" when no name was captured), and are never presented as
+  complete names or treated as Afterpay-eligible.
+
+Afterpay ID generation and marking stay strict: only complete, checksum-verified
+records with a valid, unexpired expiry are eligible. Partial and expired rows
+remain listable/readable/exportable but are never picked, marked or counted as
+Afterpay available.
 
 Endpoints:
 
-- `GET /api/medicare/summary` — corpus counts, breakdowns, load timestamp.
-- `GET /api/medicare/patients` — paginated rows. Filters: `q` (multi-term),
-  `medicare_state`, `name_status`, `expiry_state`, `sex`, `state`,
-  `needs_review`; plus `sort`, `dir`, `limit`, `offset`.
-- `GET /api/medicare/patients/:patientId` — one patient with source files.
+- `GET /api/medicare/summary` — corpus counts, retained/complete/partial
+  breakdowns, load timestamp.
+- `GET /api/medicare/patients` — paginated retained rows. Filters: `q`
+  (multi-term), `medicare_state`, `name_status`, `expiry_state`, `sex`, `state`,
+  `needs_review`, `afterpay_state`; plus `sort`, `dir`, `limit`, `offset`.
+- `GET /api/medicare/patients/:patientId` — one retained patient with source
+  files.
 - `GET /api/medicare/export.csv` — the current filter as CSV.
 
 All of these return real patient PHI — same trust level as `/api/identities`.

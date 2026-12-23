@@ -524,7 +524,7 @@ export interface MedicarePatient {
   needs_review: number;
   name_suspect: number;
   completeness: number;
-  /** True when this complete patient carries an in-window expiry (featured first). */
+  /** True when this complete patient carries an accepted, unexpired expiry. */
   expiry_featured?: boolean;
   /** True once this patient is marked in Tracked Afterpay Use. */
   afterpay_used?: boolean;
@@ -568,14 +568,18 @@ export interface MedicareSummary {
   medicareUnverifiable: number;
   withoutMedicare: number;
   withExpiry: number;
-  /** Listed rows: complete patients (Medicare number + DOB + usable full name). */
+  /** Rows loaded into SQLite after retention filtering (complete + partial profiles). */
+  retainedPatients: number;
+  /** Complete rows: Medicare number + DOB + usable cleaned full name. */
   completePatients: number;
   completeWithExpiry: number;
   completeWithoutExpiry: number;
   completeVerified: number;
   completeExpiringSoon: number;
   completeExpired: number;
-  /** Archive patients excluded from the tab because a required fact is missing. */
+  /** Retained non-complete profiles (shown after complete profiles). */
+  partialPatients: number;
+  /** Legacy field: non-retained rows are filtered out before/at import, not hidden here. */
   excludedIncomplete: number;
   /**
    * Expiry counts are at MONTH granularity, matching the owner's MM/YY rule: the current
@@ -602,7 +606,8 @@ export interface MedicareSummary {
   stateBreakdown: Record<string, number>;
   recordTotal: number;
   distinctMedicareNumbers: number;
-  /** Tracked Afterpay Use: marked records and unused checksum-verified complete records. */
+  /** Tracked Afterpay Use: marked records and unused strict-eligible records
+   *  (complete + checksum-verified + valid unexpired expiry). */
   afterpayUsed?: number;
   afterpayAvailable?: number;
   sortableColumns: string[];

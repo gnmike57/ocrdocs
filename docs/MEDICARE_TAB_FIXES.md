@@ -1,6 +1,15 @@
 # Medicare tab fixes — clean real names, complete rows, expiry featured, random valid picker
 
-**Status:** implemented, tested, deployed and screenshot-verified on the GX10, 2026-12-21
+> **Superseded 2026-12-23 (retention update):** the Medicare tab now retains complete
+> rows **and** useful partial profiles (Medicare number + name clue + any expiry token),
+> including expired/no-DOB/no-canonical-expiry rows, ordered richest-first with partial
+> and expired profiles last. Raw partial names are preserved for reference/search and
+> marked non-`ok`; strict Afterpay generation/marking still requires a complete,
+> checksum-verified, valid unexpired record. The measurements and old exclusion rules
+> below describe the earlier 2026-12-21 build. See `README.md` and
+> `docs/TRACKED_AFTERPAY_USE.md` for the current population rules.
+
+**Status (historical):** implemented, tested, deployed and screenshot-verified on the GX10, 2026-12-21
 **Code build:** `a142cb1` (docs-only commit on top is the deployed tip, code-identical)
 **Scope:** `src/utils/medicareName.ts` (new), `src/utils/medicareFields.ts` (new),
 `server/services/medicareService.ts`, `src/components/MedicareView.tsx`,

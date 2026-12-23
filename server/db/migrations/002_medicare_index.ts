@@ -10,8 +10,8 @@
  * server/services/medicareService.ts whenever its fingerprint changes. The
  * fingerprint covers the JSON *and* an import rule version, so tightening a rule (e.g.
  * the owner's expiry window) re-imports even when the JSON bytes are unchanged. The
- * tables exist so the index is actually queryable — sorted, filtered and
- * searchable — rather than shipping 3.5k rows to the browser to sort there.
+ * tables exist so the retained index is actually queryable — sorted, filtered and
+ * searchable — rather than shipping the whole archive to the browser to sort there.
  *
  * `expiry_best_date` only ever holds a value that passed the owner's rule
  * (src/utils/medicareExpiry.ts: MM/YY or MM/YYYY, 09/2026 through 09/2031). Rejected

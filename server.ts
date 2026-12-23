@@ -1809,8 +1809,9 @@ app.get('/api/medicare/summary', (_req, res) => {
 });
 
 // Button "Choose random valid Medicare": a uniformly random patient that is complete
-// (Medicare number + DOB + usable full name) AND carries a checksum-verified Medicare
-// number. The response is the full patient row (incl. sources) so the UI can open it.
+// (Medicare number + DOB + usable full name), checksum-verified and carries a valid
+// unexpired expiry. Partial and expired retained rows are listable but never picked.
+// The response is the full patient row (incl. sources) so the UI can open it.
 app.get('/api/medicare/random-valid', (_req, res) => {
   const patient = getRandomValidMedicarePatient(db);
   if (!patient) {
@@ -1821,8 +1822,8 @@ app.get('/api/medicare/random-valid', (_req, res) => {
 
 // Afterpay ID generator — the simplified Medicare picker flow.
 // 1) used: used/available counts + the mark-off history.
-// 2) request: one click picks a random unused, checksum-verified record with a
-//    valid unexpired expiry, marks it used and returns its details + counts.
+// 2) request: one click picks a random unused, complete, checksum-verified record
+//    with a valid unexpired expiry, marks it used and returns its details + counts.
 // 3) next: random unused eligible patient without marking (compatibility).
 // 4) mark / DELETE mark: manual mark and undo (history).
 app.get('/api/medicare/afterpay/used', (_req, res) => {

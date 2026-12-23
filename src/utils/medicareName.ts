@@ -13,8 +13,10 @@
  * This module strips template/label artifacts and honorifics from the raw full
  * name, normalises ALL-CAPS tokens to title case, and accepts a patient name
  * only when at least two real name tokens remain (a full name). Rows whose
- * cleaned name has zero or one token do NOT count as having a full name and are
- * excluded from the Medicare tab by the completeness filter.
+ * cleaned name has zero or one token do NOT count as having a usable full name:
+ * they stay non-'ok', can be retained as partial profiles (raw extraction
+ * preserved for reference/search), and are excluded from completeness and
+ * Afterpay eligibility.
  */
 
 export type MedicareNameStatus = 'ok' | 'incomplete' | 'missing' | 'suspect' | 'form_label';

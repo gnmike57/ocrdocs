@@ -19,7 +19,7 @@
  * count. A rule applied in only one of those would leave the page disagreeing with
  * itself, which is exactly the failure the owner is guarding against.
  *
- * Measured on data/medicare_index.json (3,592 rows):
+ * Measured on the original 3,592-row archive index (before retention filtering):
  *   474 in window, 65 outside the window (49 before the floor, 16 after the ceiling),
  *   0 malformed, 3,053 with no expiry at all. The 46 ISO-month values in the source
  *   (e.g. `2028-04`, no day) are deliberately NOT malformed -- they carry a real month,
@@ -142,8 +142,9 @@ export function canonicalExpiry(raw: string | number | null | undefined): string
 
 /**
  * Local first-of-month ISO (`YYYY-MM-01`), matching the month granularity used by
- * the expiry rule. An expiry month strictly before this value is expired and is
- * purged from the Medicare index.
+ * the expiry rule. An expiry month strictly before this value is expired; expired
+ * rows remain listable (ordered after unexpired rows) but are excluded from strict
+ * Afterpay eligibility.
  */
 export function currentMonthStartIso(today = new Date()): string {
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`;

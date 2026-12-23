@@ -2,19 +2,19 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Medicare index — the full archive PHI extraction as a reviewable page.
+ * Medicare index — the retained archive PHI extraction as a reviewable page.
  *
- * Every deduplicated patient in the corpus (GET /api/medicare/patients), with
- * their Medicare number, checksum verdict, DOB, expiry dates and the source
+ * Every retained deduplicated patient in the corpus (GET /api/medicare/patients),
+ * with their Medicare number, checksum verdict, DOB, expiry dates and the source
  * documents each value came from. Search, filter and sort all happen in SQLite
  * so the whole corpus is navigable without shipping it to the browser.
  *
  * Two things this page is deliberately honest about:
  *  - `medicare_valid`: a verified checksum is strong evidence the digits are a
  *    real Medicare number; 'failed' and blank are surfaced, not hidden.
- *  - `name_status`: where the extractor only caught a form heading or a piece of
- *    prose, the name is shown as unavailable rather than passed off as a
- *    patient. Those rows are still searchable by Medicare number / DOB.
+ *  - `name_status`: complete names (`ok`) render clean; partial/non-`ok` rows keep
+ *    their raw extracted text visible and marked raw for reference/search, and
+ *    are never presented as complete names or treated as Afterpay-eligible.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -167,16 +167,33 @@ function NameCell({ row }: { row: MedicarePatient }) {
   if (row.name_status === 'ok' && row.name_display) {
     return <span className="text-slate-200">{row.name_display}</span>;
   }
+  const rawName = (row.name_display || row.full_name || '').trim();
+  if (rawName) {
+    const reason =
+      row.name_status === 'form_label'
+        ? 'Raw extraction looks like a form heading; shown for reference only'
+        : row.name_status === 'missing'
+          ? 'No usable name was captured; raw text shown for reference only'
+          : row.name_status === 'incomplete'
+            ? 'Raw extraction is not a usable full name; shown for reference only'
+            : 'Raw extraction looks like a sentence fragment; shown for reference only';
+    return (
+      <span
+        className="text-slate-400 italic"
+        data-testid="medicare-partial-name"
+        title={`${reason} — verify against the source document`}
+      >
+        {rawName}
+        <span className="ml-1.5 not-italic px-1 py-0.5 text-[9px] font-mono uppercase tracking-wider text-slate-500 border border-slate-600/50 rounded align-middle">
+          raw
+        </span>
+      </span>
+    );
+  }
   return (
     <span
       className="text-slate-500 italic"
-      title={
-        row.name_status === 'form_label'
-          ? 'Extractor captured a form heading, not a person — match by Medicare number or DOB'
-          : row.name_status === 'missing'
-            ? 'No name was captured for this patient — match by Medicare number or DOB'
-            : 'Extracted name looks like a sentence fragment — verify against the source document'
-      }
+      title="No name was captured for this patient — match by Medicare number, DOB or email"
     >
       name unavailable
     </span>
@@ -298,6 +315,16 @@ export const AfterpayDetailAction: React.FC<{
       </button>
     );
   }
+  if (eligibility === 'incomplete') {
+    return (
+      <span
+        data-testid="medicare-detail-incomplete"
+        className="text-[10px] font-mono text-slate-500"
+      >
+        Partial profile — not eligible for Afterpay
+      </span>
+    );
+  }
   if (eligibility === 'checksum_unverified') {
     return (
       <span
@@ -310,7 +337,7 @@ export const AfterpayDetailAction: React.FC<{
   }
   return (
     <span data-testid="medicare-detail-expiry-ineligible" className="text-[10px] font-mono text-slate-500">
-      No valid expiry on file — not eligible to mark
+      Expired or missing valid expiry — not eligible to mark
     </span>
   );
 };
@@ -627,20 +654,25 @@ export const MedicareView: React.FC = () => {
                 </h1>
                 {selected.name_status !== 'ok' && (
                   <p className="text-[11px] font-mono text-amber-300/80 mt-1 max-w-2xl">
-                    {selected.full_name ? (
+                    Partial profile —{' '}
+                    {selected.name_display || selected.full_name ? (
                       <>
-                        Raw extraction was <span className="text-slate-400">“{selected.full_name}”</span> — that is{' '}
+                        raw extraction was{' '}
+                        <span className="text-slate-400">“{selected.name_display || selected.full_name}”</span> (
                         {selected.name_status === 'form_label'
-                          ? 'a form heading'
+                          ? 'form heading'
                           : selected.name_status === 'missing'
-                            ? 'empty'
-                            : 'a sentence fragment'}
-                        , not a name.
+                            ? 'no usable name'
+                            : selected.name_status === 'incomplete'
+                              ? 'incomplete or label-contaminated'
+                              : 'sentence fragment'}
+                        ), shown for reference and search; not treated as a complete patient name.
                       </>
                     ) : (
-                      <>No name was captured from the source document.</>
+                      <>no name was captured; matched by Medicare number or expiry token.</>
                     )}{' '}
-                    Verify against the source document below.
+                    Verify against the source document below. This profile is excluded from Afterpay
+                    generation and marking.
                   </p>
                 )}
               </div>
@@ -682,7 +714,10 @@ export const MedicareView: React.FC = () => {
                 className="mt-4 rounded-lg border border-amber-400/50 bg-amber-950/20 p-3"
               >
                 <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono font-bold uppercase tracking-widest text-amber-300">
-                  <ShieldCheck className="w-3.5 h-3.5" /> Correlated expiry — name, DOB &amp; Medicare
+                  <ShieldCheck className="w-3.5 h-3.5" />{' '}
+                  {selected.name_status === 'ok' && selected.dob_iso && selected.medicare_number
+                    ? 'Correlated expiry — name, DOB & Medicare'
+                    : 'Expiry on file — verify against source'}
                 </div>
                 <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1.5 mt-2 text-xs font-mono">
                   <div className="min-w-0">
@@ -809,9 +844,9 @@ export const MedicareView: React.FC = () => {
               Medicare Index
             </h1>
             <p className="text-[11px] sm:text-sm text-slate-400 mt-2 max-w-3xl font-mono leading-relaxed">
-              Only complete records carrying a{' '}
-              <span className="text-cyan-300">valid, unexpired Medicare expiry</span> are listed. Medicares without an
-              expiry are hidden, and expired records are deleted.
+              Complete profiles and useful partial profiles are listed, richest first — expired and partial
+              rows appear last. Afterpay ID generation still requires a complete, checksum-verified record
+              with a valid, unexpired expiry.
             </p>
           </div>
 
@@ -892,7 +927,19 @@ export const MedicareView: React.FC = () => {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2 sm:max-w-xl">
+          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-3 gap-2 sm:max-w-2xl">
+            <FilterSelect
+              label="Expiry"
+              value={filters.expiry_state}
+              onChange={(v) => setFilter({ expiry_state: v })}
+              options={[
+                ['all', 'All'],
+                ['with', 'Valid unexpired'],
+                ['expiring_soon', 'Expiring soon'],
+                ['expired', 'Expired'],
+                ['without', 'No valid expiry'],
+              ]}
+            />
             <FilterSelect
               label="Sex"
               value={filters.sex}
@@ -931,8 +978,9 @@ export const MedicareView: React.FC = () => {
                 Request Afterpay ID
               </h2>
               <p className="text-[11px] sm:text-sm text-slate-400 mt-1.5 font-mono leading-relaxed">
-                One press generates a random unused, checksum-verified Medicare with a valid expiry, marks it used for
-                Afterpay and removes it from the remaining list.
+                One press generates a random unused, complete, checksum-verified Medicare with a valid unexpired
+                expiry, marks it used for Afterpay and removes it from the remaining list. Partial and expired
+                profiles stay listable but are never picked.
               </p>
             </div>
 
@@ -952,7 +1000,7 @@ export const MedicareView: React.FC = () => {
                   {afterpay.available}
                 </span>
                 <span className="pb-1 text-[9px] font-mono uppercase tracking-[0.18em] text-slate-500">
-                  ready // valid expiry
+                  ready // complete + valid expiry
                 </span>
               </div>
             </div>
@@ -988,7 +1036,7 @@ export const MedicareView: React.FC = () => {
                 </button>
                 <p className="mt-3 text-center text-[10px] sm:text-[11px] font-mono text-slate-400 leading-relaxed max-w-2xl">
                   {afterpay.available === 0
-                    ? 'No unused Medicares with a valid expiry remain. Undo a mark below to return one to the pool.'
+                    ? 'No unused complete Medicares with a valid expiry remain. Undo a mark below to return one to the pool.'
                     : 'The generated Medicare is marked used for Afterpay, hidden from the remaining list and the count drops by one.'}
                 </p>
               </div>
@@ -1116,12 +1164,12 @@ export const MedicareView: React.FC = () => {
         </div>
       </section>
 
-      {/* Remaining Medicares table */}
+      {/* Retained Medicare profiles table */}
       <div className="neon-card rounded-xl overflow-hidden">
         <div className="p-3 border-b border-cyan-500/20 bg-black/30 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-widest text-cyan-300">
             <Database className="w-4 h-4" />
-            Remaining Medicares // {total.toLocaleString()} {total === 1 ? 'record' : 'records'}
+            Medicare profiles // {total.toLocaleString()} {total === 1 ? 'record' : 'records'}
           </div>
           <div className="flex items-center gap-2 text-[10px] font-mono text-slate-500">
             <span>rows</span>
@@ -1163,26 +1211,34 @@ export const MedicareView: React.FC = () => {
                   <td colSpan={9} className="p-10 text-center text-xs font-mono text-slate-500">
                     {activeFilterCount > 0
                       ? 'No patients match these filters.'
-                      : 'No remaining Medicares with a valid expiry.'}
+                      : 'No Medicare profiles.'}
                   </td>
                 </tr>
               )}
               {loading && rows.length === 0 && (
                 <tr>
                   <td colSpan={9} className="p-10 text-center text-xs font-mono text-slate-500">
-                    Querying remaining Medicares…
+                    Querying Medicare profiles…
                   </td>
                 </tr>
               )}
               {rows.map((row) => {
-                const expiryFeatured = row.expiry_featured ?? (displayExpiry(row.expiry_best_date) !== '');
+                const expiryFeatured = row.expiry_featured ?? false;
+                const months = monthsUntil(row.expiry_best_date);
+                const expired = months !== null && months < 0;
+                const accent = expiryFeatured
+                  ? 'border-l-amber-400/70'
+                  : expired
+                    ? 'border-l-rose-500/60'
+                    : 'border-l-slate-600/50';
                 return (
                   <tr
                     key={row.patient_id}
                     data-testid="medicare-row"
                     data-expiry-featured={expiryFeatured ? 'true' : 'false'}
+                    data-expiry-expired={expired ? 'true' : 'false'}
                     onClick={() => openPatient(row)}
-                    className="cursor-pointer transition-colors bg-cyan-950/10 hover:bg-cyan-950/25 border-l-2 border-l-amber-400/70"
+                    className={`cursor-pointer transition-colors bg-cyan-950/10 hover:bg-cyan-950/25 border-l-2 ${accent}`}
                   >
                     <td className="px-2.5 py-2 text-[11px] font-mono text-slate-500 whitespace-nowrap">
                       {row.patient_id}
