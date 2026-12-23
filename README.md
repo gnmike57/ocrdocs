@@ -214,9 +214,13 @@ over OCR'd clinical documents:
   complete names or treated as Afterpay-eligible.
 
 Afterpay ID generation and marking stay strict: only complete, checksum-verified
-records with a valid, unexpired expiry are eligible. Partial and expired rows
-remain listable/readable/exportable but are never picked, marked or counted as
-Afterpay available.
+records with a valid, unexpired expiry are eligible, and the generator emits
+them in deterministic quality/completeness order (tier, field richness,
+soonest expiry, patient id). Partial and expired rows remain
+listable/readable/exportable but are never picked or marked. The displayed
+remaining count (`afterpayAvailable` / `available`) covers all retained unused
+profiles, while `afterpayEligible` / `eligible` reports the strict
+generator-ready pool.
 
 Endpoints:
 

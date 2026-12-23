@@ -4,7 +4,7 @@
  *
  * Afterpay eligibility for a Medicare record, shared by the Medicare detail UI.
  *
- * The server (`markMedicareAfterpayUsed` / `pickRandomValidMedicarePatient`) is
+ * The server (`markMedicareAfterpayUsed` / `pickNextValidMedicarePatient`) is
  * authoritative: a record can be marked only when it is complete (Medicare number,
  * DOB and usable cleaned full name), checksum-verified (`medicare_valid = 1`) and
  * carries a valid unexpired expiry. The UI uses this helper so it never offers the

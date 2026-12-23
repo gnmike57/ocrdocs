@@ -120,7 +120,10 @@ export interface MedicareAfterpayRecord {
 
 export interface MedicareAfterpayState {
   used: number;
+  /** Retained unused profiles (the remaining Afterpay display count). */
   available: number;
+  /** Strict-eligible unused rows the generator can still pick. */
+  eligible: number;
   records: MedicareAfterpayRecord[];
 }
 
@@ -168,9 +171,12 @@ export interface MedicareSummary {
   stateBreakdown: Record<string, number>;
   recordTotal: number;
   distinctMedicareNumbers: number;
-  /** Tracked Afterpay Use: marked records and unused checksum-verified complete records. */
+  /** Tracked Afterpay Use: marked records, retained unused profiles and strict-eligible unused rows. */
   afterpayUsed: number;
+  /** Retained unused profiles (complete + useful partial). */
   afterpayAvailable: number;
+  /** Strict-eligible unused rows (complete + checksum-verified + valid unexpired expiry). */
+  afterpayEligible: number;
 }
 
 export interface MedicareQuery {
@@ -361,6 +367,39 @@ export function isAfterpayEligibleMedicareRow(
  */
 export const AFTERPAY_USED_EXISTS_SQL =
   "EXISTS (SELECT 1 FROM medicare_afterpay_use u WHERE u.patient_id = medicare_patients.patient_id OR (u.medicare_number <> '' AND u.medicare_number = medicare_patients.medicare_number))";
+
+/**
+ * Retained unused rows: the remaining Afterpay display count. Marks hide rows by
+ * patient id or matching Medicare number, matching the default list filter.
+ */
+export const MEDICARE_AFTERPAY_REMAINING_ROW_SQL =
+  `(${MEDICARE_RETAINED_ROW_SQL} AND NOT ${AFTERPAY_USED_EXISTS_SQL})`;
+
+/** Deterministic quality/completeness order for strict generator picks. */
+const MEDICARE_PROFILE_QUALITY_ORDER_SQL =
+  `${MEDICARE_PROFILE_TIER_SQL} ASC, ${MEDICARE_PROFILE_RICHNESS_SQL} DESC, (expiry_best_date = '') ASC, expiry_best_date ASC, patient_id ASC`;
+
+interface AfterpayCounts {
+  used: number;
+  available: number;
+  eligible: number;
+}
+
+function getAfterpayCounts(db: DatabaseType): AfterpayCounts {
+  const one = (sql: string): number => {
+    const row = db.prepare(sql).get() as { n: number } | undefined;
+    return row ? row.n : 0;
+  };
+  return {
+    used: one('SELECT COUNT(*) AS n FROM medicare_afterpay_use'),
+    available: one(
+      `SELECT COUNT(*) AS n FROM medicare_patients WHERE ${MEDICARE_AFTERPAY_REMAINING_ROW_SQL}`,
+    ),
+    eligible: one(
+      `SELECT COUNT(*) AS n FROM medicare_patients WHERE ${MEDICARE_AFTERPAY_ELIGIBLE_ROW_SQL} AND NOT ${AFTERPAY_USED_EXISTS_SQL}`,
+    ),
+  };
+}
 
 /** Select list adding the correlated Afterpay used_at timestamp to patient rows. */
 const PATIENT_SELECT_WITH_AFTERPAY =
@@ -701,11 +740,7 @@ export function getMedicareSummary(db: DatabaseType): MedicareSummary {
     `SELECT COUNT(*) AS n FROM medicare_patients WHERE ${MEDICARE_RETAINED_ROW_SQL}`,
   );
   const partialPatients = Math.max(0, retainedPatients - completePatients);
-  const afterpayUsed = one('SELECT COUNT(*) AS n FROM medicare_afterpay_use');
-  const afterpayAvailable = one(
-    `SELECT COUNT(*) AS n FROM medicare_patients
-     WHERE ${MEDICARE_AFTERPAY_ELIGIBLE_ROW_SQL} AND NOT ${AFTERPAY_USED_EXISTS_SQL}`,
-  );
+  const afterpayCounts = getAfterpayCounts(db);
 
   // Judge the RAW source values so the counters explain what the rule removed, rather
   // than counting the already-cleared stored values (which would read as simply absent).
@@ -760,8 +795,9 @@ export function getMedicareSummary(db: DatabaseType): MedicareSummary {
     distinctMedicareNumbers: one(
       "SELECT COUNT(DISTINCT medicare_number) AS n FROM medicare_patients WHERE medicare_number <> ''",
     ),
-    afterpayUsed,
-    afterpayAvailable,
+    afterpayUsed: afterpayCounts.used,
+    afterpayAvailable: afterpayCounts.available,
+    afterpayEligible: afterpayCounts.eligible,
   };
 }
 
@@ -952,13 +988,13 @@ export function getMedicarePatient(db: DatabaseType, patientId: string): Medicar
 }
 
 /**
- * Internal random picker. Uniform random pick among STRICT Afterpay-eligible Medicare
- * patients: complete, checksum-verified, and carrying a valid unexpired expiry. Partial
- * and expired retained rows remain listable but are never picked. With
- * `unusedForAfterpay`, records already marked used are excluded (by patient id or
- * matching Medicare number).
+ * Internal picker for the STRICT Afterpay pool: complete, checksum-verified, valid
+ * unexpired expiry. Picks deterministically in quality/completeness order (richest
+ * tier, field richness, soonest canonical expiry, patient id). Partial and expired
+ * retained rows remain listable but are never picked. With `unusedForAfterpay`,
+ * records already marked used are excluded (by patient id or matching Medicare number).
  */
-function pickRandomValidMedicarePatient(
+function pickNextValidMedicarePatient(
   db: DatabaseType,
   opts: { unusedForAfterpay?: boolean } = {},
 ): MedicarePatient | null {
@@ -967,20 +1003,23 @@ function pickRandomValidMedicarePatient(
     .prepare(
       `${PATIENT_SELECT_WITH_AFTERPAY}
        WHERE ${MEDICARE_AFTERPAY_ELIGIBLE_ROW_SQL}${afterpayClause}
-       ORDER BY RANDOM() LIMIT 1`,
+       ORDER BY ${MEDICARE_PROFILE_QUALITY_ORDER_SQL} LIMIT 1`,
     )
     .get() as MedicareIndexRow | undefined;
   if (!row || !isAfterpayEligibleMedicareRow(row)) return null;
   return toMedicarePatient(db, row, true);
 }
 
-/** Uniform random pick among strict Afterpay-eligible Medicare patients. */
-export function getRandomValidMedicarePatient(
+/** Deterministic highest-quality pick among strict Afterpay-eligible Medicare patients. */
+export function getNextValidMedicarePatient(
   db: DatabaseType,
   opts: { unusedForAfterpay?: boolean } = {},
 ): MedicarePatient | null {
-  return pickRandomValidMedicarePatient(db, opts);
+  return pickNextValidMedicarePatient(db, opts);
 }
+
+/** Backwards-compatible alias for the former random-valid picker name. */
+export const getRandomValidMedicarePatient = getNextValidMedicarePatient;
 
 function toAfterpayRecord(row: {
   patient_id: string;
@@ -1014,16 +1053,11 @@ export function getMedicareAfterpayState(db: DatabaseType, limit = 500): Medicar
   const rows = db
     .prepare('SELECT * FROM medicare_afterpay_use ORDER BY used_at DESC, patient_id ASC LIMIT ?')
     .all(Math.min(Math.max(asInt(limit, 500), 1), 2000)) as Array<Parameters<typeof toAfterpayRecord>[0]>;
-  const usedRow = db.prepare('SELECT COUNT(*) AS n FROM medicare_afterpay_use').get() as { n: number };
-  const availableRow = db
-    .prepare(
-      `SELECT COUNT(*) AS n FROM medicare_patients
-       WHERE ${MEDICARE_AFTERPAY_ELIGIBLE_ROW_SQL} AND NOT ${AFTERPAY_USED_EXISTS_SQL}`,
-    )
-    .get() as { n: number };
+  const counts = getAfterpayCounts(db);
   return {
-    used: usedRow.n,
-    available: availableRow.n,
+    used: counts.used,
+    available: counts.available,
+    eligible: counts.eligible,
     records: rows.map(toAfterpayRecord),
   };
 }
@@ -1087,34 +1121,29 @@ export interface MedicareAfterpayRequestResult {
   record: MedicareAfterpayRecord;
   used: number;
   available: number;
+  eligible: number;
 }
 
 /**
  * One-click "Request Afterpay ID" generator action, in a single transaction:
- * pick a random unused, complete, checksum-verified record with a valid unexpired
- * expiry and mark it used for Afterpay immediately. Returns the generated patient
- * details plus the refreshed counts; null when nothing eligible remains.
+ * pick the next unused, complete, checksum-verified record with a valid unexpired
+ * expiry in quality/completeness order and mark it used for Afterpay immediately.
+ * Returns the generated patient details plus the refreshed counts; null when
+ * nothing eligible remains.
  */
 export function requestMedicareAfterpayId(db: DatabaseType): MedicareAfterpayRequestResult | null {
   const run = db.transaction((): MedicareAfterpayRequestResult | null => {
-    const patient = pickRandomValidMedicarePatient(db, { unusedForAfterpay: true });
+    const patient = pickNextValidMedicarePatient(db, { unusedForAfterpay: true });
     if (!patient) return null;
     const marked = markMedicareAfterpayUsed(db, patient.patient_id);
     if (!marked) return null;
-    const used = (db.prepare('SELECT COUNT(*) AS n FROM medicare_afterpay_use').get() as { n: number }).n;
-    const available = (
-      db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM medicare_patients
-           WHERE ${MEDICARE_AFTERPAY_ELIGIBLE_ROW_SQL} AND NOT ${AFTERPAY_USED_EXISTS_SQL}`,
-        )
-        .get() as { n: number }
-    ).n;
+    const counts = getAfterpayCounts(db);
     return {
       patient: { ...patient, afterpay_used: true, afterpay_used_at: marked.record.used_at },
       record: marked.record,
-      used,
-      available,
+      used: counts.used,
+      available: counts.available,
+      eligible: counts.eligible,
     };
   });
   return run();

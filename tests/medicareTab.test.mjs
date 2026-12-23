@@ -12,11 +12,16 @@
  *   - richest profiles are ordered first: complete+unexpired, complete+expired,
  *     complete+no-canonical-expiry, then partial+unexpired, partial+expired,
  *     partial+no-canonical-expiry; the chosen sort applies inside each tier;
- *   - Afterpay eligibility and the random-valid picker remain STRICT: complete,
- *     checksum-verified, valid unexpired expiry only (partial/expired rows are
- *     listed but never picked or marked);
- *   - POST /api/medicare/afterpay/request is the one-click generator: picks an
- *     unused strict-eligible record, marks it used for Afterpay and returns details;
+ *   - Afterpay generator/mark eligibility stays STRICT: complete, checksum-
+ *     verified, valid unexpired expiry only (partial/expired rows are listed but
+ *     never picked or marked); the generator emits unused strict-eligible rows in
+ *     deterministic quality/completeness order (tier, field richness, soonest
+ *     expiry, patient id);
+ *   - displayed `available` counts (`afterpayAvailable`, `/afterpay/used`,
+ *     request result) cover retained unused profiles, while `eligible` /
+ *     `afterpayEligible` count strict generator-ready rows;
+ *   - POST /api/medicare/afterpay/request is the one-click generator: picks the
+ *     next unused strict-eligible record, marks it used for Afterpay and returns details;
  *   - GET /api/medicare/afterpay/next + POST mark + DELETE mark remain for
  *     compatibility (pick, idempotent mark, history, undo);
  *   - the MedicareView header exposes the single remaining stat and the
@@ -97,6 +102,11 @@ const fixtureRows = [
     medicare_number: '3123456702',
     expiry_best_date: '2027-11-01',
     expiry_best_precision: 'day',
+    // Extra profile fields make p2 the richest strict-eligible row, proving the
+    // generator orders by quality/completeness rather than by list/expiry order.
+    email: 'fixture2@example.test',
+    phone: '0400000002',
+    mrn: 'FIXTURE-MRN-2',
   }),
   baseRow('p3', {
     full_name: 'Test Charlie',
@@ -386,6 +396,9 @@ const LISTED_BY_ID_DESC = [
   'pD',
 ];
 const VALID_COMPLETE_IDS = new Set(['p1', 'p2', 'p3', 'p4', 'pA', 'pB', 'pC', 'pH', 'pJ']);
+// Richness after import cleanup: p2 (11 fields), p1 (9 fields: address backfilled
+// into suburb/state/postcode), then the 8-field rows by soonest expiry, then pB.
+const GENERATOR_ORDER = ['p2', 'p1', 'p3', 'p4', 'pA', 'pC', 'pH', 'pJ', 'pB'];
 const PARTIAL_IDS = ['p5', 'p6', 'p7', 'pD', 'pE', 'pF', 'pG', 'pI', 'pK'];
 const COMPLETE_IDS = new Set([
   'p1',
@@ -649,7 +662,8 @@ test('Medicare tab: retained complete/partial population, richest-first ordering
     assert.equal(s.withExpiry, 19, '11 complete + 8 partial rows carry an accepted canonical expiry');
     assert.equal(s.expired, 2, 'pX (complete) + pE (partial) are expired');
     assert.equal(s.afterpayUsed, 0);
-    assert.equal(s.afterpayAvailable, 9, 'only complete + checksum-verified + unexpired rows are eligible');
+    assert.equal(s.afterpayAvailable, 21, 'available counts every retained unused profile');
+    assert.equal(s.afterpayEligible, 9, 'only complete + checksum-verified + unexpired rows are generator-ready');
 
     // Repeated API reads must never purge expired retained rows or their sources.
     await getJson('/api/medicare/patients?limit=100&expiry_state=expired');
@@ -681,7 +695,7 @@ test('Medicare tab: retained complete/partial population, richest-first ordering
     );
   });
 
-  await t.test('detail route exposes retained partial/expired/no-DOB/no-expiry rows; random-valid stays strict', async () => {
+  await t.test('detail route exposes retained partial/expired/no-DOB/no-expiry rows; compatibility picker stays strict and quality-ordered', async () => {
     for (const excluded of EXCLUDED_IDS) {
       const missing = await getJson(`/api/medicare/patients/${excluded}`);
       assert.equal(missing.status, 404, `${excluded} must not be accessible by id`);
@@ -716,6 +730,7 @@ test('Medicare tab: retained complete/partial population, richest-first ordering
       assert.equal(r.body.medicare_valid, 1);
       assert.equal(r.body.name_status, 'ok');
       assert.ok(r.body.medicare_number && r.body.dob_iso && r.body.full_name && r.body.expiry_best_date);
+      assert.equal(r.body.patient_id, GENERATOR_ORDER[0], 'picker returns the richest strict-eligible row deterministically');
     }
   });
 
@@ -748,7 +763,10 @@ test('Medicare tab: retained complete/partial population, richest-first ordering
     assert.match(html, /data-testid="medicare-request-afterpay-id"/);
     assert.match(html, /Request Afterpay ID/);
     assert.match(html, /data-testid="afterpay-remaining-stat"/);
-    assert.match(html, /Medicares for Afterpay remaining \(with EXP\)/);
+    assert.match(html, /Medicares for Afterpay remaining/);
+    assert.doesNotMatch(html, /\(with EXP\)/);
+    assert.match(html, /highest quality\/completeness first/);
+    assert.match(html, /generator-ready/);
     assert.match(html, /data-testid="afterpay-remaining-count"/);
     assert.match(html, /data-testid="afterpay-used-list"/);
     assert.match(html, /Used for Afterpay \/\/ Mark-off history/);
@@ -800,12 +818,14 @@ test('Medicare tab: retained complete/partial population, richest-first ordering
     const initial = await getJson('/api/medicare/afterpay/used');
     assert.equal(initial.status, 200);
     assert.equal(initial.body.used, 0);
-    assert.equal(initial.body.available, 9, 'only complete + checksum-verified + valid unexpired records are eligible');
+    assert.equal(initial.body.available, 21, 'available counts every retained unused profile');
+    assert.equal(initial.body.eligible, 9, 'only complete + checksum-verified + valid unexpired records are generator-ready');
     assert.deepEqual(initial.body.records, []);
 
     const pick = await getJson('/api/medicare/afterpay/next');
     assert.equal(pick.status, 200);
     assert.ok(VALID_COMPLETE_IDS.has(pick.body.patient_id));
+    assert.equal(pick.body.patient_id, GENERATOR_ORDER[0], 'compatibility picker follows quality/completeness order');
     assert.ok(pick.body.expiry_best_date, 'picked record always carries a valid expiry');
     assert.equal(pick.body.afterpay_used, false);
     assert.ok(pick.body.medicare_number && pick.body.dob_iso && pick.body.full_name);
@@ -841,11 +861,13 @@ test('Medicare tab: retained complete/partial population, richest-first ordering
 
     const summaryOne = await getJson('/api/medicare/summary');
     assert.equal(summaryOne.body.afterpayUsed, 1);
-    assert.equal(summaryOne.body.afterpayAvailable, 8);
+    assert.equal(summaryOne.body.afterpayAvailable, 20);
+    assert.equal(summaryOne.body.afterpayEligible, 8);
 
     const usedOne = await getJson('/api/medicare/afterpay/used');
     assert.equal(usedOne.body.used, 1);
-    assert.equal(usedOne.body.available, 8);
+    assert.equal(usedOne.body.available, 20);
+    assert.equal(usedOne.body.eligible, 8);
     assert.equal(usedOne.body.records[0].patient_id, firstId);
     assert.equal(usedOne.body.records[0].full_name, pick.body.full_name);
     assert.equal(usedOne.body.records[0].medicare_number, pick.body.medicare_number);
@@ -869,7 +891,8 @@ test('Medicare tab: retained complete/partial population, richest-first ordering
     assert.equal((await undoRes.json()).removed, true);
     const summaryUndo = await getJson('/api/medicare/summary');
     assert.equal(summaryUndo.body.afterpayUsed, 0);
-    assert.equal(summaryUndo.body.afterpayAvailable, 9);
+    assert.equal(summaryUndo.body.afterpayAvailable, 21);
+    assert.equal(summaryUndo.body.afterpayEligible, 9);
     const detailAfterUndo = await getJson(`/api/medicare/patients/${firstId}`);
     assert.equal(detailAfterUndo.body.afterpay_used, false);
     const defaultAfterUndo = await getJson('/api/medicare/patients?limit=100');
@@ -884,6 +907,7 @@ test('Medicare tab: retained complete/partial population, richest-first ordering
     assert.equal(firstRes.status, 200);
     const first = await firstRes.json();
     assert.ok(VALID_COMPLETE_IDS.has(first.patient.patient_id));
+    assert.equal(first.patient.patient_id, GENERATOR_ORDER[0], 'generator picks the richest strict-eligible row first');
     assert.ok(first.patient.expiry_best_date && first.patient.medicare_number && first.patient.dob_iso && first.patient.full_name);
     assert.equal(first.patient.afterpay_used, true, 'generated record is already marked used');
     assert.equal(first.patient.afterpay_used_at, first.record.used_at);
@@ -892,7 +916,8 @@ test('Medicare tab: retained complete/partial population, richest-first ordering
     assert.equal(first.record.full_name, first.patient.full_name);
     assert.match(first.record.expiry_display, /^\d{2}\/\d{4}$/);
     assert.equal(first.used, 1);
-    assert.equal(first.available, 8);
+    assert.equal(first.available, 20, 'available drops from 21 retained unused rows');
+    assert.equal(first.eligible, 8, 'eligible counts remaining strict generator-ready rows');
 
     const detail = await getJson(`/api/medicare/patients/${first.patient.patient_id}`);
     assert.equal(detail.status, 200);
@@ -903,11 +928,13 @@ test('Medicare tab: retained complete/partial population, richest-first ordering
     assert.ok(!defaultAfterOne.body.rows.some((r) => r.patient_id === first.patient.patient_id));
     const usedAfterOne = await getJson('/api/medicare/afterpay/used');
     assert.equal(usedAfterOne.body.used, 1);
-    assert.equal(usedAfterOne.body.available, 8);
+    assert.equal(usedAfterOne.body.available, 20);
+    assert.equal(usedAfterOne.body.eligible, 8);
     assert.equal(usedAfterOne.body.records[0].patient_id, first.patient.patient_id);
     const summaryOne = await getJson('/api/medicare/summary');
     assert.equal(summaryOne.body.afterpayUsed, 1);
-    assert.equal(summaryOne.body.afterpayAvailable, 8);
+    assert.equal(summaryOne.body.afterpayAvailable, 20);
+    assert.equal(summaryOne.body.afterpayEligible, 8);
 
     const seen = new Set([first.patient.patient_id]);
     for (let i = 0; i < 8; i += 1) {
@@ -915,12 +942,18 @@ test('Medicare tab: retained complete/partial population, richest-first ordering
       assert.equal(res.status, 200);
       const body = await res.json();
       assert.ok(VALID_COMPLETE_IDS.has(body.patient.patient_id));
+      assert.equal(
+        body.patient.patient_id,
+        GENERATOR_ORDER[i + 1],
+        'generator emits strict-eligible rows in quality/completeness order',
+      );
       assert.ok(!seen.has(body.patient.patient_id), 'generator never repeats a used record');
       seen.add(body.patient.patient_id);
       assert.equal(body.patient.afterpay_used, true);
       assert.equal(body.patient.afterpay_used_at, body.record.used_at);
       assert.equal(body.used, i + 2);
-      assert.equal(body.available, 7 - i);
+      assert.equal(body.available, 19 - i);
+      assert.equal(body.eligible, 7 - i);
     }
     assert.equal(seen.size, 9);
 
@@ -930,10 +963,12 @@ test('Medicare tab: retained complete/partial population, richest-first ordering
     assert.equal(nextExhausted.status, 404);
     const summaryAll = await getJson('/api/medicare/summary');
     assert.equal(summaryAll.body.afterpayUsed, 9);
-    assert.equal(summaryAll.body.afterpayAvailable, 0);
+    assert.equal(summaryAll.body.afterpayAvailable, 12, 'partial/expired unused rows still count as retained remaining');
+    assert.equal(summaryAll.body.afterpayEligible, 0, 'strict generator pool is exhausted');
     const usedAll = await getJson('/api/medicare/afterpay/used');
     assert.equal(usedAll.body.used, 9);
-    assert.equal(usedAll.body.available, 0);
+    assert.equal(usedAll.body.available, 12);
+    assert.equal(usedAll.body.eligible, 0);
     assert.equal(usedAll.body.records.length, 9);
     // The 9 marked rows disappear; p9 (checksum-failed), pN (no expiry), pX (expired)
     // and all 9 partial profiles remain listable in richest-first order.
@@ -962,7 +997,8 @@ test('Medicare tab: retained complete/partial population, richest-first ordering
     assert.equal((await undoRes.json()).removed, true);
     const summaryUndo = await getJson('/api/medicare/summary');
     assert.equal(summaryUndo.body.afterpayUsed, 8);
-    assert.equal(summaryUndo.body.afterpayAvailable, 1);
+    assert.equal(summaryUndo.body.afterpayAvailable, 13);
+    assert.equal(summaryUndo.body.afterpayEligible, 1);
     const defaultUndo = await getJson('/api/medicare/patients?limit=100');
     assert.equal(defaultUndo.body.total, 13);
     assert.ok(defaultUndo.body.rows.some((r) => r.patient_id === first.patient.patient_id));

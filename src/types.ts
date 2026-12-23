@@ -549,7 +549,10 @@ export interface MedicareAfterpayRecord {
 
 export interface MedicareAfterpayState {
   used: number;
+  /** Retained unused profiles (the remaining Afterpay display count). */
   available: number;
+  /** Strict-eligible unused rows the generator can still pick. */
+  eligible: number;
   records: MedicareAfterpayRecord[];
 }
 
@@ -606,10 +609,13 @@ export interface MedicareSummary {
   stateBreakdown: Record<string, number>;
   recordTotal: number;
   distinctMedicareNumbers: number;
-  /** Tracked Afterpay Use: marked records and unused strict-eligible records
-   *  (complete + checksum-verified + valid unexpired expiry). */
+  /** Tracked Afterpay Use: marked records, retained unused profiles, and
+   *  strict-eligible unused rows (complete + checksum-verified + valid unexpired expiry). */
   afterpayUsed?: number;
+  /** Retained unused profiles (complete + useful partial). */
   afterpayAvailable?: number;
+  /** Strict-eligible unused rows the generator can still pick. */
+  afterpayEligible?: number;
   sortableColumns: string[];
 }
 

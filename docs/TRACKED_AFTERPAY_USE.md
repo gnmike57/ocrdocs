@@ -1,24 +1,25 @@
 # Request Afterpay ID (Medicare tab)
 
-Date: 2026-12-21 (updated 2026-12-23: retained partial/expired population)
+Date: 2026-12-21 (updated 2026-12-24: retained-unused remaining count and quality-ordered generator)
 
 ## What it does
 
 The Medicare tab hosts an **Afterpay ID Generator** hero above the retained
 table, with a single summary stat and one primary action:
 
-1. **Medicares for Afterpay remaining (with EXP)** is the only summary stat on
-   the tab. It counts unused records meeting the strict Afterpay rule: complete
-   (Medicare number, DOB and usable cleaned full name), checksum-verified
-   (`medicare_valid = 1`), and carrying a valid, unexpired expiry. Partial and
-   expired retained rows are listable but excluded from this count.
+1. **Medicares for Afterpay remaining** is the only summary stat on the tab.
+   It counts every retained unused profile (complete + useful partial, not
+   already marked used). The helper line beside it reports how many of those
+   rows are strict generator-ready (`eligible` / `afterpayEligible`). Partial
+   and expired retained rows count as remaining profiles but are never picked.
 2. **Request Afterpay ID** is a semi-large centered button above the table.
    One click calls `POST /api/medicare/afterpay/request`, which atomically:
-   - picks a random unused strict-eligible record with a valid, unexpired
-     in-window expiry;
+   - picks the next unused strict-eligible record with a valid, unexpired
+     in-window expiry in deterministic quality/completeness order (profile
+     tier, field richness DESC, soonest canonical expiry, patient id);
    - marks it used for Afterpay in `medicare_afterpay_use` (with timestamp);
-   - returns the generated details plus the refreshed `used` and `available`
-     counts.
+   - returns the generated details plus the refreshed `used`, `available`
+     (retained unused) and `eligible` (strict generator-ready) counts.
 3. The button area converts into the generated Medicare details card:
    - **Full Name**
    - **Medicare Number** (copyable)
@@ -28,8 +29,10 @@ table, with a single summary stat and one primary action:
    - the `used_at` timestamp and a "marked used for Afterpay" badge.
    The generated record is immediately hidden from the remaining table/list,
    excluded from future picks, and the remaining count drops by one.
-4. **Request another ID** repeats the one-click flow until the pool is empty;
-   **Back to generator** returns to the button without unmarking the record.
+4. **Request another ID** repeats the one-click flow until the strict pool is
+   empty (the remaining profile count may stay above zero because partial and
+   expired rows are still retained unused); **Back to generator** returns to
+   the button without unmarking the record.
 5. The **Used for Afterpay // Mark-off history** panel below the table lists
    every mark newest first. **Undo** (`DELETE /api/medicare/afterpay/mark/:patientId`)
    removes a mark so the record returns to the remaining list and count.
@@ -68,11 +71,16 @@ table, with a single summary stat and one primary action:
   no boot/import/read purge (`purgeExpiredMedicarePatients` removed). The import
   rule version is bumped to `8` to force re-import on existing deployments, and
   `medicare_index_meta.row_count` records the retained imported count.
-- **Strict Afterpay eligibility** (random-valid, `/afterpay/next`, mark,
-  `/afterpay/request`, `afterpayAvailable`, UI mark action): complete +
-  checksum-verified + valid unexpired expiry + not already used. Partial,
-  expired, no-expiry and checksum-failed retained rows are never picked or
-  marked.
+- **Strict Afterpay eligibility** (generator, `/afterpay/next`, mark,
+  `/afterpay/request`, compatibility `/api/medicare/random-valid`,
+  `afterpayEligible` / `eligible`, UI mark action): complete + checksum-verified
+  + valid unexpired expiry + not already used. Partial, expired, no-expiry and
+  checksum-failed retained rows are never picked or marked. The generator
+  emits strict-eligible rows deterministically, highest quality/completeness
+  first.
+- **Remaining display count** (`afterpayAvailable` / `/afterpay/used`
+  `available` / request result `available`): retained unused profiles
+  (complete + useful partial, excluding rows hidden by an Afterpay mark).
 
 ## Persistence
 
@@ -89,16 +97,16 @@ expiry month passes; they remain in history and can be undone manually.
 
 | Method | Route | Purpose |
 |---|---|---|
-| `POST` | `/api/medicare/afterpay/request` | One-click generator: picks random unused strict-eligible patient, marks used atomically, returns `{ patient, record, used, available }`; `404` when none left |
-| `GET` | `/api/medicare/afterpay/used` | `{ used, available, records[] }` (history newest first; `available` counts strict-eligible unused rows) |
-| `GET` | `/api/medicare/afterpay/next` | Compatibility picker: random unused strict-eligible patient, `404` when none left |
+| `POST` | `/api/medicare/afterpay/request` | One-click generator: picks the next unused strict-eligible patient in quality/completeness order, marks used atomically, returns `{ patient, record, used, available, eligible }`; `404` when no strict-eligible row remains |
+| `GET` | `/api/medicare/afterpay/used` | `{ used, available, eligible, records[] }` (history newest first; `available` counts retained unused rows, `eligible` counts strict-eligible unused rows) |
+| `GET` | `/api/medicare/afterpay/next` | Compatibility picker: next unused strict-eligible patient in quality/completeness order, `404` when none left |
 | `POST` | `/api/medicare/afterpay/mark` | Body `{ patientId }`; idempotent `{ record, alreadyUsed }` (requires complete + checksum-verified + valid unexpired expiry) |
 | `DELETE` | `/api/medicare/afterpay/mark/:patientId` | Undo a mark `{ removed, patientId }` |
-| `GET` | `/api/medicare/summary` | Includes `retainedPatients`, `completePatients`, `partialPatients`, `afterpayUsed`, `afterpayAvailable` |
+| `GET` | `/api/medicare/summary` | Includes `retainedPatients`, `completePatients`, `partialPatients`, `afterpayUsed`, `afterpayAvailable`, `afterpayEligible` |
 | `GET` | `/api/medicare/patients` | All retained rows (complete + useful partial, incl. expired/no-expiry); default/`unused` hides marked rows; `afterpay_state=used` lists marked rows; rows include `afterpay_used`, `afterpay_used_at` |
 | `GET` | `/api/medicare/patients/:patientId` | Any retained patient detail; non-retained rows are absent -> `404` |
 | `GET` | `/api/medicare/export.csv` | Adds `afterpay_used_at`; exports matching retained unused rows |
-| `GET` | `/api/medicare/random-valid` | Compatibility picker: random strict-eligible patient |
+| `GET` | `/api/medicare/random-valid` | Compatibility picker: highest-quality strict-eligible patient (deterministic) |
 
 ## UI test ids
 
@@ -117,10 +125,12 @@ expiry month passes; they remain in history and can be undone manually.
 `tests/medicareTab.test.mjs` covers the retained complete/partial population,
 richest-first tier ordering and richness tiebreak, raw partial-name preservation
 and search, expired/no-expiry/no-DOB listing and filters, non-retained row
-exclusion, summary counts, CSV/detail/random-valid boundaries, SSR markers for
-the single stat and generator button, the one-click request flow (auto-mark,
-hide, count drop, exhaustion, undo), strict rejection of partial/expired rows
-for marking, and legacy pick/mark/undo compatibility.
+exclusion, summary counts (retained-unused `available` vs strict `eligible`),
+CSV/detail/compatibility-picker boundaries, deterministic quality/completeness
+generator sequence, SSR markers for the single stat and generator button, the
+one-click request flow (auto-mark, hide, count drop, exhaustion, undo), strict
+rejection of partial/expired rows for marking, and legacy pick/mark/undo
+compatibility.
 `tests/medicareAfterpayEligibility.test.mjs` pins the UI helper's complete +
 checksum + expiry + used states. `tests/medicareExpiry.test.mjs` pins the
 month-granularity rule including `currentMonthStartIso`.

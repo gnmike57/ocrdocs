@@ -5,9 +5,11 @@
 > including expired/no-DOB/no-canonical-expiry rows, ordered richest-first with partial
 > and expired profiles last. Raw partial names are preserved for reference/search and
 > marked non-`ok`; strict Afterpay generation/marking still requires a complete,
-> checksum-verified, valid unexpired record. The measurements and old exclusion rules
-> below describe the earlier 2026-12-21 build. See `README.md` and
-> `docs/TRACKED_AFTERPAY_USE.md` for the current population rules.
+> checksum-verified, valid unexpired record, picked in deterministic
+> quality/completeness order while the displayed remaining count covers retained
+> unused profiles. The measurements and old exclusion rules below describe the
+> earlier 2026-12-21 build. See `README.md` and `docs/TRACKED_AFTERPAY_USE.md`
+> for the current population and generator rules.
 
 **Status (historical):** implemented, tested, deployed and screenshot-verified on the GX10, 2026-12-21
 **Code build:** `a142cb1` (docs-only commit on top is the deployed tip, code-identical)

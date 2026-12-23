@@ -45,7 +45,7 @@ import {
   queryMedicarePatients,
   allMedicarePatients,
   getMedicarePatient,
-  getRandomValidMedicarePatient,
+  getNextValidMedicarePatient,
   getMedicareAfterpayState,
   markMedicareAfterpayUsed,
   unmarkMedicareAfterpayUsed,
@@ -1808,12 +1808,12 @@ app.get('/api/medicare/summary', (_req, res) => {
   res.json({ ...getMedicareSummary(db), sortableColumns: MEDICARE_SORTABLE_COLUMNS });
 });
 
-// Button "Choose random valid Medicare": a uniformly random patient that is complete
+// Compatibility picker: deterministic highest-quality patient that is complete
 // (Medicare number + DOB + usable full name), checksum-verified and carries a valid
 // unexpired expiry. Partial and expired retained rows are listable but never picked.
 // The response is the full patient row (incl. sources) so the UI can open it.
 app.get('/api/medicare/random-valid', (_req, res) => {
-  const patient = getRandomValidMedicarePatient(db);
+  const patient = getNextValidMedicarePatient(db);
   if (!patient) {
     return res.status(404).json({ error: 'No valid Medicare patient is available' });
   }
@@ -1821,10 +1821,12 @@ app.get('/api/medicare/random-valid', (_req, res) => {
 });
 
 // Afterpay ID generator — the simplified Medicare picker flow.
-// 1) used: used/available counts + the mark-off history.
-// 2) request: one click picks a random unused, complete, checksum-verified record
-//    with a valid unexpired expiry, marks it used and returns its details + counts.
-// 3) next: random unused eligible patient without marking (compatibility).
+// 1) used: used/remaining/eligible counts + the mark-off history. `available`
+//    counts retained unused profiles; `eligible` counts strict generator-ready rows.
+// 2) request: one click picks the next unused, complete, checksum-verified record
+//    with a valid unexpired expiry in quality/completeness order, marks it used and
+//    returns its details + refreshed counts.
+// 3) next: next unused eligible patient without marking (compatibility).
 // 4) mark / DELETE mark: manual mark and undo (history).
 app.get('/api/medicare/afterpay/used', (_req, res) => {
   return res.json(getMedicareAfterpayState(db));
@@ -1839,7 +1841,7 @@ app.post('/api/medicare/afterpay/request', (_req, res) => {
 });
 
 app.get('/api/medicare/afterpay/next', (_req, res) => {
-  const patient = getRandomValidMedicarePatient(db, { unusedForAfterpay: true });
+  const patient = getNextValidMedicarePatient(db, { unusedForAfterpay: true });
   if (!patient) {
     return res.status(404).json({ error: 'No unused valid Medicare patient is available' });
   }

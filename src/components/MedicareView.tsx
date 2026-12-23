@@ -74,6 +74,7 @@ interface AfterpayRequestResponse {
   record: MedicareAfterpayRecord;
   used: number;
   available: number;
+  eligible?: number;
 }
 
 const EMPTY_FILTERS: Filters = {
@@ -357,7 +358,12 @@ export const MedicareView: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<MedicarePatient | null>(null);
   const [copied, setCopied] = useState('');
-  const [afterpay, setAfterpay] = useState<MedicareAfterpayState>({ used: 0, available: 0, records: [] });
+  const [afterpay, setAfterpay] = useState<MedicareAfterpayState>({
+    used: 0,
+    available: 0,
+    eligible: 0,
+    records: [],
+  });
   const [afterpayPick, setAfterpayPick] = useState<MedicarePatient | null>(null);
   const [markingAfterpay, setMarkingAfterpay] = useState(false);
   const [afterpayMessage, setAfterpayMessage] = useState('');
@@ -465,9 +471,10 @@ export const MedicareView: React.FC = () => {
     }
   };
 
-  /** Request Afterpay ID generator: one POST picks a random unused, checksum-
-   *  verified record with a valid unexpired expiry, marks it used on Afterpay and
-   *  returns the generated details. The button area then renders those details. */
+  /** Request Afterpay ID generator: one POST picks the next unused, checksum-
+   *  verified record in quality/completeness order with a valid unexpired expiry,
+   *  marks it used on Afterpay and returns the generated details. The button area
+   *  then renders those details. */
   const requestAfterpayId = useCallback(async () => {
     setRequestingAfterpay(true);
     setAfterpayMessage('');
@@ -486,6 +493,8 @@ export const MedicareView: React.FC = () => {
         used: typeof result.used === 'number' ? result.used : prev.used + 1,
         available:
           typeof result.available === 'number' ? result.available : Math.max(0, prev.available - 1),
+        eligible:
+          typeof result.eligible === 'number' ? result.eligible : Math.max(0, prev.eligible - 1),
         records: [
           result.record,
           ...prev.records.filter((record) => record.patient_id !== result.record.patient_id),
@@ -978,9 +987,9 @@ export const MedicareView: React.FC = () => {
                 Request Afterpay ID
               </h2>
               <p className="text-[11px] sm:text-sm text-slate-400 mt-1.5 font-mono leading-relaxed">
-                One press generates a random unused, complete, checksum-verified Medicare with a valid unexpired
-                expiry, marks it used for Afterpay and removes it from the remaining list. Partial and expired
-                profiles stay listable but are never picked.
+                One press generates the next unused, complete, checksum-verified Medicare with a valid unexpired
+                expiry — highest quality/completeness first — marks it used for Afterpay and removes it from the
+                remaining list. Partial and expired profiles stay listable but are never picked.
               </p>
             </div>
 
@@ -990,7 +999,7 @@ export const MedicareView: React.FC = () => {
               className="afterpay-stat w-full xl:w-[340px] shrink-0 rounded-xl border border-cyan-400/40 bg-black/60 px-4 sm:px-5 py-4"
             >
               <div className="text-[10px] font-mono font-bold uppercase tracking-[0.16em] text-cyan-200 leading-snug">
-                Medicares for Afterpay remaining (with EXP)
+                Medicares for Afterpay remaining
               </div>
               <div className="mt-1.5 flex items-end gap-2.5">
                 <span
@@ -1000,7 +1009,7 @@ export const MedicareView: React.FC = () => {
                   {afterpay.available}
                 </span>
                 <span className="pb-1 text-[9px] font-mono uppercase tracking-[0.18em] text-slate-500">
-                  ready // complete + valid expiry
+                  retained unused // {afterpay.eligible} generator-ready
                 </span>
               </div>
             </div>
@@ -1022,7 +1031,7 @@ export const MedicareView: React.FC = () => {
                   type="button"
                   data-testid="medicare-request-afterpay-id"
                   onClick={() => void requestAfterpayId()}
-                  disabled={requestingAfterpay || afterpay.available === 0}
+                  disabled={requestingAfterpay || afterpay.eligible === 0}
                   className="afterpay-request-btn relative inline-flex min-h-16 sm:min-h-20 w-full max-w-2xl items-center justify-center gap-3 px-5 sm:px-10 py-4 text-amber-50 transition-all disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-amber-200 to-transparent" />
@@ -1035,9 +1044,9 @@ export const MedicareView: React.FC = () => {
                   <ChevronRight className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-amber-300" />
                 </button>
                 <p className="mt-3 text-center text-[10px] sm:text-[11px] font-mono text-slate-400 leading-relaxed max-w-2xl">
-                  {afterpay.available === 0
+                  {afterpay.eligible === 0
                     ? 'No unused complete Medicares with a valid expiry remain. Undo a mark below to return one to the pool.'
-                    : 'The generated Medicare is marked used for Afterpay, hidden from the remaining list and the count drops by one.'}
+                    : 'Each generated Medicare is marked used for Afterpay, hidden from the remaining list and the remaining count drops by one.'}
                 </p>
               </div>
             ) : (
@@ -1143,7 +1152,7 @@ export const MedicareView: React.FC = () => {
                       type="button"
                       data-testid="medicare-request-another-afterpay-id"
                       onClick={() => void requestAfterpayId()}
-                      disabled={requestingAfterpay || afterpay.available === 0}
+                      disabled={requestingAfterpay || afterpay.eligible === 0}
                       className="inline-flex min-h-10 items-center justify-center gap-2 px-3.5 py-2 text-[11px] font-mono font-bold uppercase tracking-wider text-black bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <Fingerprint className={`w-3.5 h-3.5 ${requestingAfterpay ? 'animate-pulse' : ''}`} />
