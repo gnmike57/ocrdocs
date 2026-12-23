@@ -32,10 +32,57 @@ export const EXPIRY_WINDOW_START = { year: 2026, month: 9 } as const;
 /** Last valid expiry: September 2031. */
 export const EXPIRY_WINDOW_END = { year: 2031, month: 9 } as const;
 
+/**
+ * Standard Australian green Medicare cards are issued for FIVE years. Expired
+ * in-window detections are therefore rolled forward in five-year steps until they land
+ * in the current or a future month (see advanceExpiredExpiry).
+ */
+export const MEDICARE_VALIDITY_YEARS = 5;
+
 const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_MONTH = /^(\d{4})-(\d{2})$/;
 const MM_SLASH_YY = /^(\d{2})\/(\d{2})$/;
 const MM_SLASH_YYYY = /^(\d{2})\/(\d{4})$/;
+
+interface ParsedExpiryMonth {
+  year: number;
+  month: number;
+  yearMonth: string;
+}
+
+function parseExpiryMonth(raw: string | number | null | undefined): ParsedExpiryMonth | null {
+  const text = (raw === null || raw === undefined ? '' : String(raw)).trim();
+  if (!text) return null;
+
+  let year: number | null = null;
+  let month: number | null = null;
+
+  const isoDay = ISO_DAY.exec(text);
+  const isoMonth = ISO_MONTH.exec(text);
+  const slashYy = MM_SLASH_YY.exec(text);
+  const slashYyyy = MM_SLASH_YYYY.exec(text);
+
+  if (isoDay) {
+    year = Number(isoDay[1]);
+    month = Number(isoDay[2]);
+  } else if (isoMonth) {
+    // `2027-04` carries a real month but no day: readable, not malformed.
+    year = Number(isoMonth[1]);
+    month = Number(isoMonth[2]);
+  } else if (slashYyyy) {
+    month = Number(slashYyyy[1]);
+    year = Number(slashYyyy[2]);
+  } else if (slashYy) {
+    month = Number(slashYy[1]);
+    // A 2-digit year in an Australian card expiry is always this century.
+    year = 2000 + Number(slashYy[2]);
+  } else {
+    return null;
+  }
+
+  if (month < 1 || month > 12) return null;
+  return { year, month, yearMonth: `${year}-${String(month).padStart(2, '0')}` };
+}
 
 export type ExpiryRejection = 'absent' | 'malformed' | 'before_window' | 'after_window';
 
@@ -73,34 +120,23 @@ export function classifyExpiry(raw: string | number | null | undefined): ExpiryV
   const text = (raw === null || raw === undefined ? '' : String(raw)).trim();
   if (!text) return verdict(false, 'absent', null, null);
 
-  let year: number | null = null;
-  let month: number | null = null;
-
-  const isoDay = ISO_DAY.exec(text);
-  const isoMonth = ISO_MONTH.exec(text);
-  const slashYy = MM_SLASH_YY.exec(text);
-  const slashYyyy = MM_SLASH_YYYY.exec(text);
-
-  if (isoDay) {
-    year = Number(isoDay[1]);
-    month = Number(isoDay[2]);
-  } else if (isoMonth) {
-    // `2027-04` carries a real month but no day: readable, not malformed.
-    year = Number(isoMonth[1]);
-    month = Number(isoMonth[2]);
-  } else if (slashYyyy) {
-    month = Number(slashYyyy[1]);
-    year = Number(slashYyyy[2]);
-  } else if (slashYy) {
-    month = Number(slashYy[1]);
-    // A 2-digit year in an Australian card expiry is always this century.
-    year = 2000 + Number(slashYy[2]);
-  } else {
-    return verdict(false, 'malformed', null, null);
+  const parsed = parseExpiryMonth(text);
+  if (!parsed) {
+    // Keep malformed vs readable-but-invalid-month rejections aligned with the old rule.
+    const isoDay = ISO_DAY.exec(text);
+    const isoMonth = ISO_MONTH.exec(text);
+    const slashYy = MM_SLASH_YY.exec(text);
+    const slashYyyy = MM_SLASH_YYYY.exec(text);
+    if (!isoDay && !isoMonth && !slashYy && !slashYyyy) return verdict(false, 'malformed', null, null);
+    let year: number | null = null;
+    if (isoDay) year = Number(isoDay[1]);
+    else if (isoMonth) year = Number(isoMonth[1]);
+    else if (slashYyyy) year = Number(slashYyyy[2]);
+    else if (slashYy) year = 2000 + Number(slashYy[2]);
+    return verdict(false, 'malformed', year, null);
   }
 
-  if (month < 1 || month > 12) return verdict(false, 'malformed', year, null);
-
+  const { year, month } = parsed;
   const startYear = EXPIRY_WINDOW_START.year;
   const startMonth = EXPIRY_WINDOW_START.month;
   const endYear = EXPIRY_WINDOW_END.year;
@@ -118,6 +154,65 @@ export function classifyExpiry(raw: string | number | null | undefined): ExpiryV
 /** True when the value is a real expiry under the owner's rule. */
 export function isValidExpiry(raw: string | number | null | undefined): boolean {
   return classifyExpiry(raw).valid;
+}
+
+function parseStoredExpiryMonth(raw: string | number | null | undefined): ParsedExpiryMonth | null {
+  const parsed = parseExpiryMonth(raw);
+  if (!parsed) return null;
+  if (
+    parsed.year < EXPIRY_WINDOW_START.year ||
+    (parsed.year === EXPIRY_WINDOW_START.year && parsed.month < EXPIRY_WINDOW_START.month)
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
+/**
+ * Roll an ALREADY-DETECTED (in-window) expiry forward by whole Medicare validity
+ * periods (five years) until it is in the current month or later.
+ *
+ * Standard Australian green Medicare cards are issued for five years, so a card
+ * whose printed expiry month has passed is treated as renewed in five-year steps.
+ * The upper edge of the raw detection window is deliberately NOT applied here:
+ * a September-October-November 2026 expiry advanced by five years lands in
+ * September-November 2031, which is a valid stored value even though raw OCR text
+ * after September 2031 is still rejected by classifyExpiry.
+ *
+ * Returns ISO YYYY-MM-01, or '' when the value is not a stored expiry at all.
+ */
+export function advanceExpiredExpiry(raw: string | number | null | undefined, today = new Date()): string {
+  const parsed = parseStoredExpiryMonth(raw);
+  if (!parsed) return '';
+  let { year, month } = parsed;
+  const currentIndex = today.getFullYear() * 12 + today.getMonth();
+  while (year * 12 + (month - 1) < currentIndex) {
+    year += MEDICARE_VALIDITY_YEARS;
+  }
+  return `${year}-${String(month).padStart(2, '0')}-01`;
+}
+
+/** Display an effective (already advanced) stored expiry as MM/YYYY. */
+export function displayEffectiveExpiry(raw: string | number | null | undefined, today = new Date()): string {
+  const iso = advanceExpiredExpiry(raw, today);
+  if (!iso) return '';
+  const [year, month] = iso.split('-');
+  return `${month}/${year}`;
+}
+
+/** Whole months from today until the effective stored expiry month, 0..(validity*12-1). */
+export function monthsUntilEffectiveExpiry(
+  raw: string | number | null | undefined,
+  today = new Date(),
+): number | null {
+  const parsed = parseStoredExpiryMonth(raw);
+  if (!parsed) return null;
+  let { year, month } = parsed;
+  const currentIndex = today.getFullYear() * 12 + today.getMonth();
+  while (year * 12 + (month - 1) < currentIndex) {
+    year += MEDICARE_VALIDITY_YEARS;
+  }
+  return (year - today.getFullYear()) * 12 + (month - (today.getMonth() + 1));
 }
 
 /**
@@ -142,9 +237,9 @@ export function canonicalExpiry(raw: string | number | null | undefined): string
 
 /**
  * Local first-of-month ISO (`YYYY-MM-01`), matching the month granularity used by
- * the expiry rule. An expiry month strictly before this value is expired; expired
- * rows remain listable (ordered after unexpired rows) but are excluded from strict
- * Afterpay eligibility.
+ * the expiry rule. An expiry month strictly before this value is expired; stored
+ * expiries are rolled forward in five-year steps so effective values are current
+ * or future.
  */
 export function currentMonthStartIso(today = new Date()): string {
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`;

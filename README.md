@@ -194,11 +194,15 @@ Retention rule (applied to the source index and enforced again at import):
 - **Non-retained**: strictly empty/unusable rows failing both rules are removed
   from the source index and never imported.
 
-Every retained row is listed, readable by id and exportable. Ordering is
-richest-first by tier: complete + unexpired canonical expiry, complete + expired,
-complete + no canonical expiry, then partial + unexpired, partial + expired,
-partial + no canonical expiry; the chosen sort applies inside each tier, with
-profile richness and patient id as tiebreakers.
+Every retained row is listed, readable by id and exportable. Expiry months
+inside the owner window that fall before the current local month are rolled
+forward in whole five-year Medicare card validity steps when stored (and again
+at read time for older data), so effective expiries are current/future.
+Ordering is richest-first by tier: complete + effective-unexpired expiry,
+complete + past expiry, complete + no canonical expiry, then partial +
+effective-unexpired, partial + past expiry, partial + no canonical expiry; the
+chosen sort applies inside each tier, with profile richness and patient id as
+tiebreakers.
 
 Two quality signals are surfaced rather than hidden, because the extraction runs
 over OCR'd clinical documents:
@@ -213,14 +217,14 @@ over OCR'd clinical documents:
   "name unavailable" when no name was captured), and are never presented as
   complete names or treated as Afterpay-eligible.
 
-Afterpay ID generation and marking stay strict: only complete, checksum-verified
-records with a valid, unexpired expiry are eligible, and the generator emits
-them in deterministic quality/completeness order (tier, field richness,
-soonest expiry, patient id). Partial and expired rows remain
-listable/readable/exportable but are never picked or marked. The displayed
-remaining count (`afterpayAvailable` / `available`) covers all retained unused
-profiles, while `afterpayEligible` / `eligible` reports the strict
-generator-ready pool.
+Afterpay ID generation is strict-first with fallthrough: the generator emits
+complete, checksum-verified records with an effective-unexpired expiry first,
+in deterministic quality/completeness order (tier, field richness, soonest
+expiry, patient id), then every remaining retained unused profile in the same
+quality order. Any retained row is markable; the tab shows only the single
+remaining count (`afterpayAvailable` / `available`, covering all retained
+unused profiles) and hides the strict pool size, while `afterpayEligible` /
+`eligible` still reports that strict-first pool through the API.
 
 Endpoints:
 

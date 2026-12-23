@@ -23,11 +23,12 @@ import { existsSync, readFileSync, statSync } from 'fs';
 import { resolve } from 'path';
 import type { Database as DatabaseType } from 'better-sqlite3';
 import {
+  advanceExpiredExpiry,
   canonicalExpiry,
   censusExpiries,
-  displayExpiry,
-  expiresWithinMonths,
-  isExpiredMonth,
+  displayEffectiveExpiry,
+  MEDICARE_VALIDITY_YEARS,
+  monthsUntilEffectiveExpiry,
   type ExpiryCensus,
 } from '../../src/utils/medicareExpiry';
 import { cleanMedicareName } from '../../src/utils/medicareName';
@@ -48,7 +49,7 @@ const DEFAULT_INDEX_PATH = 'data/medicare_index.json';
  * database would keep serving values the current code would reject. That happened once:
  * tightening the expiry window produced no change on screen until this was noticed.
  */
-const MEDICARE_IMPORT_RULE_VERSION = 8;
+const MEDICARE_IMPORT_RULE_VERSION = 9;
 
 export interface MedicareIndexRow {
   patient_id: string;
@@ -122,7 +123,7 @@ export interface MedicareAfterpayState {
   used: number;
   /** Retained unused profiles (the remaining Afterpay display count). */
   available: number;
-  /** Strict-eligible unused rows the generator can still pick. */
+  /** Strict-eligible unused rows emitted first by the generator (kept for API compatibility). */
   eligible: number;
   records: MedicareAfterpayRecord[];
 }
@@ -171,11 +172,11 @@ export interface MedicareSummary {
   stateBreakdown: Record<string, number>;
   recordTotal: number;
   distinctMedicareNumbers: number;
-  /** Tracked Afterpay Use: marked records, retained unused profiles and strict-eligible unused rows. */
+  /** Tracked Afterpay Use: marked records, retained unused profiles and strict-first unused rows. */
   afterpayUsed: number;
   /** Retained unused profiles (complete + useful partial). */
   afterpayAvailable: number;
-  /** Strict-eligible unused rows (complete + checksum-verified + valid unexpired expiry). */
+  /** Strict-eligible unused rows emitted first by the generator (kept for API compatibility). */
   afterpayEligible: number;
 }
 
@@ -278,35 +279,58 @@ export const MEDICARE_RETAINED_ROW_SQL =
 /** Backwards-compatible alias: "listed" now means retained on the Medicare tab. */
 export const MEDICARE_LISTED_ROW_SQL = MEDICARE_RETAINED_ROW_SQL;
 
-/**
- * Strict Afterpay eligibility: complete profile, checksum-verified Medicare number,
- * and an accepted, unexpired in-window expiry. Partial and expired retained rows
- * remain listable/readable/exportable but are never markable or picked.
- *
- * Expiry is compared at MONTH granularity using local time, matching the owner's
- * MM/YY rule: an expiry in the current month is NOT expired.
- */
-export const MEDICARE_AFTERPAY_ELIGIBLE_ROW_SQL =
-  `(${MEDICARE_COMPLETE_ROW_SQL} AND medicare_valid = 1 AND has_expiry = 1 AND expiry_best_date <> '' ` +
-  "AND expiry_best_date >= date('now', 'localtime', 'start of month'))";
-
 /** Local first-of-month cutoff used for month-granularity expiry comparisons in SQL. */
 const MEDICARE_EXPIRY_MONTH_START_SQL = "date('now', 'localtime', 'start of month')";
 
 /**
+ * Runtime effective stored expiry: the same five-year roll-forward as
+ * `advanceExpiredExpiry`, expressed in SQL so filters, ordering and strict
+ * eligibility agree with the JS/UI view as calendar months pass.
+ *
+ * The importer already stores the rolled-forward value; this keeps long-running
+ * deployments correct without waiting for a re-import. The chain covers up to
+ * 20 five-year periods (100 years) beyond the stored value.
+ */
+function buildEffectiveExpirySql(column = 'expiry_best_date'): string {
+  const maxSteps = 20;
+  let chain = `date(${column}, '+${maxSteps * MEDICARE_VALIDITY_YEARS} years')`;
+  for (let step = maxSteps - 1; step >= 1; step -= 1) {
+    const shifted = `date(${column}, '+${step * MEDICARE_VALIDITY_YEARS} years')`;
+    chain = `CASE WHEN ${shifted} >= ${MEDICARE_EXPIRY_MONTH_START_SQL} THEN ${shifted} ELSE ${chain} END`;
+  }
+  return `CASE WHEN ${column} = '' THEN '' WHEN ${column} >= ${MEDICARE_EXPIRY_MONTH_START_SQL} THEN ${column} ELSE (${chain}) END`;
+}
+
+const MEDICARE_EFFECTIVE_EXPIRY_SQL = buildEffectiveExpirySql();
+
+/**
+ * Strict-first Afterpay pool: complete profile, checksum-verified Medicare number,
+ * and an accepted, effective unexpired expiry. Strict-eligible rows are emitted
+ * first by the generator; the remaining retained rows follow in quality order.
+ *
+ * Expiry is compared at MONTH granularity using local time, matching the owner's
+ * MM/YY rule: an expiry in the current month is NOT expired. Expired in-window
+ * expiries are rolled forward in five-year steps (effective expiry), so renewing
+ * a card keeps it eligible instead of dropping it out of the pool.
+ */
+export const MEDICARE_AFTERPAY_ELIGIBLE_ROW_SQL =
+  `(${MEDICARE_COMPLETE_ROW_SQL} AND medicare_valid = 1 AND has_expiry = 1 AND expiry_best_date <> '' ` +
+  `AND ${MEDICARE_EFFECTIVE_EXPIRY_SQL} >= ${MEDICARE_EXPIRY_MONTH_START_SQL})`;
+
+/**
  * Ordering tiers, richest profiles first:
- *   0 complete + unexpired canonical expiry
- *   1 complete + expired canonical expiry
+ *   0 complete + unexpired effective expiry
+ *   1 complete + past canonical expiry (defensive; effective expiry rolls forward)
  *   2 complete + no canonical expiry
- *   3 partial + unexpired canonical expiry
- *   4 partial + expired canonical expiry
+ *   3 partial + unexpired effective expiry
+ *   4 partial + past canonical expiry (defensive; effective expiry rolls forward)
  *   5 partial + no canonical expiry
  */
 const MEDICARE_PROFILE_TIER_SQL = `CASE
-  WHEN ${MEDICARE_COMPLETE_ROW_SQL} AND expiry_best_date <> '' AND expiry_best_date >= ${MEDICARE_EXPIRY_MONTH_START_SQL} THEN 0
+  WHEN ${MEDICARE_COMPLETE_ROW_SQL} AND expiry_best_date <> '' AND ${MEDICARE_EFFECTIVE_EXPIRY_SQL} >= ${MEDICARE_EXPIRY_MONTH_START_SQL} THEN 0
   WHEN ${MEDICARE_COMPLETE_ROW_SQL} AND expiry_best_date <> '' THEN 1
   WHEN ${MEDICARE_COMPLETE_ROW_SQL} THEN 2
-  WHEN expiry_best_date <> '' AND expiry_best_date >= ${MEDICARE_EXPIRY_MONTH_START_SQL} THEN 3
+  WHEN expiry_best_date <> '' AND ${MEDICARE_EFFECTIVE_EXPIRY_SQL} >= ${MEDICARE_EXPIRY_MONTH_START_SQL} THEN 3
   WHEN expiry_best_date <> '' THEN 4
   ELSE 5
 END`;
@@ -344,7 +368,7 @@ export function isListedMedicareRow(row: Partial<MedicareIndexRow> | null | unde
   return isRetainedMedicareRow(row);
 }
 
-/** Same strict Afterpay eligibility rule evaluated in JS over one stored row. */
+/** Same strict-first Afterpay eligibility rule evaluated in JS over one stored row. */
 export function isAfterpayEligibleMedicareRow(
   row: Partial<MedicareIndexRow> | null | undefined,
   today = new Date(),
@@ -358,7 +382,7 @@ export function isAfterpayEligibleMedicareRow(
     Number(validValue) === 1;
   if (!checksumVerified) return false;
   const expiry = String(row?.expiry_best_date ?? '').trim();
-  return Boolean(displayExpiry(expiry) && !isExpiredMonth(expiry, today));
+  return Boolean(advanceExpiredExpiry(expiry, today));
 }
 
 /** SQL predicate: this medicare_patients row is marked used for Afterpay — by
@@ -375,9 +399,12 @@ export const AFTERPAY_USED_EXISTS_SQL =
 export const MEDICARE_AFTERPAY_REMAINING_ROW_SQL =
   `(${MEDICARE_RETAINED_ROW_SQL} AND NOT ${AFTERPAY_USED_EXISTS_SQL})`;
 
-/** Deterministic quality/completeness order for strict generator picks. */
+/**
+ * Deterministic quality/completeness order for strict-first generator picks and
+ * fallthrough: tier, richness, soonest effective expiry, patient id.
+ */
 const MEDICARE_PROFILE_QUALITY_ORDER_SQL =
-  `${MEDICARE_PROFILE_TIER_SQL} ASC, ${MEDICARE_PROFILE_RICHNESS_SQL} DESC, (expiry_best_date = '') ASC, expiry_best_date ASC, patient_id ASC`;
+  `${MEDICARE_PROFILE_TIER_SQL} ASC, ${MEDICARE_PROFILE_RICHNESS_SQL} DESC, (${MEDICARE_EFFECTIVE_EXPIRY_SQL} = '') ASC, ${MEDICARE_EFFECTIVE_EXPIRY_SQL} ASC, patient_id ASC`;
 
 interface AfterpayCounts {
   used: number;
@@ -528,7 +555,11 @@ export function syncMedicareIndex(db: DatabaseType): { loaded: boolean; rows: nu
       // follows the stored value so a cleared row is consistently "no expiry", never
       // "has an expiry we chose not to show".
       const rawExpiry = r.expiry_best_date ?? '';
-      const storedExpiry = canonicalExpiry(rawExpiry);
+      const canonical = canonicalExpiry(rawExpiry);
+      // Standard green Medicare cards are valid for five years: an in-window
+      // expiry whose month has passed is stored rolled forward in five-year
+      // steps until it lands in the current or a future month.
+      const storedExpiry = advanceExpiredExpiry(canonical);
       const hasExpiry = storedExpiry ? 1 : 0;
       // OWNER FIX: the upstream `full_name` often concatenated form labels ("Title Mr
       // First Name Joel", "Mother Parent DOB", "Pauline PATIENT Winstanley"), and the
@@ -709,11 +740,15 @@ export function getMedicareSummary(db: DatabaseType): MedicareSummary {
     .prepare("SELECT expiry_best_date FROM medicare_patients WHERE expiry_best_date <> ''")
     .all() as Array<{ expiry_best_date: string }>;
   const today = new Date();
+  // Relative measures use the effective (five-year rolled-forward) expiry, so a
+  // renewed card is never reported as expired after its old printed month passes.
   let expired = 0;
   let expiringSoon = 0;
   for (const row of expiryRows) {
-    if (isExpiredMonth(row.expiry_best_date, today)) expired += 1;
-    else if (expiresWithinMonths(row.expiry_best_date, 3, today)) expiringSoon += 1;
+    const months = monthsUntilEffectiveExpiry(row.expiry_best_date, today);
+    if (months === null) continue;
+    if (months < 0) expired += 1;
+    else if (months <= 3) expiringSoon += 1;
   }
   // Complete-row expiry counts, at the same month granularity.
   const completeExpiryRows = db
@@ -725,8 +760,10 @@ export function getMedicareSummary(db: DatabaseType): MedicareSummary {
   let completeExpired = 0;
   let completeExpiringSoon = 0;
   for (const row of completeExpiryRows) {
-    if (isExpiredMonth(row.expiry_best_date, today)) completeExpired += 1;
-    else if (expiresWithinMonths(row.expiry_best_date, 3, today)) completeExpiringSoon += 1;
+    const months = monthsUntilEffectiveExpiry(row.expiry_best_date, today);
+    if (months === null) continue;
+    if (months < 0) completeExpired += 1;
+    else if (months <= 3) completeExpiringSoon += 1;
   }
   const completePatients = one(`SELECT COUNT(*) AS n FROM medicare_patients WHERE ${MEDICARE_COMPLETE_ROW_SQL}`);
   const completeWithExpiry = one(
@@ -851,9 +888,9 @@ function buildFilters(q: MedicareQuery): { sql: string; params: unknown[] } {
 
   switch (q.expiryState) {
     case 'with':
-      // Accepted canonical expiry, still unexpired at month granularity.
+      // Accepted expiry whose effective (rolled-forward) month is current or later.
       clauses.push(
-        `has_expiry = 1 AND expiry_best_date <> '' AND expiry_best_date >= ${MEDICARE_EXPIRY_MONTH_START_SQL}`,
+        `has_expiry = 1 AND expiry_best_date <> '' AND ${MEDICARE_EFFECTIVE_EXPIRY_SQL} >= ${MEDICARE_EXPIRY_MONTH_START_SQL}`,
       );
       break;
     case 'without':
@@ -862,14 +899,14 @@ function buildFilters(q: MedicareQuery): { sql: string; params: unknown[] } {
       break;
     case 'expired':
       clauses.push(
-        `expiry_best_date <> '' AND expiry_best_date < ${MEDICARE_EXPIRY_MONTH_START_SQL}`,
+        `expiry_best_date <> '' AND ${MEDICARE_EFFECTIVE_EXPIRY_SQL} < ${MEDICARE_EXPIRY_MONTH_START_SQL}`,
       );
       break;
     case 'expiring_soon':
-      // Current month plus the next three, inclusive; must still be unexpired.
+      // Current month plus the next three, inclusive; effective expiry is unexpired.
       clauses.push(
-        `expiry_best_date <> '' AND expiry_best_date >= ${MEDICARE_EXPIRY_MONTH_START_SQL} ` +
-          "AND expiry_best_date < date('now', 'localtime', 'start of month', '+4 months')",
+        `expiry_best_date <> '' AND ${MEDICARE_EFFECTIVE_EXPIRY_SQL} >= ${MEDICARE_EXPIRY_MONTH_START_SQL} ` +
+          `AND ${MEDICARE_EFFECTIVE_EXPIRY_SQL} < date('now', 'localtime', 'start of month', '+4 months')`,
       );
       break;
     default:
@@ -921,8 +958,7 @@ function toMedicarePatient(db: DatabaseType, row: MedicareIndexRow, loadSources 
     record_count: asInt(row.record_count, 0),
     completeness: asInt(row.completeness, 0),
     medicare_len: asInt(row.medicare_len, 0),
-    expiry_featured:
-      isCompleteMedicareRow(row) && Boolean(displayExpiry(expiry)) && !isExpiredMonth(expiry),
+    expiry_featured: isCompleteMedicareRow(row) && Boolean(advanceExpiredExpiry(expiry)),
     afterpay_used: Boolean(usedAt),
     afterpay_used_at: usedAt,
     sources: loadSources
@@ -988,11 +1024,14 @@ export function getMedicarePatient(db: DatabaseType, patientId: string): Medicar
 }
 
 /**
- * Internal picker for the STRICT Afterpay pool: complete, checksum-verified, valid
- * unexpired expiry. Picks deterministically in quality/completeness order (richest
- * tier, field richness, soonest canonical expiry, patient id). Partial and expired
- * retained rows remain listable but are never picked. With `unusedForAfterpay`,
- * records already marked used are excluded (by patient id or matching Medicare number).
+ * Internal picker for the Afterpay generator: strict-first fallthrough.
+ *
+ * Complete, checksum-verified rows with a valid effective expiry are emitted first
+ * in quality/completeness order (richest tier, field richness, soonest effective
+ * expiry, patient id). Once none remain, the picker continues through the remaining
+ * retained unused profiles in the same quality order, so the generator always
+ * consumes the displayed remaining count. With `unusedForAfterpay`, records already
+ * marked used are excluded (by patient id or matching Medicare number).
  */
 function pickNextValidMedicarePatient(
   db: DatabaseType,
@@ -1002,15 +1041,17 @@ function pickNextValidMedicarePatient(
   const row = db
     .prepare(
       `${PATIENT_SELECT_WITH_AFTERPAY}
-       WHERE ${MEDICARE_AFTERPAY_ELIGIBLE_ROW_SQL}${afterpayClause}
-       ORDER BY ${MEDICARE_PROFILE_QUALITY_ORDER_SQL} LIMIT 1`,
+       WHERE ${MEDICARE_RETAINED_ROW_SQL}${afterpayClause}
+       ORDER BY (CASE WHEN ${MEDICARE_AFTERPAY_ELIGIBLE_ROW_SQL} THEN 0 ELSE 1 END) ASC,
+                ${MEDICARE_PROFILE_QUALITY_ORDER_SQL}
+       LIMIT 1`,
     )
     .get() as MedicareIndexRow | undefined;
-  if (!row || !isAfterpayEligibleMedicareRow(row)) return null;
+  if (!row || !isRetainedMedicareRow(row)) return null;
   return toMedicarePatient(db, row, true);
 }
 
-/** Deterministic highest-quality pick among strict Afterpay-eligible Medicare patients. */
+/** Deterministic strict-first, quality-ordered pick from the retained Afterpay pool. */
 export function getNextValidMedicarePatient(
   db: DatabaseType,
   opts: { unusedForAfterpay?: boolean } = {},
@@ -1039,7 +1080,7 @@ function toAfterpayRecord(row: {
     full_name: row.full_name ?? '',
     dob_iso: row.dob_iso ?? '',
     expiry_best_date: row.expiry_best_date ?? '',
-    expiry_display: displayExpiry(row.expiry_best_date ?? ''),
+    expiry_display: displayEffectiveExpiry(row.expiry_best_date ?? ''),
     address_full: row.address_full ?? '',
     suburb: row.suburb ?? '',
     state: row.state ?? '',
@@ -1063,10 +1104,11 @@ export function getMedicareAfterpayState(db: DatabaseType, limit = 500): Medicar
 }
 
 /**
- * Mark one retained Medicare patient when it meets the strict Afterpay rule (complete,
- * checksum-verified, valid unexpired expiry). Idempotent: if the patient (or the same
- * Medicare number) is already marked, the existing record is returned with
- * `alreadyUsed: true`. Returns null when the record is not eligible.
+ * Mark one retained Medicare patient. Because the generator falls through from
+ * strict-eligible rows to the rest of the retained pool, any retained row is
+ * markable (strict rows are simply emitted first). Idempotent: if the patient (or
+ * the same Medicare number) is already marked, the existing record is returned with
+ * `alreadyUsed: true`. Returns null when the record is not retained/exists.
  */
 export function markMedicareAfterpayUsed(
   db: DatabaseType,
@@ -1075,7 +1117,7 @@ export function markMedicareAfterpayUsed(
   const row = db
     .prepare(`${PATIENT_SELECT_WITH_AFTERPAY} WHERE medicare_patients.patient_id = ?`)
     .get(patientId) as MedicareIndexRow | undefined;
-  if (!row || !isAfterpayEligibleMedicareRow(row)) return null;
+  if (!row || !isRetainedMedicareRow(row)) return null;
   const medicareNumber = String(row.medicare_number ?? '').trim();
   const existing = db
     .prepare(
@@ -1126,10 +1168,10 @@ export interface MedicareAfterpayRequestResult {
 
 /**
  * One-click "Request Afterpay ID" generator action, in a single transaction:
- * pick the next unused, complete, checksum-verified record with a valid unexpired
- * expiry in quality/completeness order and mark it used for Afterpay immediately.
- * Returns the generated patient details plus the refreshed counts; null when
- * nothing eligible remains.
+ * pick the next unused retained record (strict-eligible rows first, then the rest
+ * of the retained pool in quality/completeness order) and mark it used for Afterpay
+ * immediately. Returns the generated patient details plus the refreshed counts;
+ * null when no retained unused profile remains.
  */
 export function requestMedicareAfterpayId(db: DatabaseType): MedicareAfterpayRequestResult | null {
   const run = db.transaction((): MedicareAfterpayRequestResult | null => {

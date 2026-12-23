@@ -3,6 +3,11 @@
 Status: the owner's expiry rule is IMPLEMENTED and VERIFIED. This document records what was
 measured, the five defects found during the E2E pass, and what remains.
 
+> **Update 2026-12-24:** past in-window expiry months are now automatically rolled forward
+> in whole five-year standard-green-card validity steps at import and at read time
+> (effective expiry), including values past the `09/2031` detection ceiling. The raw
+> detection rule and measurements below remain the detection truth.
+
 ## 1. The rule, and where it is enforced
 
 > The expiry of interest is only ever `MM/YY` or `MM/YYYY`, and only ever within

@@ -56,7 +56,7 @@ import {
 } from './server/services/medicareService';
 // The owner's expiry rule, shared with the browser component so the export and the page
 // can never disagree about which expiry is real.
-import { displayExpiry } from './src/utils/medicareExpiry';
+import { displayEffectiveExpiry } from './src/utils/medicareExpiry';
 
 const db = initDb();
 
@@ -1808,25 +1808,28 @@ app.get('/api/medicare/summary', (_req, res) => {
   res.json({ ...getMedicareSummary(db), sortableColumns: MEDICARE_SORTABLE_COLUMNS });
 });
 
-// Compatibility picker: deterministic highest-quality patient that is complete
-// (Medicare number + DOB + usable full name), checksum-verified and carries a valid
-// unexpired expiry. Partial and expired retained rows are listable but never picked.
-// The response is the full patient row (incl. sources) so the UI can open it.
+// Compatibility picker: deterministic highest-quality retained patient that is
+// complete (Medicare number + DOB + usable full name), checksum-verified and carries
+// an effective unexpired expiry; once none remain it falls through to the rest of the
+// retained pool in quality order. The response is the full patient row (incl. sources)
+// so the UI can open it.
 app.get('/api/medicare/random-valid', (_req, res) => {
   const patient = getNextValidMedicarePatient(db);
   if (!patient) {
-    return res.status(404).json({ error: 'No valid Medicare patient is available' });
+    return res.status(404).json({ error: 'No retained Medicare patient is available' });
   }
   return res.json(patient);
 });
 
 // Afterpay ID generator — the simplified Medicare picker flow.
 // 1) used: used/remaining/eligible counts + the mark-off history. `available`
-//    counts retained unused profiles; `eligible` counts strict generator-ready rows.
-// 2) request: one click picks the next unused, complete, checksum-verified record
-//    with a valid unexpired expiry in quality/completeness order, marks it used and
-//    returns its details + refreshed counts.
-// 3) next: next unused eligible patient without marking (compatibility).
+//    counts retained unused profiles; `eligible` counts strict-first rows emitted
+//    before the fallback retained pool (kept for API compatibility).
+// 2) request: one click picks the next unused retained record — strict-eligible
+//    (complete, checksum-verified, effective unexpired expiry) first, then the rest
+//    of the retained pool in quality/completeness order — marks it used and returns
+//    its details + refreshed counts.
+// 3) next: next unused retained patient without marking (compatibility).
 // 4) mark / DELETE mark: manual mark and undo (history).
 app.get('/api/medicare/afterpay/used', (_req, res) => {
   return res.json(getMedicareAfterpayState(db));
@@ -1835,7 +1838,7 @@ app.get('/api/medicare/afterpay/used', (_req, res) => {
 app.post('/api/medicare/afterpay/request', (_req, res) => {
   const result = requestMedicareAfterpayId(db);
   if (!result) {
-    return res.status(404).json({ error: 'No unused valid Medicare patient with a valid expiry is available' });
+    return res.status(404).json({ error: 'No unused retained Medicare patient is available' });
   }
   return res.json(result);
 });
@@ -1843,7 +1846,7 @@ app.post('/api/medicare/afterpay/request', (_req, res) => {
 app.get('/api/medicare/afterpay/next', (_req, res) => {
   const patient = getNextValidMedicarePatient(db, { unusedForAfterpay: true });
   if (!patient) {
-    return res.status(404).json({ error: 'No unused valid Medicare patient is available' });
+    return res.status(404).json({ error: 'No unused retained Medicare patient is available' });
   }
   return res.json(patient);
 });
@@ -1857,7 +1860,7 @@ app.post('/api/medicare/afterpay/mark', (req, res) => {
   }
   const result = markMedicareAfterpayUsed(db, patientId);
   if (!result) {
-    return res.status(404).json({ error: 'Patient not found or not eligible for Afterpay' });
+    return res.status(404).json({ error: 'Patient not found or not retained for Afterpay' });
   }
   return res.json(result);
 });
@@ -1882,8 +1885,9 @@ app.get('/api/medicare/patients/:patientId', (req: express.Request<{ patientId: 
 // Full index (or the current filter) as CSV, mirroring the consolidated export.
 app.get('/api/medicare/export.csv', (req, res) => {
   const rows = allMedicarePatients(db, parseMedicareQuery(req.query as Record<string, unknown>));
-  // The expiry is exported in the owner's MM/YYYY display form, and only when it passed
-  // the 09/2026-09/2031 rule. expiry_best_raw and expiry_tokens are deliberately NOT
+  // The expiry is exported in the owner's MM/YYYY display form using the effective
+  // (five-year rolled-forward) stored value, and only when it passed the 09/2026-09/2031
+  // raw detection rule. expiry_best_raw and expiry_tokens are deliberately NOT
   // exported: they still hold the raw detections the rule rejected, and a rejected expiry
   // is irrelevant by definition, so it must not leave through the export door.
   const header = [
@@ -1933,9 +1937,9 @@ app.get('/api/medicare/export.csv', (req, res) => {
         r.suburb ?? '',
         r.state ?? '',
         r.postcode ?? '',
-        // MM/YYYY, or empty. The importer already cleared anything outside the window,
-        // so this only formats; displayExpiry re-checks defensively.
-        r.expiry_best_date ? displayExpiry(r.expiry_best_date) : '',
+        // MM/YYYY, or empty. The importer already cleared anything outside the raw
+        // window; displayEffectiveExpiry formats the effective rolled-forward value.
+        r.expiry_best_date ? displayEffectiveExpiry(r.expiry_best_date) : '',
         r.expiry_best_precision ?? '',
         r.record_count ?? '',
         r.completeness ?? '',

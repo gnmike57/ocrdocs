@@ -14,7 +14,8 @@
  *    real Medicare number; 'failed' and blank are surfaced, not hidden.
  *  - `name_status`: complete names (`ok`) render clean; partial/non-`ok` rows keep
  *    their raw extracted text visible and marked raw for reference/search, and
- *    are never presented as complete names or treated as Afterpay-eligible.
+ *    are never presented as complete names. They remain retained and are emitted
+ *    by the Afterpay generator after complete, checksum-verified profiles.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -52,7 +53,7 @@ import type {
 // The owner's expiry rule, imported so the UI and the importer cannot disagree about
 // which value is real. Lives in src/utils because both the browser bundle and the
 // server use it. See src/utils/medicareExpiry.ts.
-import { displayExpiry, monthsUntilExpiry } from '../utils/medicareExpiry';
+import { displayEffectiveExpiry, monthsUntilEffectiveExpiry } from '../utils/medicareExpiry';
 import {
   medicareAfterpayEligibility,
   type MedicareAfterpayEligibility,
@@ -209,7 +210,7 @@ function NameCell({ row }: { row: MedicarePatient }) {
  * expired on 3 September. The rule itself lives in src/utils/medicareExpiry.ts.
  */
 function monthsUntil(iso: string): number | null {
-  return monthsUntilExpiry(iso);
+  return monthsUntilEffectiveExpiry(iso);
 }
 
 /** Friendly Australian date display: API keeps ISO YYYY-MM-DD, the UI shows DD/MM/YYYY. */
@@ -223,10 +224,10 @@ function expiryMonthsLabel(m: number): string {
 }
 
 function ExpiryCell({ row }: { row: MedicarePatient }) {
-  // OWNER RULE: the expiry is only ever MM/YY or MM/YYYY inside 09/2026..09/2031. The
-  // importer has already cleared anything else, and displayExpiry re-checks defensively,
-  // so a rejected value can never reach the screen -- not even as a raw tooltip.
-  const display = displayExpiry(row.expiry_best_date);
+  // OWNER RULE: the raw detected expiry is only ever MM/YY or MM/YYYY inside
+  // 09/2026..09/2031. The importer has already cleared anything else, and expired
+  // months are rolled forward in five-year Medicare validity steps before display.
+  const display = displayEffectiveExpiry(row.expiry_best_date);
   if (!display) {
     return (
       <span className="text-slate-600" title="No expiry inside the accepted 09/2026 - 09/2031 window">
@@ -240,7 +241,7 @@ function ExpiryCell({ row }: { row: MedicarePatient }) {
   const m = monthsUntil(row.expiry_best_date);
   const tone = m === null ? 'text-slate-400' : m < 0 ? 'text-rose-400' : m <= 3 ? 'text-amber-300' : 'text-slate-300';
   return (
-    <span className={tone} title={`Valid expiry ${display} (accepted 09/2026 - 09/2031)`}>
+    <span className={tone} title={`Effective expiry ${display} (5-year renewal roll-forward)`}>
       {display}
       {m !== null && (
         <span className="text-[10px] opacity-70">{' · '}{expiryMonthsLabel(m)}</span>
@@ -316,29 +317,12 @@ export const AfterpayDetailAction: React.FC<{
       </button>
     );
   }
-  if (eligibility === 'incomplete') {
-    return (
-      <span
-        data-testid="medicare-detail-incomplete"
-        className="text-[10px] font-mono text-slate-500"
-      >
-        Partial profile — not eligible for Afterpay
-      </span>
-    );
-  }
-  if (eligibility === 'checksum_unverified') {
-    return (
-      <span
-        data-testid="medicare-detail-checksum-unverified"
-        className="text-[10px] font-mono text-amber-300/80"
-      >
-        Medicare checksum not verified — not eligible for Afterpay
-      </span>
-    );
-  }
   return (
-    <span data-testid="medicare-detail-expiry-ineligible" className="text-[10px] font-mono text-slate-500">
-      Expired or missing valid expiry — not eligible to mark
+    <span
+      data-testid="medicare-detail-incomplete"
+      className="text-[10px] font-mono text-slate-500"
+    >
+      Not retained for Afterpay — missing identifying data
     </span>
   );
 };
@@ -471,8 +455,9 @@ export const MedicareView: React.FC = () => {
     }
   };
 
-  /** Request Afterpay ID generator: one POST picks the next unused, checksum-
-   *  verified record in quality/completeness order with a valid unexpired expiry,
+  /** Request Afterpay ID generator: one POST picks the next unused retained
+   *  record in quality/completeness order (complete, checksum-verified rows with
+   *  an effective unexpired expiry first, then the remaining retained profiles),
    *  marks it used on Afterpay and returns the generated details. The button area
    *  then renders those details. */
   const requestAfterpayId = useCallback(async () => {
@@ -603,7 +588,7 @@ export const MedicareView: React.FC = () => {
     </th>
   );
 
-  const selectedExpiry = selected ? displayExpiry(selected.expiry_best_date) : '';
+  const selectedExpiry = selected ? displayEffectiveExpiry(selected.expiry_best_date) : '';
   const selectedAfterpayStatus = selected ? medicareAfterpayEligibility(selected) : null;
 
   const openPatient = (row: MedicarePatient) => {
@@ -680,8 +665,8 @@ export const MedicareView: React.FC = () => {
                     ) : (
                       <>no name was captured; matched by Medicare number or expiry token.</>
                     )}{' '}
-                    Verify against the source document below. This profile is excluded from Afterpay
-                    generation and marking.
+                    Verify against the source document below. Complete, checksum-verified profiles are
+                    generated first; this retained profile can still be marked from the fallback pool.
                   </p>
                 )}
               </div>
@@ -702,7 +687,7 @@ export const MedicareView: React.FC = () => {
                 </div>
               </div>
               <AfterpayDetailAction
-                eligibility={selectedAfterpayStatus ?? 'expiry_invalid'}
+                eligibility={selectedAfterpayStatus ?? 'incomplete'}
                 marking={markingAfterpay}
                 onMark={() => void markAfterpay(selected.patient_id)}
               />
@@ -775,11 +760,13 @@ export const MedicareView: React.FC = () => {
               <DetailBlock title="Expiry dates">
                 {/* Only an in-window MM/YYYY value is shown. A rejected detection is not
                     rendered raw, per the owner's rule. */}
-                <DetailRow label="Best date" value={displayExpiry(selected.expiry_best_date) || '—'} mono />
+                <DetailRow label="Best date" value={displayEffectiveExpiry(selected.expiry_best_date) || '—'} mono />
                 <DetailRow
                   label="Status"
                   value={(() => {
-                    const m = displayExpiry(selected.expiry_best_date) ? monthsUntil(selected.expiry_best_date) : null;
+                    const m = displayEffectiveExpiry(selected.expiry_best_date)
+                      ? monthsUntil(selected.expiry_best_date)
+                      : null;
                     return m === null ? '—' : expiryMonthsLabel(m);
                   })()}
                 />
@@ -854,8 +841,9 @@ export const MedicareView: React.FC = () => {
             </h1>
             <p className="text-[11px] sm:text-sm text-slate-400 mt-2 max-w-3xl font-mono leading-relaxed">
               Complete profiles and useful partial profiles are listed, richest first — expired and partial
-              rows appear last. Afterpay ID generation still requires a complete, checksum-verified record
-              with a valid, unexpired expiry.
+              rows appear last, and expired expiry months roll forward in five-year Medicare validity steps.
+              Afterpay ID generation emits complete, checksum-verified records first, then the remaining
+              retained profiles.
             </p>
           </div>
 
@@ -987,9 +975,9 @@ export const MedicareView: React.FC = () => {
                 Request Afterpay ID
               </h2>
               <p className="text-[11px] sm:text-sm text-slate-400 mt-1.5 font-mono leading-relaxed">
-                One press generates the next unused, complete, checksum-verified Medicare with a valid unexpired
-                expiry — highest quality/completeness first — marks it used for Afterpay and removes it from the
-                remaining list. Partial and expired profiles stay listable but are never picked.
+                One press generates the next unused retained Medicare — complete, checksum-verified profiles
+                with a valid effective expiry first, then the remaining retained profiles in quality/completeness
+                order — marks it used for Afterpay and removes it from the remaining list.
               </p>
             </div>
 
@@ -1007,9 +995,6 @@ export const MedicareView: React.FC = () => {
                   className="font-display text-4xl sm:text-5xl font-black leading-none text-matrix-400 text-glow-green tabular-nums"
                 >
                   {afterpay.available}
-                </span>
-                <span className="pb-1 text-[9px] font-mono uppercase tracking-[0.18em] text-slate-500">
-                  retained unused // {afterpay.eligible} generator-ready
                 </span>
               </div>
             </div>
@@ -1031,7 +1016,7 @@ export const MedicareView: React.FC = () => {
                   type="button"
                   data-testid="medicare-request-afterpay-id"
                   onClick={() => void requestAfterpayId()}
-                  disabled={requestingAfterpay || afterpay.eligible === 0}
+                  disabled={requestingAfterpay || afterpay.available === 0}
                   className="afterpay-request-btn relative inline-flex min-h-16 sm:min-h-20 w-full max-w-2xl items-center justify-center gap-3 px-5 sm:px-10 py-4 text-amber-50 transition-all disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-amber-200 to-transparent" />
@@ -1044,8 +1029,8 @@ export const MedicareView: React.FC = () => {
                   <ChevronRight className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-amber-300" />
                 </button>
                 <p className="mt-3 text-center text-[10px] sm:text-[11px] font-mono text-slate-400 leading-relaxed max-w-2xl">
-                  {afterpay.eligible === 0
-                    ? 'No unused complete Medicares with a valid expiry remain. Undo a mark below to return one to the pool.'
+                  {afterpay.available === 0
+                    ? 'No unused retained Medicares remain. Undo a mark below to return one to the pool.'
                     : 'Each generated Medicare is marked used for Afterpay, hidden from the remaining list and the remaining count drops by one.'}
                 </p>
               </div>
@@ -1110,7 +1095,7 @@ export const MedicareView: React.FC = () => {
                       data-testid="afterpay-pick-expiry"
                       className="mt-1 font-mono text-base sm:text-lg font-bold text-amber-300 break-words"
                     >
-                      {displayExpiry(afterpayPick.expiry_best_date) || '—'}
+                      {displayEffectiveExpiry(afterpayPick.expiry_best_date) || '—'}
                     </div>
                   </div>
                   <div className="min-w-0 rounded-lg border border-white/5 bg-black/40 p-3">
@@ -1152,7 +1137,7 @@ export const MedicareView: React.FC = () => {
                       type="button"
                       data-testid="medicare-request-another-afterpay-id"
                       onClick={() => void requestAfterpayId()}
-                      disabled={requestingAfterpay || afterpay.eligible === 0}
+                      disabled={requestingAfterpay || afterpay.available === 0}
                       className="inline-flex min-h-10 items-center justify-center gap-2 px-3.5 py-2 text-[11px] font-mono font-bold uppercase tracking-wider text-black bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <Fingerprint className={`w-3.5 h-3.5 ${requestingAfterpay ? 'animate-pulse' : ''}`} />
@@ -1374,7 +1359,7 @@ export const MedicareView: React.FC = () => {
                         Medicare <span className="text-cyan-200">{record.medicare_number || '—'}</span> · DOB{' '}
                         {displayDob(record.dob_iso)} · Expiry{' '}
                         <span className="text-amber-300">
-                          {record.expiry_display || displayExpiry(record.expiry_best_date) || '—'}
+                          {record.expiry_display || displayEffectiveExpiry(record.expiry_best_date) || '—'}
                         </span>
                       </div>
                       <div className="mt-1 text-[11px] font-mono text-slate-400 break-words">

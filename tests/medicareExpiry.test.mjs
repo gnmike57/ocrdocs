@@ -19,6 +19,10 @@ import {
   isExpiredMonth,
   expiresWithinMonths,
   currentMonthStartIso,
+  advanceExpiredExpiry,
+  displayEffectiveExpiry,
+  monthsUntilEffectiveExpiry,
+  MEDICARE_VALIDITY_YEARS,
 } from '../src/utils/medicareExpiry.ts';
 
 test('currentMonthStartIso pins the local calendar month to YYYY-MM-01', () => {
@@ -182,4 +186,62 @@ test('month counts use the LOCAL calendar month, not UTC', () => {
   // And the same is true at the very end of the previous local month.
   const localSep30Late = new Date(2026, 8, 30, 23, 30, 0);
   assert.equal(monthsUntilExpiry('2026-10-01', localSep30Late), 1, 'not yet the expiry month');
+});
+
+// Standard Australian green Medicare cards are issued for five years. Expired
+// in-window detections are rolled forward by whole validity periods until they
+// land in the current or a future month; the raw detection window stays intact.
+test('standard green Medicare card validity period is five years', () => {
+  assert.equal(MEDICARE_VALIDITY_YEARS, 5);
+});
+
+test('advanceExpiredExpiry rolls past stored months forward in whole five-year steps', () => {
+  const today = new Date(2026, 11, 15);
+  assert.equal(advanceExpiredExpiry('2026-09-01', today), '2031-09-01');
+  assert.equal(advanceExpiredExpiry('2026-11-01', today), '2031-11-01');
+  // The current month is not expired, and future months are untouched.
+  assert.equal(advanceExpiredExpiry('2026-12-01', today), '2026-12-01');
+  assert.equal(advanceExpiredExpiry('2027-06-01', today), '2027-06-01');
+  // Already-advanced stored values pass through unchanged.
+  assert.equal(advanceExpiredExpiry('2031-09-01', today), '2031-09-01');
+  // Repeated periods when further time has passed.
+  assert.equal(advanceExpiredExpiry('2026-09-01', new Date(2036, 11, 15)), '2041-09-01');
+  // The stored helper accepts the owner's MM/YYYY shape too.
+  assert.equal(advanceExpiredExpiry('09/2026', today), '2031-09-01');
+});
+
+test('advanceExpiredExpiry rejects pre-window and malformed stored values', () => {
+  const today = new Date(2026, 11, 15);
+  for (const value of ['2026-08-01', '2025-12-01', 'garbage', '2027-13', '', null, undefined]) {
+    assert.equal(advanceExpiredExpiry(value, today), '', `${String(value)} is not a stored expiry`);
+  }
+});
+
+test('stored effective values beyond the raw detection ceiling remain displayable', () => {
+  const today = new Date(2026, 11, 15);
+  assert.equal(advanceExpiredExpiry('2031-10-01', today), '2031-10-01');
+  assert.equal(displayEffectiveExpiry('2031-10-01', today), '10/2031');
+  assert.equal(displayEffectiveExpiry('2032-01-01', today), '01/2032');
+  // Raw detection rejects values past the ceiling, so only stored/advanced values reach here.
+  assert.equal(isValidExpiry('2031-10-01'), false);
+  assert.equal(canonicalExpiry('2032-01-01'), '');
+});
+
+test('displayEffectiveExpiry shows the rolled-forward MM/YYYY', () => {
+  const today = new Date(2026, 11, 15);
+  assert.equal(displayEffectiveExpiry('2026-09-01', today), '09/2031');
+  assert.equal(displayEffectiveExpiry('2026-12-01', today), '12/2026');
+  assert.equal(displayEffectiveExpiry('2031-09-01', today), '09/2031');
+  assert.equal(displayEffectiveExpiry('2026-08-01', today), '');
+  assert.equal(displayEffectiveExpiry('', today), '');
+});
+
+test('monthsUntilEffectiveExpiry measures to the rolled-forward stored month', () => {
+  const today = new Date(2026, 11, 15);
+  assert.equal(monthsUntilEffectiveExpiry('2026-12-01', today), 0);
+  assert.equal(monthsUntilEffectiveExpiry('2027-01-01', today), 1);
+  assert.equal(monthsUntilEffectiveExpiry('2026-09-01', today), 57, 'Sep 2026 rolls to Sep 2031');
+  assert.equal(monthsUntilEffectiveExpiry('2026-11-01', today), 59);
+  assert.equal(monthsUntilEffectiveExpiry('2026-08-01', today), null);
+  assert.equal(monthsUntilEffectiveExpiry('garbage', today), null);
 });

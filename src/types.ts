@@ -524,7 +524,7 @@ export interface MedicarePatient {
   needs_review: number;
   name_suspect: number;
   completeness: number;
-  /** True when this complete patient carries an accepted, unexpired expiry. */
+  /** True when this complete patient carries an effective unexpired expiry. */
   expiry_featured?: boolean;
   /** True once this patient is marked in Tracked Afterpay Use. */
   afterpay_used?: boolean;
@@ -551,7 +551,7 @@ export interface MedicareAfterpayState {
   used: number;
   /** Retained unused profiles (the remaining Afterpay display count). */
   available: number;
-  /** Strict-eligible unused rows the generator can still pick. */
+  /** Strict-eligible unused rows emitted before the fallback retained pool. */
   eligible: number;
   records: MedicareAfterpayRecord[];
 }
@@ -587,6 +587,7 @@ export interface MedicareSummary {
   /**
    * Expiry counts are at MONTH granularity, matching the owner's MM/YY rule: the current
    * month is not "expired", and "expiring soon" means this month plus the next three.
+   * Relative measures use the effective (five-year rolled-forward) expiry.
    */
   expiringSoon: number;
   expired: number;
@@ -610,11 +611,11 @@ export interface MedicareSummary {
   recordTotal: number;
   distinctMedicareNumbers: number;
   /** Tracked Afterpay Use: marked records, retained unused profiles, and
-   *  strict-eligible unused rows (complete + checksum-verified + valid unexpired expiry). */
+   *  strict-first unused rows (complete + checksum-verified + effective unexpired expiry). */
   afterpayUsed?: number;
   /** Retained unused profiles (complete + useful partial). */
   afterpayAvailable?: number;
-  /** Strict-eligible unused rows the generator can still pick. */
+  /** Strict-eligible unused rows emitted before the fallback retained pool. */
   afterpayEligible?: number;
   sortableColumns: string[];
 }
